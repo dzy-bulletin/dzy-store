@@ -155,7 +155,7 @@ export function renderQuick(ctx) {
     //   只在打卡系統這次會檢查滿 8 時（C.ft8Live：個人登入＋正職上班日，支援帳號看原單位；#409 審查第 2、3 項）
     const own8 = u.pass && !u.failed ? C.ft8GuardOwn(emp, C.sumPeriods((u.pass.payload && u.pass.payload.periods) || []).total,
       ((u.pass.payload && u.pass.payload.leaves) || []).filter((x) => x && x.type === '出差')
-        .concat(((approved && approved[key]) || []).filter((r) => r && r.kind === 'leave' && r.status !== 'pending' && Number(r.hours) > 0).map((r) => ({ type: String(r.leave_type || '假'), hours: Number(r.hours) })))) : null;
+        .concat(((approved && approved[key]) || []).filter((r) => r && r.kind === 'leave' && r.status !== 'pending' && Number(r.hours) > 0).map((r) => ({ type: String(r.leave_type || '假'), hours: Number(r.hours) }))), date) : null;      // date：投票日不檢查不滿 8（2026-11-29）
     const seen8 = own8 && own8.gap ? C.ft8Seen(emp, own8.sum) : null;
     if (seen8 && !seen8.ok && !p.noCheck && !p.pendReq && !p.hasPend && !e2eNoCore() && (p.status === 'ok' || p.status === 'abnormal')) {
       Object.assign(p, { status: 'abnormal', tag: C.FT8_WAIT_TAG, note: C.ft8GuardNote(own8.sum, seen8.why), ft8Wait: own8.sum, ft8Guard: seen8.why, hours: null, payload: null,

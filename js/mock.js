@@ -6,6 +6,7 @@ import { whileLeaving } from './leaving.js';
 import { lossMock, lossAlias } from './mock-loss.js';
 import { transferMock, transferHome, TRANSFER_NODES, DEFAULT_TRANSFER_ALIAS } from './mock-transfer.js';   // 門市調撥假後端（獨立檔）
 import { LEAVE_TYPES as MOCK_LEAVES, viewCanWrite } from '../modules/duty/calc.js';
+import { isVoteDay } from '../modules/duty/vote-days.js';      // 投票日不檢查滿 8 小時（同打卡端 reqFt8_，2026-11-29）
 import { cardDiffs } from '../modules/duty/core-calc.js';      // 每張卡跟核定差（同打卡端 reqCardDiffs_）   // 假別名稱沿用內建清單，假後端的「薪酬假別表」預設就是這些
 import { inventory as invMock, homeItems as invHome } from './mock-inventory.js';   // 庫存盤點假後端（另一支檔案）
 const KEY = 'dzystore_mockdb';
@@ -1081,7 +1082,7 @@ function dutyDo(d, action, b) {
       const role = (d.ftRole && d.ftRole[date + emp.emp_id]) || {}, support = role.support === true, home = role.support === false;
       const pr = Object.assign({ worked: false, pending: false, failed: false, work: 0, leave: 0, names: [] }, peer);
       const probs = []; let gap = 0, otNeed = 0;
-      if (own < 8 - 0.005 && !pr.failed) {
+      if (own < 8 - 0.005 && !pr.failed && !isVoteDay(date)) {      // 投票日不檢查不滿 8（同打卡端 REQ_VOTE_DAYS_）
         if (!pr.worked && !pr.leave) {
           gap = r2(8 - own);
           probs.push({ rule: 'ft8', text: '正職上班日要滿 8 小時（上班 ' + f(work) + '＋出差 ' + f(tp0) + '＋假單 ' + f(lvH) + '＝' + f(own) + ' 小時），還差 ' + f(gap) + ' 小時，要有已核准的假單或補休單' });
@@ -1118,7 +1119,7 @@ function dutyDo(d, action, b) {
       let wk = trip; periods.forEach(p => { const [a, c] = [p.start, p.end].map(t => +t.slice(0, 2) * 60 + +t.slice(3)); wk += ((c <= a ? c + 1440 : c) - a) / 60; });
       const lv = d.reqs.filter(r => r.emp_id === emp.emp_id && r.date === date && r.status === 'approved' && r.kind === 'leave').reduce((a, r) => a + (Number(r.hours) || 0), 0);
       const sum = Math.round((wk + lv) * 100) / 100;
-      if (sum < 7.995) return Object.assign(fail('BAD_INPUT', '這天還不能核定：正職上班日要滿 8 小時（上班 ' + Math.round((wk - trip) * 100) / 100 + '＋出差 ' + trip + '＋假單 ' + lv + '＝' + sum + ' 小時），還差 ' + Math.round((8 - sum) * 100) / 100 + ' 小時，要有已核准的假單或補休單。請同仁在 LINE「加班請假」補申請；超過 4 天（11/28 以前 11 月的日子不限）請店長在考勤管理「代開申請」，送總監層級審核。'),
+      if (sum < 7.995 && !isVoteDay(date)) return Object.assign(fail('BAD_INPUT', '這天還不能核定：正職上班日要滿 8 小時（上班 ' + Math.round((wk - trip) * 100) / 100 + '＋出差 ' + trip + '＋假單 ' + lv + '＝' + sum + ' 小時），還差 ' + Math.round((8 - sum) * 100) / 100 + ' 小時，要有已核准的假單或補休單。請同仁在 LINE「加班請假」補申請；超過 4 天（11/28 以前 11 月的日子不限）請店長在考勤管理「代開申請」，送總監層級審核。'),
         { probs: [{ rule: 'ft8', text: '正職上班日要滿 8 小時，還差 ' + Math.round((8 - sum) * 100) / 100 + ' 小時' }], need: { leave_hours: Math.round((8 - sum) * 100) / 100 }, need_doc: true });
     }
     let hours, status;

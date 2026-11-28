@@ -2,6 +2,8 @@
 // ⚠ 核定時數的「正本」在後端 mgr_approve（~/mala-gas/mala-clock-in/程式碼.js handleMgrApprove）；這裡只是畫面上即時顯示用，
 //    規則要與後端一致：時段相加（end<=start 視為隔天）＋出差時數。
 
+import { isVoteDay } from './vote-days.js';      // 投票日不檢查滿 8 小時（2026-11-29 主管定案 D）
+
 // manager.html:905–909（shiftDay/addDaysStr）
 export function addDaysStr(dateStr, n) {
   const d = new Date(dateStr + 'T00:00:00Z');
@@ -606,9 +608,10 @@ export function hasOpenSegExceptDup(segments, groups) {
 }
 
 /** 正職上班日滿 8 小時（2026-11-13 Eason）：卡片合計列。emp.ft===true 且班表是上班日（W）才回 {work, trip, leave, sum, gap}，否則 null。
- *  假單只算登記的（出差另計）；真正擋不擋看打卡端（看已核准的申請單、跨店相加），這裡只是先讓主管看到差多少。 */
+ *  假單只算登記的（出差另計）；真正擋不擋看打卡端（看已核准的申請單、跨店相加），這裡只是先讓主管看到差多少。
+ *  date（可不帶）是投票日（vote-days.js，2026-11-29 主管定案 D）：不足也 gap 0、多 vote:true（同打卡端 reqFt8_ 跳過不滿 8 那段）；沒帶日期或不是投票日＝逐字照舊 */
 export const FT8_H = 8;
-export function ft8Summary(emp, workH, leaves) {
+export function ft8Summary(emp, workH, leaves, date) {
   if (!emp || emp.ft !== true || !emp.plan || emp.plan.day_type !== 'W') return null;
   const trip = tripHoursOfList(leaves || []);
   const leave = round2((leaves || []).reduce((a, x) => a + (x && x.type && x.type !== '出差' ? Number(x.hours) || 0 : 0), 0));
@@ -616,20 +619,22 @@ export function ft8Summary(emp, workH, leaves) {
   const others = elsewhereHours(emp), other = round2(others.reduce((a, x) => a + x.h, 0));
   const work = round2(Number(workH) || 0), sum = round2(work + trip + leave + other);
   const out = { work, trip, leave, sum, gap: sum >= FT8_H - 0.005 ? 0 : round2(FT8_H - sum) };
+  if (out.gap && isVoteDay(date)) Object.assign(out, { gap: 0, vote: true });      // 投票日：不足 8 小時不用補單
   return others.length ? Object.assign(out, { other, others }) : out;
 }
+export const FT8_VOTE_NOTE = '（投票日，不足 ' + FT8_H + ' 小時不用補假單）';
 export function ft8Text(s) {
   if (!s) return '';
   const oth = (s.others || []).map((x) => '＋' + x.label + ' ' + x.h).join('');
-  return '正職上班日：上班 ' + s.work + '＋出差 ' + s.trip + '＋假單 ' + s.leave + oth + '＝' + s.sum + '／' + FT8_H + ' 小時' + (s.gap ? '，還差 ' + s.gap + ' 小時，要有已核准的假單或補休單' : '');
+  return '正職上班日：上班 ' + s.work + '＋出差 ' + s.trip + '＋假單 ' + s.leave + oth + '＝' + s.sum + '／' + FT8_H + ' 小時' + (s.vote ? FT8_VOTE_NOTE : '') + (s.gap ? '，還差 ' + s.gap + ' 小時，要有已核准的假單或補休單' : '');
 }
 /* ── 卡片只顯示打卡系統的結論（2026-11-25 Eason 開工確認 A，docs 見 PR）──
    「連同別家夠不夠 8 小時、要不要加班單」規則只有打卡系統一份（11/24 起連別家已核准的出差單也算），營運系統看不到別家的出差單、假單，
    所以這家自己不滿 8 小時時，畫面不再自己寫「還差幾小時」：打卡系統還沒回覆＝待確認；檢查通過＝寫「連同同一天別家已滿 8 小時」；被擋＝照打卡系統原句。
    這家自己就滿 8 小時＝照舊（ft8Text）。 */
 /** 這家自己的合計（不含別家）：{work, trip, leave, sum, gap}；不是正職上班日＝null */
-export function ft8Own(emp, workH, leaves) {
-  return emp ? ft8Summary(Object.assign({}, emp, { elsewhere: [] }), workH, leaves) : null;
+export function ft8Own(emp, workH, leaves, date) {
+  return emp ? ft8Summary(Object.assign({}, emp, { elsewhere: [] }), workH, leaves, date) : null;
 }
 export const FT8_WAIT_TAG = '未滿 8 小時（待確認）';
 /** 這次打卡系統會不會檢查「正職上班日滿 8 小時」（伺服器 mgr_day 每列的 ft8_on，2026-11-25 #409 審查第 2、3 項）：
@@ -638,11 +643,11 @@ export const FT8_WAIT_TAG = '未滿 8 小時（待確認）';
 export const ft8Live = (emp) => !!emp && emp.ft8_on === true;
 /** 保險用的「這家合計」：只在 ft8Live 時有值；支援帳號在這家 emp.ft 常是 null，照打卡端（sched_ft＝原單位正職）當正職算；
  *  這家班表是休息日／例假（H／R）＝打卡端不套滿 8 → null */
-export function ft8GuardOwn(emp, workH, leaves) {
+export function ft8GuardOwn(emp, workH, leaves, date) {
   if (!ft8Live(emp)) return null;
   const dt = emp.plan && emp.plan.day_type;
   if (dt === 'H' || dt === 'R') return null;
-  return ft8Own(Object.assign({}, emp, { ft: true, plan: Object.assign({}, emp.plan || {}, { day_type: 'W' }) }), workH, leaves);
+  return ft8Own(Object.assign({}, emp, { ft: true, plan: Object.assign({}, emp.plan || {}, { day_type: 'W' }) }), workH, leaves, date);
 }
 /** 一頁核定「待確認」那句；how＝'wait' 確認中、'fail' 讀不到、其他＝還沒確認 */
 export function ft8WaitNote(own, how) {

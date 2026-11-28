@@ -770,7 +770,7 @@ function buildCard(emp, date, bopt) {
   //   （ft8Ck：還沒回來／逾時／讀不到＝灰字只寫這家的算式；通過＝黑字「連同同一天別家已滿 8 小時（打卡系統檢查通過）」；被擋＝紅字打卡系統原句）。
   //   時段、請假一改（refresh）就作廢，等這組時段的新結果（__setCheck）再換（ft8Ck 宣告在 buildCard 開頭：refresh 可能在這裡之前就被叫到）
   function ft8Draw(total) {
-    const lv = leaveList(), L = C.ft8Line(emp, C.ft8Summary(emp, total, lv), C.ft8Own(emp, total, lv), ft8Ck);
+    const lv = leaveList(), L = C.ft8Line(emp, C.ft8Summary(emp, total, lv, date), C.ft8Own(emp, total, lv, date), ft8Ck);      // date：投票日不檢查不滿 8（2026-11-29）
     const old = totalBox.querySelector(':scope > .du-ft8');
     if (!L) { if (old) old.remove(); return; }
     const el = h('div', 'du-ft8' + (L.cls ? ' ' + L.cls : ''), L.text);
