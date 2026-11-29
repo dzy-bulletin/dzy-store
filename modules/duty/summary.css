@@ -56,7 +56,7 @@
 .sm-comp-tb .bal{font-weight:900}
 .sm-comp-tb tr.neg .bal{color:var(--bad)}
 .sm-comp-tb tr.neg td:first-child{border-left:3px solid var(--bad)}
-/* 手機窄畫面（2026-11-20）：補休明細四欄含「欠 N 小時」，原本在 375 寬會比畫面多出約 9px（整頁橫向捲動）→ 縮小格子間距與字級，數字欄也允許換行 */
+/* 手機窄畫面（2026-11-20）：補休明細四欄含「補休超用 N 小時」，原本在 375 寬會比畫面多出約 9px（整頁橫向捲動）→ 縮小格子間距與字級，數字欄也允許換行 */
 @media (max-width:480px){.sm-comp-tb th,.sm-comp-tb td{padding:6px 4px;font-size:13px}.sm-comp-tb th{font-size:12px}.sm-comp-tb .num{white-space:normal}}
 @media print{.sm-comp{display:none}}
 @media (max-width:760px){
@@ -118,7 +118,7 @@
 .sm-slip .sm-p-signs{margin-top:18px}
 .sm-slip .sm-p-sign-box{height:24mm}
 .sm-s-foot{font-size:9pt;color:#555;margin-top:8px;text-align:right}
-/* 補休帳列印（2026-11-14）：A4 直式、一家一頁；欠的那列灰底、剩／欠粗體加框，黑白印也分得出 */
+/* 補休帳列印（2026-11-14）：A4 直式、一家一頁；補休超用的那列灰底、最後一欄粗體加框，黑白印也分得出 */
 .sm-p-comp .sm-pcc-name{width:40%}
 .sm-p-comp .sm-pcc-ot,.sm-p-comp .sm-pcc-used{width:18%}
 .sm-p-comp .sm-pcc-bal{width:24%}

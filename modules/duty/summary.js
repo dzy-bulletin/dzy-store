@@ -4,7 +4,7 @@
 import { S, call, callAll, h, tipText } from './state.js';
 import { xLine, MONTH_TAIL } from './mirror-line.js';      // 資料更新於（整月申請從副本給時，2026-11-20）
 import { taipeiToday, tsLabel, shortDate } from './calc.js';
-import { buildRows, filterRows, totals, empKey, empOptions, empResolve, ALL_EMP, numbered, defaultYm, ymAdd, ymLabel, xlsSafe, CAT_LABEL, CAT_ORDER, SLIP_TITLE, MERGED, OT_NOTE, compBankRows, compSheet, compNoneText } from './summary-calc.js';
+import { buildRows, filterRows, totals, empKey, empOptions, empResolve, ALL_EMP, numbered, defaultYm, ymAdd, ymLabel, xlsSafe, CAT_LABEL, CAT_ORDER, SLIP_TITLE, MERGED, OT_NOTE, compBankRows, compSheet, compNoneText, COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText } from './summary-calc.js';
 // 總部同仁出差單（2026-11-27）：伺服器帶 hq_trip:1 才用得到（開關 HQ_TRIP_ON）；沒帶時下面所有 hq 分支都不走，畫面跟以前一樣
 import * as HQ from './summary-hq.js';
 import { hqFilter, hqCounts, hqEmpOptions, hqEmpResolve, HQ_TEXT } from './summary-hq-calc.js';
@@ -295,7 +295,7 @@ function drawOut(out) {
   out.append(table(rows, out));
 }
 
-// ---- 本月補休帳總表（2026-11-14 Eason）：每位正職本月已核准加班、補休、剩／欠；數字是薪資系統的補休帳（同申請審核那句「本月補休帳」）----
+// ---- 本月補休帳總表（2026-11-14 Eason）：每位正職本月已核准加班、已補休、加班扣掉補休後；數字是薪資系統的補休帳（同申請審核那句「本月補休帳」）----
 function compLoad(box) {
   const st = SM, ym = st.ym, ck = st.ck;
   if (st.comp && st.comp.ym === ym && (st.comp.groups || st.comp.err)) return compDraw(box);
@@ -341,8 +341,6 @@ function compMsg(v) {
   if (v.status === 'none') return v.noneText.replace(/。$/, '');
   return '';
 }
-const COMP_NOTE = '加班＝已核准的加班單；補休含審核中的補休單；補休還剩／還欠＝加班 − 補休，跟薪資的補休明細同一份。';
-const balText = r => (r.balance_h < 0 ? '欠 ' + H(-r.balance_h) + ' 小時' : '剩 ' + H(r.balance_h) + ' 小時');
 function compDraw(box) {
   if (!box.isConnected) return;
   const v = compView();
@@ -356,19 +354,19 @@ function compDraw(box) {
     const f = h('div', 'du-fail'); f.append(h('span', 'du-fail-msg', '補休明細讀不到：' + (v.err.message || '網路或伺服器忙碌')), b); box.append(f); return;
   }
   if (v.status === 'none') { box.append(h('div', 'sm-muted', v.noneText)); return; }
-  box.append(h('div', 'sm-muted sm-comp-note', COMP_NOTE + '欠的要在月底前補上加班或改請別的假。'));
+  box.append(h('div', 'sm-muted sm-comp-note', COMP_CARD_NOTE));
   if (v.failed.length) box.append(h('div', 'sm-failed', missText(v.failed)));
   const multi = v.groups.length > 1 || S.all;
   v.groups.forEach(g => {
     if (multi) box.append(h('div', 'sm-comp-store', g.name || g.code));
     if (!g.rows.length) { box.append(h('div', 'sm-muted', '本月沒有正職同仁的加班或補休。')); return; }
     const tb = h('table', 'sm-comp-tb'), hd = h('tr');
-    ['同仁', '加班', '補休', '補休還剩／還欠'].forEach(x => hd.append(h('th', null, x)));
+    COMP_HEAD.forEach(x => hd.append(h('th', null, x)));
     const thead = h('thead'); thead.append(hd); tb.append(thead);
     const body = h('tbody');
     g.rows.forEach(r => {
-      const tr = h('tr', r.balance_h < 0 ? 'neg' : null);
-      tr.append(h('td', null, r.name + (r.active ? '' : '（離職）')), h('td', 'num', H(r.ot_h) + ' 小時'), h('td', 'num', H(r.used_h) + ' 小時'), h('td', 'num bal', balText(r)));
+      const tr = h('tr', compOver(r.balance_h) ? 'neg' : null);
+      tr.append(h('td', null, r.name + (r.active ? '' : '（離職）')), h('td', 'num', H(r.ot_h) + ' 小時'), h('td', 'num', H(r.used_h) + ' 小時'), h('td', 'num bal', compBalText(r.balance_h, H)));
       body.append(tr);
     });
     tb.append(body); box.append(tb);
@@ -520,7 +518,7 @@ function signs(who) {
   who.forEach(x => { const b = h('div', 'sm-p-sign'); b.append(h('div', 'sm-p-sign-l', x + '簽名'), h('div', 'sm-p-sign-box')); w.append(b); });
   return w;
 }
-// 補休帳（2026-11-14 Eason）：A4 直式，一家門市一頁；同仁、加班、補休、剩／欠（欠的在前、粗體灰底「欠 N 小時」），下面店長、人資簽名
+// 補休帳（2026-11-14 Eason）：A4 直式，一家門市一頁；同仁、加班、已補休、加班扣掉補休後（補休超用的在前、粗體灰底「補休超用 N 小時」），下面店長、人資簽名
 function compDoc(v) {
   const doc = h('div', 'sm-print sm-print-compdoc', null, { id: 'smPrint' });
   v.groups.forEach(g => {
@@ -528,25 +526,25 @@ function compDoc(v) {
     const hd = h('div', 'sm-p-head');
     const nNeg = g.rows.filter(r => r.balance_h < 0).length;
     hd.append(h('div', 'sm-p-title', '補休明細（正職）'));
-    hd.append(h('div', 'sm-p-meta', '門市：' + (g.name || storeNameOf() || g.code || '—') + '　' + ymLabel(v.ym) + '　共 ' + g.rows.length + ' 人' + (nNeg ? '，欠的 ' + nNeg + ' 人（列在最前面）' : '') + '　列印日期：' + printDate()));
+    hd.append(h('div', 'sm-p-meta', '門市：' + (g.name || storeNameOf() || g.code || '—') + '　' + ymLabel(v.ym) + '　共 ' + g.rows.length + ' 人' + (nNeg ? '，補休超用 ' + nNeg + ' 人（列在最前面）' : '') + '　列印日期：' + printDate()));
     if (v.failed.length) hd.append(h('div', 'sm-p-miss', missText(v.failed)));
     s.append(hd);
     const tbl = h('table', 'sm-p-tbl sm-p-comp'), cg = h('colgroup');
     ['name', 'ot', 'used', 'bal'].forEach(k => cg.append(h('col', 'sm-pcc-' + k)));
     tbl.append(cg);
-    const thr = h('tr'); ['同仁', '加班', '補休', '補休還剩／還欠'].forEach(x => thr.append(h('th', null, x)));
+    const thr = h('tr'); COMP_HEAD.forEach(x => thr.append(h('th', null, x)));
     tbl.append(h('thead')); tbl.tHead.append(thr);
     const tb = h('tbody');
     if (!g.rows.length) { const tr = h('tr'); tr.append(h('td', 'sm-p-none', '本月沒有正職同仁的加班或補休', { colspan: '4' })); tb.append(tr); }
     g.rows.forEach(r => {
-      const tr = h('tr', r.balance_h < 0 ? 'neg' : null);
+      const tr = h('tr', compOver(r.balance_h) ? 'neg' : null);
       tr.append(h('td', null, r.name + (r.emp_id && r.emp_id !== r.name ? '（' + r.emp_id + '）' : '') + (r.active ? '' : '（離職）')),
-        h('td', 'num', H(r.ot_h) + ' 小時'), h('td', 'num', H(r.used_h) + ' 小時'), h('td', 'num bal', balText(r)));
+        h('td', 'num', H(r.ot_h) + ' 小時'), h('td', 'num', H(r.used_h) + ' 小時'), h('td', 'num bal', compBalText(r.balance_h, H)));
       tb.append(tr);
     });
     tbl.append(tb); s.append(tbl);
     const end = h('div', 'sm-p-end');
-    end.append(h('div', 'sm-p-note', COMP_NOTE + '欠的要在月底前補上加班或改請別的假。'), signs(['店長', '人資']));
+    end.append(h('div', 'sm-p-note', COMP_CARD_NOTE), signs(['店長', '人資']));
     s.append(end);
     doc.append(s);
   });

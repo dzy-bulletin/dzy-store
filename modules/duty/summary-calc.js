@@ -197,9 +197,9 @@ export const ymLabel = ym => +ym.slice(0, 4) + ' 年 ' + +ym.slice(5, 7) + ' 月
 export const xlsSafe = v => (typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v);
 
 // ---- 本月補休帳總表（2026-11-14 Eason：門市主管查正職同仁當月的加班、補休時數）----
-// 資料：payroll_leave_options {ym}（薪資系統 payCompMonthBook：已核准加班 − 補休（含審核中的補休單）＝剩／欠；只有正職 allowed）＋ mgr_roster（姓名、在職）。
+// 資料：payroll_leave_options {ym}（薪資系統 payCompMonthBook：已核准加班 − 補休（含審核中的補休單）＝加班扣掉補休後；只有正職 allowed）＋ mgr_roster（姓名、在職）。
 // stores：[{ code, name, opts, roster }]（單一門市一筆）。回 [{ code, name, rows:[{emp_id, name, ot_h, used_h, balance_h, active}] }]；
-// 這家店沒有補休帳（薪資沒開補休）＝ rows 為 null。名冊沒有的人照樣列（顯示員編）；離職的人只在本月有加班或補休才列。排序：欠的在前、再照姓名。
+// 這家店沒有補休帳（薪資沒開補休）＝ rows 為 null。名冊沒有的人照樣列（顯示員編）；離職的人只在本月有加班或補休才列。排序：補休超用的在前、再照姓名。
 export function compBankRows(stores) {
   return (stores || []).map(st => {
     const q = (st.opts && st.opts.quotas) || {};
@@ -224,7 +224,7 @@ export function compBankRows(stores) {
 }
 
 // 補休帳 Excel 分頁（2026-11-14 Eason）：groups＝compBankRows 的結果（rows 不是 null 的門市）；fallback＝單一門市的店名。
-// 數字欄放數字（不帶「小時」），剩／欠：正數＝剩、負數＝欠；文字欄照 xlsSafe（開頭 = + - @ 補單引號）。
+// 數字欄放數字（不帶「小時」），加班扣掉補休後：正數＝加班多、負數＝補休超用；文字欄照 xlsSafe（開頭 = + - @ 補單引號）。
 // 沒有補休帳時的提示（groups＝compBankRows 全部的結果，含 rows 為 null 的店）：主檔沒同仁要請會計建檔；真的沒開補休才寫「薪資沒有開補休」
 export function compNoneText(all) {
   const list = (all || []).filter((g) => g.rows === null);
@@ -234,13 +234,16 @@ export function compNoneText(all) {
   return '這裡的門市沒有補休明細（薪資沒有開補休）。';
 }
 
+import { COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText } from './comp-text.js';
+export { COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText };      // 補休帳的字（畫面、列印、Excel 共用）在 comp-text.js
+
 export function compSheet(groups, fallback) {
-  const out = [['門市', '同仁', '員編', '加班', '補休', '補休還剩／還欠']];
+  const out = [['門市', '同仁', '員編', COMP_HEAD[1], COMP_HEAD[2], COMP_HEAD[3]]];
   for (const g of groups || []) {
     const st = g.name || fallback || g.code || '';
     for (const r of g.rows || []) out.push([xlsSafe(st), xlsSafe(r.name + (r.active ? '' : '（離職）')), xlsSafe(r.emp_id), r.ot_h, r.used_h, r.balance_h]);
   }
   if (out.length === 1) out.push(['本月沒有正職同仁的加班或補休']);
-  out.push([], ['單位：小時。補休還剩／還欠＝加班 − 補休，負數＝欠；補休含審核中的補休單，跟薪資的補休明細同一份。']);
+  out.push([], ['單位：小時。' + COMP_CARD_NOTE + '「' + COMP_HEAD[3] + '」欄的數字：正數＝加班多，負數＝補休超用。']);
   return out;
 }

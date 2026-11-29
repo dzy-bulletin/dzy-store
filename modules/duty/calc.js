@@ -2,6 +2,7 @@
 // ⚠ 核定時數的「正本」在後端 mgr_approve（~/mala-gas/mala-clock-in/程式碼.js handleMgrApprove）；這裡只是畫面上即時顯示用，
 //    規則要與後端一致：時段相加（end<=start 視為隔天）＋出差時數。
 
+import { compBalText, compOver } from './comp-text.js';      // 補休帳的字（2026-11-29 主管定案，各處共用同一份）
 import { isVoteDay } from './vote-days.js';      // 投票日不檢查滿 8 小時（2026-11-29 主管定案 D）
 
 // manager.html:905–909（shiftDay/addDaysStr）
@@ -417,10 +418,9 @@ export function missPeriods(segments, r, planSegs) {
 export const QR_LIFF = 'https://liff.line.me/2011292256-QFXEwFh4';
 export const qrUrl = token => QR_LIFF + '?qr=' + encodeURIComponent(token);
 
-// 本月補休帳的短字：「剩 4 小時」／「欠 4 小時」（2026-11-01：本月核准加班 − 本月補休，含審核中；同 manager.html compBalWord）
+// 本月補休帳的短字：「加班 4 小時」／「剛好用完」／「補休超用 4 小時」（2026-11-01：本月核准加班 − 本月補休，含審核中；2026-11-29 主管定案同一套字，見 comp-text.js）
 export function compBalWord(q) {
-  const b = Math.round((Number(q && q.balance_h) || 0) * 100) / 100;
-  return b < 0 ? '欠 ' + (-b) + ' 小時' : '剩 ' + b + ' 小時';
+  return compBalText(Math.round((Number(q && q.balance_h) || 0) * 100) / 100, v => String(v));
 }
 // 補休申請附上這位同仁本月的補休帳（薪酬後端算的；查不到就不顯示；同 manager.html compBalanceNote）
 export function compBalanceNote(opts, it) {
@@ -428,8 +428,8 @@ export function compBalanceNote(opts, it) {
   const def = leaveDefOf(opts, '補休'), q = def ? quotaOf(opts, String(it.emp_id), def.code) : null;
   if (!q || !q.comp) return '';
   if (!q.allowed) return '\n補休：計時同仁沒有補休';
-  return '\n本月補休明細：加班 ' + (Number(q.ot_h) || 0) + ' − 補休 ' + (Number(q.used_h) || 0) + ' ＝ ' + compBalWord(q)
-    + (Number(q.balance_h) < 0 ? '（當月要用加班補平）' : '');
+  return '\n本月補休明細：加班 ' + (Number(q.ot_h) || 0) + ' − 已補休 ' + (Number(q.used_h) || 0) + ' ＝ ' + compBalWord(q)
+    + (compOver(q.balance_h) ? '（當月要用加班補平）' : '');
 }
 
 // ---- 核定工時的上下班時間跟班表連動（2026-10-29，docs/duty-shift-from-schedule/requirements.md）----
