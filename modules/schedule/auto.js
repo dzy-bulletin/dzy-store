@@ -30,13 +30,18 @@ const pinOf = (ctx, e, d) => ((ctx.pins || {})[e] || {})[d] || null;
 /** 這個人那天在別家店已經有班（同名，T02 起伺服器給 ctx.elsewhere／elsewhereMin）：本店那天不排他（2026-11-17 Eason）。
  *  做法：當成一筆「指定休假」（標 elsewhere），本店那格排成休假；但他那天其實在上班 → 連續上班照算、也不佔他該休的天數（elseDay）。
  *  那天已經有指定（休假／上班／班別）或本店已有格子的不動（店長自己排的，規則檢查照舊會擋跨店超過 10 小時）。 */
-function withElsewhere(ctx) {
+export function withElsewhere(ctx) {
   const src = [ctx.elsewhere || {}, ctx.elsewhereMin || {}];
   if (!src.some(o => Object.keys(o).length)) return ctx;
   const dates = new Set(periodDates(ctx.period)), pins = Object.assign({}, ctx.pins || {});
+  const staffBy = new Map((ctx.staff || []).map(s => [s.emp_id, s]));
   let n = 0;
   for (const o of src) for (const e of Object.keys(o)) for (const d of Object.keys(o[e] || {})) {
     if (!dates.has(d) || !o[e][d] || (pins[e] && pins[e][d]) || ((ctx.days || {})[e] || {})[d]) continue;
+    // 本店這一列那天不在職（到職前、離職後）：本來就不會排他，不需要也不可以替他補「別處有班」——自動補的指定不能變成整期排不出來的原因（2026-11-29；
+    //   同名同仁在別家有班、本店那一列是離職的支援／舊帳號列，整期被「不在職，不能指定」擋住）。手動點的指定（sch_pins 真的有的）不在這裡，照舊由 inputProblems 報
+    const st = staffBy.get(e);
+    if (st && !employed(st, d)) continue;
     pins[e] = Object.assign({}, pins[e]); pins[e][d] = { kind: 'off', elsewhere: true }; n++;
   }
   return n ? Object.assign({}, ctx, { pins }) : ctx;
@@ -54,7 +59,7 @@ export function inputProblems(ctx) {
     for (const d of dates) {
       const p = pinOf(ctx, e, d);
       if (!p) continue;
-      if (!employed(st, d)) P.push(`${st.name} ${md(d)} 不在職，不能指定`);
+      if (!employed(st, d)) { if (!p.elsewhere) P.push(`${st.name} ${md(d)} 不在職，不能指定`); }      // 自動補的「別處有班」（elsewhere）不報：不在職的日子本來就不排他（雙保險，withElsewhere 也不補）；只有店長手動點的指定才報
       else if (p.kind === 'shift' && !ctx.shifts[p.shift_id]) P.push(`${st.name} ${md(d)} 指定的班別不存在`);
       else if (p.kind === 'shift' && !allowedOf(ctx, e, d).includes(p.shift_id)) P.push(`${st.name} ${md(d)} 指定的班別不在他能上的班裡`);
     }
