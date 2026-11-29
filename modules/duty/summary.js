@@ -5,6 +5,9 @@ import { S, call, callAll, h, tipText } from './state.js';
 import { xLine, MONTH_TAIL } from './mirror-line.js';      // 資料更新於（整月申請從副本給時，2026-11-20）
 import { taipeiToday, tsLabel, shortDate } from './calc.js';
 import { buildRows, filterRows, totals, empKey, empOptions, empResolve, ALL_EMP, numbered, defaultYm, ymAdd, ymLabel, xlsSafe, CAT_LABEL, CAT_ORDER, SLIP_TITLE, MERGED, OT_NOTE, compBankRows, compSheet, compNoneText } from './summary-calc.js';
+// 總部同仁出差單（2026-11-27）：伺服器帶 hq_trip:1 才用得到（開關 HQ_TRIP_ON）；沒帶時下面所有 hq 分支都不走，畫面跟以前一樣
+import * as HQ from './summary-hq.js';
+import { hqFilter, hqCounts, hqEmpOptions, hqEmpResolve, HQ_TEXT } from './summary-hq-calc.js';
 
 // 樣式另放 summary.css（畫面、手機卡片、列印），第一次進來才掛上（同耗損登記 loss.css 的掛法）
 export function css() {
@@ -20,7 +23,8 @@ const ctxKey = () => [S.key, S.all ? 'ALL' : '', S.asStore].join('|');
 function state() {
   if (!SM || SM.ck !== ctxKey()) {
     SM = { ck: ctxKey(), ym: defaultYm(taipeiToday()), data: null, rows: [], err: null, tok: 0,
-      f: { stores: null, kinds: CAT_ORDER.slice(), status: 'approved', empText: '', check: false }, picked: new Set() };
+      f: { stores: null, kinds: CAT_ORDER.slice(), status: 'approved', empText: '', check: false }, picked: new Set(),
+      hqAvail: false, hq: HQ.init(), hqWant: HQ.savedOn(), hqOk: 'all', hqPrev: null };      // 總部同仁（hq_trip）：hqAvail＝伺服器有帶；hqWant＝使用者打開了
   }
   return SM;
 }
@@ -36,8 +40,15 @@ const attachText = r => (r.attach === true ? '有' : r.attach === false ? '無' 
 const ts = v => (v ? tsLabel(v) : '');
 const storeNameOf = () => (S.asStore ? S.asName : (SM && SM.defName) || '');
 // 同仁搜尋框打的字 → 篩選條件（完全等於清單某一項＝那一位；其他＝姓名或員編的一部分）；畫面、要確認筆數、列印、Excel 都用同一份
-const empFilter = st => empResolve(empOptions(st.rows, empText), st.f.empText);
-const filt = (st, extra) => filterRows(st.rows, Object.assign({}, st.f, empFilter(st), extra));
+const empFilter = st => (hqActive(st) ? { emp: '', q: '' } : empResolve(empOptions(st.rows, empText), st.f.empText));
+const filt = (st, extra) => {
+  if (!hqActive(st)) return filterRows(st.rows, Object.assign({}, st.f, empFilter(st), extra));
+  // 只看總部同仁：同仁選單是「同一人多帳號一項」；確認篩選只在畫面列表用（noOk＝算上方那一行時不套）
+  const cur = HQ.curStore(), hr = hqEmpResolve(hqEmpOptions(st.rows, st.hq.map, cur, empText), st.f.empText, ALL_EMP);
+  const base = filterRows(st.rows, Object.assign({}, st.f, { emp: '', q: hr.q }, extra));
+  return hqFilter(base, { hqMap: st.hq.map, cur, person: hr.person, ok: extra && extra.noOk ? 'all' : st.hqOk, marks: st.hq.marks });
+};
+const hqActive = st => !!(st && st.hqAvail && st.hqWant);
 
 // 一覽表欄位（需求 6A）：畫面、列印、Excel 共用同一份
 const COLS = [
@@ -57,7 +68,7 @@ export function renderSummary(ctx) {
   el.append(bar, comp, out);
   compLoad(comp);
   drawBar(bar, out);
-  if (st.data || st.err) drawOut(out); else load(out);
+  if (st.data || st.err) { drawOut(out); if (hqActive(st) && st.hq.loaded) hqPoll(out); } else load(out);
 }
 
 function load(out) {
@@ -70,17 +81,88 @@ function load(out) {
     st.err = null; st.data = r || {};
     const prevEmp = empFilter(st).emp;      // 原本選定的那一位（從清單點選的）
     st.rows = buildRows(st.data, { store: '', storeName: storeNameOf() });
+    st.hqAvail = HQ.avail(st.data); st.hq.rowsAt = Date.now();
+    if (hqActive(st) && !st.hqPrev) { st.hqPrev = { kinds: st.f.kinds.slice(), status: st.f.status }; st.f.kinds = ['trip']; st.f.status = 'all'; }      // 上次開著（這台瀏覽器記得）：一樣套出差＋全部狀態
     st.storeList = S.all ? (Array.isArray(st.data.stores) ? st.data.stores.filter(x => x && x.ok).map(x => ({ code: x.store, name: x.storeName })) : []) : [];
     if (st.f.stores) st.f.stores = st.f.stores.filter(c => st.storeList.some(x => x.code === c));
     if (prevEmp && !st.rows.some(r => empKey(r) === prevEmp)) st.f.empText = '';      // 換月份後這位沒有申請單了：回「全部同仁」
     st.picked = new Set([...st.picked].filter(k => st.rows.some(r => r.key === k)));
     if (out.isConnected) { const bar = out.parentNode && out.parentNode.querySelector('.sm-bar'); if (bar) drawBar(bar, out); drawOut(out); }
     { const c = document.getElementById('smComp'); if (c && st.comp && st.comp.stores) compDraw(c); }      // 補休帳：用申請單姓名補名冊沒有的人
+    if (hqActive(st)) hqStart(out);
   }, e => {
     if (!SM || SM.ck !== ck || tok !== st.tok) return;
     st.err = e; st.data = null; st.rows = [];
     if (out.isConnected) drawOut(out);
   });
+}
+
+// ---- 總部同仁（hq_trip）：打開／關掉、讀勾選、輪詢、重讀申請單 ----
+function hqToggle(on, bar, out) {
+  const st = SM;
+  st.hqWant = !!on; HQ.saveOn(on);
+  if (on) {      // 打開的那一刻套一次：只看出差、全部狀態（之後使用者可以再改）；關掉時回到打開前的單別與狀態
+    st.hqPrev = { kinds: st.f.kinds.slice(), status: st.f.status };
+    st.f.kinds = ['trip']; st.f.status = 'all'; st.f.empText = ''; st.hqOk = 'all';
+    drawBar(bar, out); drawOut(out); hqStart(out);
+  } else {
+    HQ.stopPoll(st); st.hq.gen++;
+    if (st.hqPrev) { st.f.kinds = st.hqPrev.kinds; st.f.status = st.hqPrev.status; st.hqPrev = null; }
+    st.f.empText = '';
+    drawBar(bar, out); drawOut(out);
+  }
+}
+// quiet＝每 5 分鐘重讀後：不先畫「載入中…」，讀完再換；正在打備註就只換勾選那幾格
+function hqStart(out, quiet) {
+  const st = SM;
+  HQ.stopPoll(st);
+  const gen = ++st.hq.gen, ym = st.ym;
+  if (!quiet) { st.hq.loaded = false; st.hq.ver = 0; if (out.isConnected) drawOut(out); }
+  HQ.fetchMarks(st, true).then(ch => {
+    if (SM !== st || st.hq.gen !== gen || st.ym !== ym) return;
+    if (ch === 'reload') { if (!st.hq.reloaded) { st.hq.reloaded = true; load(out); } return; }      // 伺服器還沒給過這個月的申請單：重讀一次申請單（只試一次）
+    st.hq.reloaded = false;
+    const typing = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('sm-note');
+    if (out.isConnected && quiet && typing) { HQ.updateCells(st, [...st.hq.marks.keys()]); hqTop(out); }
+    else if (out.isConnected) { const bar = out.parentNode && out.parentNode.querySelector('.sm-bar'); if (bar) drawBar(bar, out); drawOut(out); }
+    hqPoll(out);
+  }, e => {
+    if (SM !== st || st.hq.gen !== gen) return;
+    st.hq.loaded = true; st.hq.src = null;
+    if (out.isConnected) { drawOut(out); const m = document.getElementById('smMsg'); if (m) { m.className = 'sm-msg bad'; m.textContent = '✕ ' + HQ_TEXT.SAVE_FAIL + ((e && e.message) || ''); } }
+    hqPoll(out);
+  });
+}
+function hqPoll(out) {
+  const st = SM;
+  HQ.startPoll(st, {
+    active: () => SM === st && hqActive(st) && out.isConnected,
+    update: keys => { HQ.updateCells(st, keys); hqTop(out); },
+    reloadRows: () => hqRows(out),
+  });
+}
+// 上方那一行重算（勾選數字變了）
+function hqTop(out) {
+  const st = SM;
+  if (!hqActive(st) || !st.hq.loaded) return;
+  const old = [...out.querySelectorAll('#smHqWarn, #smHqLine')];
+  const fresh = HQ.topLines(st, hqCounts(filt(st, { noOk: true }), st.hq.map, HQ.curStore(), st.hq.marks));
+  if (!old.length) return;
+  old[0].before(...fresh); old.forEach(x => x.remove());
+}
+// 每 5 分鐘重讀申請單（新單、狀態變了）：不清畫面；正在打備註就等下一輪
+async function hqRows(out) {
+  const st = SM, ym = st.ym, ck = st.ck;
+  try {
+    const r = await (S.all ? callAll('mgr_req_month', { ym }) : call('mgr_req_month', { ym }));
+    if (SM !== st || st.ck !== ck || st.ym !== ym) return;
+    st.data = r || {}; st.err = null;
+    st.rows = buildRows(st.data, { store: '', storeName: storeNameOf() });
+    st.hqAvail = HQ.avail(st.data); st.hq.rowsAt = Date.now();
+    st.picked = new Set([...st.picked].filter(k => st.rows.some(x => x.key === k)));
+  } catch (e) { st.hq.rowsAt = Date.now(); }      // 讀不到：照舊用手上那份，5 分鐘後再試
+  if (SM !== st) return;
+  if (hqActive(st)) hqStart(out, true); else if (out.isConnected) drawOut(out);
 }
 
 // ---- 篩選列 ----
@@ -98,6 +180,7 @@ function drawBar(bar, out) {
   if (![...ym.options].some(o => o.value === st.ym)) { const o = h('option', null, ymLabel(st.ym), { value: st.ym }); o.selected = true; ym.append(o); }
   ym.onchange = () => { st.ym = ym.value; st.data = null; st.err = null; load(out); };
   fm.append(ym); g.append(fm);
+  if (st.hqAvail) g.append(HQ.toggleField(st.hqWant, !S.all, on => hqToggle(on, bar, out)));
   // 門市：全部門市＝多選（讀得到的店）；單一門市＝目前這家
   const fs = h('div', 'fld sm-f sm-f-wide'); fs.append(h('label', null, '門市'));
   if (S.all) {
@@ -135,13 +218,14 @@ function drawBar(bar, out) {
   ei.value = st.f.empText;
   const dl = h('datalist', null, null, { id: 'smEmpList' });
   dl.append(h('option', null, null, { value: ALL_EMP }));
-  empOptions(st.rows, empText).forEach(o => dl.append(h('option', null, null, { value: o.label })));
+  (hqActive(st) ? hqEmpOptions(st.rows, st.hq.map, HQ.curStore(), empText) : empOptions(st.rows, empText)).forEach(o => dl.append(h('option', null, null, { value: o.label })));
   let composing = false;      // 注音、拼音選字中的半成品不要拿去篩
   const apply = () => { if (ei.value.trim() === ALL_EMP) ei.value = ''; st.f.empText = ei.value; drawOut(out); };
   ei.addEventListener('compositionstart', () => { composing = true; });
   ei.addEventListener('compositionend', () => { composing = false; apply(); });
   ei.addEventListener('input', () => { if (!composing) apply(); });
   fe.append(ei, dl); g.append(fe);
+  if (hqActive(st)) g.append(HQ.okField(st.hqOk, v => { st.hqOk = v; drawBar(bar, out); drawOut(out); }));
   // 只看要確認
   const fc = h('label', 'sm-chk sm-only');
   const cc = h('input', null, null, { type: 'checkbox', id: 'smCheck' }); cc.checked = st.f.check;
@@ -172,6 +256,10 @@ function drawOut(out) {
     fb.append(b); out.append(fb);
   }
   { const xl = xLine(st.data, 'smAt', MONTH_TAIL); if (xl) out.append(xl); }
+  if (hqActive(st)) {
+    if (!st.hq.loaded) { out.append(h('div', 'card du-center', '載入中…')); return; }
+    HQ.topLines(st, hqCounts(filt(st, { noOk: true }), st.hq.map, HQ.curStore(), st.hq.marks)).forEach(x => out.append(x));
+  }
   const rows = filt(st), t = totals(rows);
   const nCheck = filt(st, { check: true }).length;
   const top = h('div', 'sm-top');
@@ -318,11 +406,14 @@ function table(rows, out) {
   const thr = h('tr');
   thr.append(h('th', 'sm-c-seq', '序號'));      // 最前面：照目前畫面（篩選＋排序後）從 1 編到最後一筆
   const th0 = h('th', 'sm-c-pick'), all = h('input', null, null, { type: 'checkbox', id: 'smAll', 'aria-label': '全選目前列出的' });
+  const hqOn = hqActive(st), cur = hqOn ? HQ.curStore() : '';
+  if (hqOn) { th0.append(document.createTextNode(HQ_TEXT.PICK), h('br')); st.hq.cells = new Map(); }      // 總部同仁：這一欄是選來列印的，表頭寫「列印」，跟「確認」分開
   all.checked = rows.every(r => st.picked.has(r.key)); all.indeterminate = !all.checked && rows.some(r => st.picked.has(r.key));
   all.onchange = () => { rows.forEach(r => (all.checked ? st.picked.add(r.key) : st.picked.delete(r.key))); drawOut(out); };
   th0.append(all); thr.append(th0);
   if (multi) thr.append(h('th', null, '門市'));
   COLS.forEach(([k, label]) => thr.append(h('th', 'sm-c-' + k, label)));
+  if (hqOn) thr.append(h('th', 'sm-c-ok', HQ_TEXT.OK_FIELD), h('th', 'sm-c-note', HQ_TEXT.NOTE));
   tbl.append(h('thead')); tbl.tHead.append(thr);
   const tb = h('tbody');
   for (const { seq, r } of numbered(rows)) {
@@ -342,6 +433,11 @@ function table(rows, out) {
       else td.textContent = f(r);
       tr.append(td);
     });
+    if (hqOn) {
+      const msgEl = () => document.getElementById('smMsg');
+      tr.append(...HQ.cells(st, r, cur, tr, { msg: (x, bad) => { const m = msgEl(); if (m) { m.className = 'sm-msg' + (bad ? ' bad' : ''); m.textContent = x ? (bad ? '✕ ' : '') + x : ''; } }, changed: () => hqTop(out) }));
+      if (HQ.hqUnmapped(st, r, cur)) { const e = tr.querySelector('.sm-c-emp'); if (e) e.append(h('span', 'sm-unmapped', HQ_TEXT.UNMAPPED)); }
+    }
     tb.append(tr);
   }
   tbl.append(tb); wrap.append(tbl);
@@ -505,9 +601,10 @@ async function exportXlsx(rows, failed, btn, msg) {
     const X = await loadXlsx();
     const safe = a => a.map(v => xlsSafe(v));
     const miss = failed.length ? [[missText(failed)]] : [];
-    const head = ['序號', '門市'].concat(COLS.map(c => c[1]));
+    const hqOn = hqActive(SM), cur = hqOn ? HQ.curStore() : '';      // 總部同仁：多「已確認、確認人、確認時間、備註」四欄
+    const head = ['序號', '門市'].concat(COLS.map(c => c[1]), hqOn ? HQ.XLS_HEAD : []);
     const body = numbered(rows).map(({ seq, r }) => safe([seq, r.storeName || storeNameOf(), r.date].concat(COLS.slice(1).map(([k, , f]) => (k === 'req' ? (r.reqHours != null ? r.reqHours : '—')
-      : k === 'fin' ? (r.finalText ? r.finalText : r.finalHours != null ? r.finalHours : '—') : f(r))))));
+      : k === 'fin' ? (r.finalText ? r.finalText : r.finalHours != null ? r.finalHours : '—') : f(r))), hqOn ? HQ.xlsCells(SM, r, cur) : [])));
     const wb = X.utils.book_new();
     X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(miss.concat([head], body)), '明細');
     const tot = [['申請單總表合計'], ['月份', ymLabel(SM.ym)], ['狀態篩選', statusWord()]];

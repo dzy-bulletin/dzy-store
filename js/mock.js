@@ -9,6 +9,7 @@ import { LEAVE_TYPES as MOCK_LEAVES, viewCanWrite } from '../modules/duty/calc.j
 import { isVoteDay } from '../modules/duty/vote-days.js';      // 投票日不檢查滿 8 小時（同打卡端 reqFt8_，2026-11-29）
 import { cardDiffs } from '../modules/duty/core-calc.js';      // 每張卡跟核定差（同打卡端 reqCardDiffs_）   // 假別名稱沿用內建清單，假後端的「薪酬假別表」預設就是這些
 import { inventory as invMock, homeItems as invHome } from './mock-inventory.js';   // 庫存盤點假後端（另一支檔案）
+import { hqCfg, hqAct } from './mock-hq.js';      // 總部同仁出差單（2026-11-27）
 const KEY = 'dzystore_mockdb';
 // e2e 注入的資料（window.__E2E_DATA，由測試每次隨機產生）；沒有就用下面內建預設，示範模式不受影響。
 const E2E = () => (typeof window !== 'undefined' && window.__E2E_DATA) || {};
@@ -658,6 +659,8 @@ function dutyAll(b, s, me) {
   if (out.failed.length === stores.length) return fail('UPSTREAM', '打卡系統暫時沒有回應，請稍後再試');
   return ok(out);
 }
+// 總部同仁出差單（mock-hq.js）：某家店某個月的申請單（同 mgr_req_month 的 items 來源；單一門市時示範模式各店共用 dutyDb，登入那家店＝dutyDb）
+function hqItemsOf(code, ym, own) { const d = code === own ? dutyDb() : dutyStore(code); const m = d.month || { reqs: [] }; return d.reqs.concat(m.reqs || []).filter(r => String(r.date).slice(0, 7) === ym); }
 function dutyDb() {
   const E = E2E().duty;
   if (!db.duty && E) db.duty = { brk: [...E.brk], faults: [], calls: {}, approved: {}, leave: {}, roster: clone(E.roster), devices: clone(E.devices), notices: clone(E.notices), binds: clone(E.binds || []), reqs: clone(E.reqs || []), plans: clone(E.plans || {}) };
@@ -802,6 +805,11 @@ function markSelf(d, action, b, r) {
 function payLockMsg(d, date) { const ym = String(date || '').slice(0, 7); return ym && [].concat(d.payLocked || []).includes(ym) ? ym + ' 薪資已鎖定，請先到薪資頁解鎖這個月' : ''; }
 function dutyHas(emp, date) { const f = fakeOf(emp); return !!f && (f.segs.length > 0 || !!f.attempts); }
 function duty(action, me, s, b) {
+  // 總部同仁出差單（2026-11-27，mock-hq.js）：只有 localStorage 有 dzystore_mock_hq 才開（＝伺服器 HQ_TRIP_ON=1）；個人登入才有
+  if (hqCfg() && me.person && me.role !== 'admin') {
+    if (action === 'req_mark_list' || action === 'req_mark_set') return hqAct(db, hqCfg(), action, me, s, b, { ok, fail, itemsOf: (code, ym) => hqItemsOf(code, ym, s.code), nameOf: sub => ((PM && PM.personaOf(db, sub)) || {}).name || sub });
+    if ((action === 'mgr_req_month' || (action === 'all' && b.op === 'mgr_req_month')) && !b.__hqT) { const r = duty(action, me, s, Object.assign({}, b, { __hqT: 1 })); if (r && r.ok && r.data) r.data.hq_trip = 1; return r; }
+  }
   // 管理者（2026-10-11）：admin_stores 列門市；其他動作要帶 asStore。示範模式各店共用同一份假出勤資料。
   if (me.role === 'admin') {
     if (action === 'admin_stores') return ok({ stores: Object.values(db.accounts).filter(a => !a.hidden).filter(a => a.role === 'store' && a.active).map(a => ({ code: a.code, name: a.name, label: a.name })) });
