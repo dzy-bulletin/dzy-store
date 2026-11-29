@@ -2,9 +2,21 @@
 // 2026-11-10 Eason 選 2A：剛好 15 分鐘也算（原本是超過 15 分鐘才標），跟手機一頁核定 duty/quick-calc.js 同一個標準。
 // plan：{ day_type, leave, shift_name, start, end, segs?, station?, label? }（segs＝分段班各段 [['10:00','14:00'],['17:00','21:00']]，2 段以上才有）（dayPlan 的一筆；label＝月曆版休假名稱，例：休假、指定休）或 undefined；segments：打卡段 [{in:'HH:MM', out:'HH:MM'|null}]
 import { LEAVES } from './rules.js';
+import { LATE_LEAD_FROM } from '../duty/core-calc.js';      // 上午整段沒到改算遲到的生效日（2026-11-26，跟打卡端同一天）
 export const THRESHOLD_MIN = 15;
 const toMin = (hm) => { const m = /^(\d{1,2}):(\d{2})$/.exec(hm || ''); return m ? +m[1] * 60 + +m[2] : null; };
 const LEAVE = Object.assign(Object.fromEntries(LEAVES), { '國': '國定假日' });
+/** 晚到分鐘不算不打卡休息帶（2026-11-26 上午整段沒到改算遲到，同 duty/core-calc.js 步驟 3）：班表整段蓋過休息帶（例 央廚 08–17 蓋過 12–13）時，
+ *  班表開始到上班卡之間落在休息帶的分鐘扣掉（12:47 到＝240，原本 287）。半天班沒蓋過休息帶、沒有休息帶、沒晚到＝照舊 fi−s。s／e／fi 都是分鐘（e 跨夜已加 1440）。
+ *  date＝這天日期：生效日（LATE_LEAD_FROM）以前或不知道日期＝照舊 fi−s（跟主線逐字相同） */
+export function lateMinusBrk(s, e, fi, brk, date) {
+  let late = fi - s;
+  if (!(LATE_LEAD_FROM && /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) && String(date) >= LATE_LEAD_FROM)) return late;
+  const bs = toMin(brk && brk.start), be = toMin(brk && brk.end);
+  if (!(late > 0) || bs == null || be == null || be <= bs) return late;
+  for (const k of [0, 1440]) if (s <= bs + k && e >= be + k) late -= Math.max(0, Math.min(fi, be + k) - Math.max(s, bs + k));
+  return late;
+}
 
 export function comparePlan(plan, segments, opts) {
   const segs = (segments || []).filter((s) => s && (s.in || s.out));
@@ -33,7 +45,8 @@ export function comparePlan(plan, segments, opts) {
     if (fo !== null && fo < firstIn && fo > s) firstIn -= 1440;
   }
   const lastOutRaw = toMin((segs.slice().reverse().find((x) => x.out) || {}).out);
-  if (firstIn !== null && s !== null && firstIn - s >= THRESHOLD_MIN) flags.push(`晚到 ${firstIn - s} 分`);
+  const lateM = firstIn !== null && s !== null ? lateMinusBrk(s, e, firstIn, opts && opts.brk, opts && opts.date) : null;      // 休息帶不算（2026-11-26；opts.date 生效日起才算）
+  if (lateM !== null && lateM >= THRESHOLD_MIN) flags.push(`晚到 ${lateM} 分`);
   const stillIn = segs.some((x) => x.in && !x.out);   // 還沒打下班卡＝當作還在、不算早退（同分段班 compareSegs；2026-10-29 光復：19:56 回來上班卻被拿 19:27 比成早退 243 分）
   if (lastOutRaw !== null && e !== null && !stillIn) {
     const out = lastOutRaw < s ? lastOutRaw + 1440 : lastOutRaw;

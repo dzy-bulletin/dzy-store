@@ -973,7 +973,9 @@ function dutyDo(d, action, b) {
         plan: (d.plans && d.plans[r.emp_id]) || null, brk: { start: d.brk[0], end: d.brk[1] }, ...(Array.isArray(d.ftEmps) ? { ft: d.ftEmps.includes(r.emp_id) } : {}) };      // ft：正職（2026-11-13，e2e 設 d.ftEmps 才有）
       if (r.no_line) out.no_line = true;                // 打卡端 mgr_day 帶的「沒綁 LINE」（2026-11-10）
       if (d.empElse && d.empElse[date + r.emp_id]) Object.assign(out, JSON.parse(JSON.stringify(d.empElse[date + r.emp_id])));      // 伺服器 attachElsewhere 附的 elsewhere／cross_role（e2e 設 d.empElse 才有，2026-11-25）
-      if (d.capSys && Array.isArray(d.capSys[date + r.emp_id])) out.cap_sys = d.capSys[date + r.emp_id].slice();      // 系統鎖卡（打卡端 Cap10.gs capAnnotateDay_；e2e 設 d.capSys 才有，2026-11-23）
+      if (d.capSys && Array.isArray(d.capSys[date + r.emp_id])) out.cap_sys = d.capSys[date + r.emp_id].slice();
+      if (d.kzDays && d.kzDays[date + r.emp_id] && b.__who) out.kz = JSON.parse(JSON.stringify(d.kzDays[date + r.emp_id]));
+      if (d.kzOn) out.kz_on = true;      // 曠職功能啟用（外部審查第二輪 A：伺服器開關開時名單每一列都帶）      // 曠職（2026-11-26）：伺服器 kzAttach 附的疑似／已認定（開關開、個人登入才有；e2e 設 d.kzDays 才有）      // 系統鎖卡（打卡端 Cap10.gs capAnnotateDay_；e2e 設 d.capSys 才有，2026-11-23）
       const a = d.approved[date + r.emp_id]; if (a) out.approved = { ...a };
       // 人資退回（2026-11-13）：示範後端照伺服器的 attachReturns／return_ok；d.returnOk＝true 時示範人資身分（能退回）
       const ret = (d.returns || []).find(x => x.status === 'open' && x.emp_id === r.emp_id && x.date === date);
@@ -985,7 +987,7 @@ function dutyDo(d, action, b) {
       }
       return out;
     }).sort((x, y) => (dutyHas(y.emp_id) ? 1 : 0) - (dutyHas(x.emp_id) ? 1 : 0));
-    return ok({ date, employees });
+    return ok(Object.assign({ date, employees }, d.kzOn ? { kz_on: true } : {}));      // 曠職功能啟用（伺服器開關開才帶 kz_on；e2e 設 d.kzOn 才有）
   }
   if (action === 'mgr_pending_approvals') {
     const items = [], ym = today.slice(0, 7);
@@ -1012,6 +1014,29 @@ function dutyDo(d, action, b) {
     if (payLockMsg(d, date)) return fail('BAD_INPUT', payLockMsg(d, date));      // 薪資鎖月
     const emp = d.roster.find(r => r.emp_id === b.emp_id); if (!emp) return fail('NOT_FOUND', '名冊裡找不到這位同仁，請重新整理。');
     if (b.__who && !viewCanWrite(b.__who.view, 'hours', b.emp_id)) return fail('FORBIDDEN', DENY_EMP_MSG);      // 只看名單的人不能核定（2026-11-15）
+    // 認定曠職（2026-11-26，合約 v1.1；e2e 設 d.kzOn 才有）：門市共用登入＝今天的 bad_leave_type；d.kzFail[日期+工號]＝打卡端擋下的原句（句 9–13；kz_day_done 時伺服器換成既有的字）；
+    //   成功＝核定 0 小時＋假別曠職（時數＝班表時數）、回句 8。沒設 d.kzOn＝照原本（示範模式不會有人送曠職）
+    if (d.kzOn && (Array.isArray(b.leaves) ? b.leaves : []).some(x => x && String(x.type || '').trim() === '曠職')) {
+      (window.__kzSent = window.__kzSent || []).push(JSON.parse(JSON.stringify(b)));
+      if (!b.__who) return fail('BAD_INPUT', '這個假別尚未在薪酬假別表放行，請聯絡管理者。');
+      if ((b.periods || []).length || b.leaves.length > 1) return fail('BAD_INPUT', '曠職不能跟其他假別或上班時段一起核定');
+      const kf = (d.kzFail || {})[date + emp.emp_id]; if (kf) return fail('BAD_INPUT', kf);
+      const k0 = (d.kzDays || {})[date + emp.emp_id] || {}, kh = Number(k0.h) || 0;
+      const by = String(b.__who.by || '');
+      d.approved[date + emp.emp_id] = { periods: [], approved_hours: 0, status_text: '全天請假', manager_name: by, dup_ignore: [] };
+      d.leave[date + emp.emp_id] = [{ type: '曠職', hours: kh }];
+      (d.kzDays = d.kzDays || {})[date + emp.emp_id] = { m: 1, h: kh, at: today, by: by.replace(/（[^（）]*）$/, '') };
+      return ok({ date, emp_id: emp.emp_id, name: emp.name, periods: [], approved_hours: 0, leaves: [{ type: '曠職', hours: kh }], leave_type: '曠職', leave_hours: kh, status_text: '全天請假', manager_name: by, dup_ignore: [], kz: { hours: kh },
+        message: '已認定 ' + (+date.slice(5, 7)) + '/' + (+date.slice(8, 10)) + ' 曠職（' + kh + ' 小時）' });
+    }
+    // 撤銷認定曠職（2026-11-29 主管定案選 B；打卡端 Code.gs kzRevokePlan_；e2e 設 d.kzOn 才有）：已認定那天、個人登入、空時段＋假別陣列全空白＝撤銷：
+    //   那天核定與假別都拿掉（回到未核定）、回 kz_revoked。其他情況照原本（往下走，空送出照舊 bad_periods）
+    if (d.kzOn && b.__who && Array.isArray(b.periods) && !b.periods.length && Array.isArray(b.leaves) && b.leaves.every(x => !x || !String(x.type || '').trim())
+        && ((d.kzDays || {})[date + emp.emp_id] || {}).m === 1 && d.approved[date + emp.emp_id]) {
+      const k = date + emp.emp_id, revoked = { approved: 1, leave: leaveList(d.leave[k]).length };
+      delete d.approved[k]; delete d.leave[k]; delete d.kzDays[k];
+      return ok({ date, emp_id: emp.emp_id, name: emp.name, periods: [], approved_hours: '', leaves: [], leave_type: '', leave_hours: '', status_text: '', manager_name: String(b.__who.by || ''), entered_at: '', dup_ignore: [], kz_revoked: true, revoked });
+    }
     const multi = Array.isArray(b.leaves);
     const raw = multi ? b.leaves : [{ type: b.leave_type, hours: b.leave_hours }];
     if (raw.length > 4) return fail('BAD_INPUT', '一天最多記 4 種假別');
@@ -1132,6 +1157,7 @@ function dutyDo(d, action, b) {
       hours = Math.round(hours * 100) / 100;
       const late = String(b.late_min ?? '').trim();
       status = late === '0' ? '主管認定不計遲到' : late !== '' && Number(late) > 0 ? '遲到' + Number(late) + '分(認定)' : '正常';
+      if (late === '' && window.__dutyStatusFor && typeof window.__dutyStatusFor[emp.emp_id] === 'string') status = window.__dutyStatusFor[emp.emp_id];      // e2e：指定打卡端會回的狀態（上午整段沒到改算遲到的灰字，test/e2e/mod_duty_latelead.py）
     }
     if (b.dry_run !== true && window.__dutyFailEmp && window.__dutyFailEmp[b.emp_id]) { delete window.__dutyFailEmp[b.emp_id]; return fail('UPSTREAM', '打卡系統暫時沒有回應，請稍後再試'); }      // e2e：指定某人的核定失敗一次
     // 規則 4（核定和打卡差 30 分鐘以上要原因）：伺服器才有的規則，示範模式預設不擋；e2e 設 d.diffRule＝分鐘數才打開（手機一頁核定測「伺服器說要原因」用）

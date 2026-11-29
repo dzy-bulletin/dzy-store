@@ -25,6 +25,80 @@ export const CARD_REASON_FROM = '2026-11-01';      // 2026-11-18 Eason「卡差 
  *  不知道日期＝不套（照舊）。**要跟打卡端 Requests.gs 的 REQ_GAP_LATE_FROM_DEFAULT_ 設成同一天**：上線日之前的日子補核定，兩邊都照舊。
  *  GAP_LATE_SCOPE：'multi'＝只有當天班表兩段以上（Eason 第 1 題 A）；'all'＝單段班也算（沒採用，留著對照打卡端 REQ_GAP_LATE_SCOPE）。 */
 export const GAP_LATE_FROM = null;        // 2026-11-21 延後生效（Codex 交叉驗證 4 個已重現問題）：關（原本 '2026-11-22'）。打卡端同時改成沒設屬性＝關，兩邊要一起開
+/** 上午整段沒到改算遲到（2026-11-26 主管「央廚這類『休息前整段沒到』改判遲到。都照推薦」；設計 _brain_out/late-first-block/design.md）。
+ *  LATE_LEAD_FROM＝生效日（寫死、沒有開關；**要跟打卡端 Requests.gs REQ_LATE_LEAD_FROM_ 同一天**）。用在三處：
+ *   ① 班表寫兩段、中間空檔整個在不打卡休息帶裡（央廚 08–12／13–17），前一段整段沒打卡、第一張卡是休息帶當中或之後的上班卡 → 兩段當一段班算遲到（第 1 題 A，見 mergeLeadSL）。
+ *      只有知道這天日期（o.date 或 o.plan.date，同 GAP_LATE_FROM）而且在生效日以後才套；不知道日期＝照舊（只預填後面那段，打卡端照樣收）。
+ *   ② 核定卡片那一句灰字（lateLeadNote）。
+ *   ③ 遲到分鐘不把不打卡休息帶算進去（步驟 3；287 → 240）、班表比對「晚到」與一頁核定橘色標籤（compare.js lateMinusBrk）同一條。
+ *  三條都只在知道日期、而且在生效日以後才套；生效日前、拿不到日期（門市登入、背景先檢查）＝跟主線逐字相同（2026-11-26 驗收第 1 項）。
+ *  生效日的正本值也寫在共用案例檔 test/fixtures/late-lead-cases-v1.json 的 effective_from，兩邊測試釘住。
+ *  測試用：o.lateLeadFrom 覆寫生效日（null＝關）、o.lateBrkOff＝true 遲到照改之前（含休息帶）——只給拿舊凍結副本比對的測試用，畫面、伺服器都不會帶。 */
+export const LATE_LEAD_FROM = '2026-11-01';      // 2026-11-26 主管改：原定 2026-12-01，改成 11/1 起（「上午整段沒到要算遲到，要從11/1開始」）
+function lateLeadOn(o) {
+  const from = o.lateLeadFrom !== undefined ? o.lateLeadFrom : LATE_LEAD_FROM;
+  const d = String(o.date || (o.plan && o.plan.date) || '');
+  return !!from && /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= from;
+}
+/** ① 班表兩段當一段（見 LATE_LEAD_FROM）：SL＝遲到用的班表段（分鐘）；fc＝當天第一張真的卡 {t, isIn}；Wraw＝打卡（含忘打卡單補的卡）。
+ *  前一段有任何打卡（含忘打卡單補的）＝不適用（打卡端照忘打卡單）。只併一組、回新的陣列；不適用回原陣列 */
+function mergeLeadSL(SL, BRKs, fc, Wraw) {
+  if (!fc || !fc.isIn || SL.length < 2 || !BRKs.length) return SL;
+  for (let k = 0; k + 1 < SL.length; k++) {
+    const a = SL[k], b = SL[k + 1];
+    if (!(a[1] < b[0] && BRKs.some((x) => a[1] >= x[0] && b[0] <= x[1]))) continue;
+    if (!(fc.t >= a[1] && fc.t < b[1])) continue;
+    if (Wraw.some((w) => Math.min(w[1], a[1]) > Math.max(w[0], a[0]))) continue;
+    const m = [a[0], b[1]]; m.moved = a.moved; m.parts = [a, b];
+    return SL.slice(0, k).concat([m], SL.slice(k + 2));
+  }
+  return SL;
+}
+/** 打卡端會不會套新規則（2026-11-26 第四輪、Codex 第二輪擋項 1、2 的根因）：逐項照抄打卡端的判斷——
+ *   Requests.gs reqLateLeadOn_（生效日 reqLateLeadDay_、休息帶設定 lateLeadBreakOk_、Code.gs lateLeadOf_、前導段已核准忘打卡單 reqLeadMissForm_）
+ *   ＋Code.gs handleMgrApprove 的「出差（核定登記的假別有出差）不套」。輸入跟打卡端一樣：這次要送的核定時段、真的打卡段（不含忘打卡單補的）、已核准申請、休息帶、日期。
+ *   打卡端另外還看「打卡未入帳（待核准裝置的卡）」：營運系統拿不到，見 progress.md 第四輪輸入對照表。
+ *   periods＝[{start,end}]；segs＝[{in,out,cross}]；reqs＝已核准申請（pending:true 的不算）；回 { ps, lead, fc, bs, be } 或 null（不套） */
+export function lateLeadClock(periods, segs, brk, reqs, date, from) {
+  const f = from !== undefined ? from : LATE_LEAD_FROM;
+  if (!f || !/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || String(date) < f) return null;           // reqLateLeadDay_
+  const bs = toMin(brk && brk.start), be = toMin(brk && brk.end);
+  if (bs == null || be == null || be <= bs) return null;                                                 // lateLeadBreakOk_
+  const ps = (periods || []).map((p) => span(toMin(p.start), toMin(p.end))).filter(Boolean).sort((x, y) => x[0] - y[0]);
+  if (ps.length < 2) return null;
+  let fc = null;      // 當天第一張卡（真的卡）；同一分鐘有下班卡＝當成下班卡
+  for (const x of segs || []) {
+    if (!x) continue;
+    const i = toMin(x.in), o = toMin(x.out), isIn = i != null, t = isIn ? i : (o == null ? null : o + (x.cross ? 1440 : 0));
+    if (t == null) continue;
+    if (fc === null || t < fc.t) fc = { t, isIn }; else if (t === fc.t && !isIn) fc.isIn = false;
+  }
+  if (!fc || !fc.isIn) return null;
+  let n = 0;
+  while (n < ps.length && ps[n][1] <= fc.t) n++;
+  if (n === 0 || n === ps.length) return null;
+  const last = ps[n - 1], next = ps[n];
+  if (!(last[1] < next[0] && last[1] >= bs && next[0] <= be) || !(fc.t < next[1])) return null;
+  const lead = ps.slice(0, n);
+  const ok = (reqs || []).filter((r) => r && r.pending !== true);
+  if (ok.some((r) => r.kind === 'trip')) return null;                                                   // 出差：handleMgrApprove hasTrip
+  const miss = ok.some((r) => {                                                                          // reqLeadMissForm_
+    if (r.kind !== 'miss') return false;
+    const a = toMin(r.start), b = toMin(r.end), ts = [a, b].filter((x) => x != null);
+    return lead.some((p) => ts.some((t) => t >= p[0] && t <= p[1]) || (r.miss_type === 'both' && a != null && b != null && (() => { const sp = span(a, b); return sp[0] < p[1] && sp[1] > p[0]; })()));
+  });
+  if (miss) return null;
+  return { ps, lead, fc, bs, be };
+}
+/** ② 核定卡片灰字（第 10 題逐句表第 1 句）。periods＝這次要送的核定時段 [{start,end}]；segs＝打卡段；brk＝不打卡休息帶；reqs＝已核准申請；date＝核定的日子。
+ *  條件＝lateLeadClock（跟打卡端同一套）；不適用回 ''。
+ *  「{08:00–12:00} 整段沒有打卡、{12:47} 才到：算遲到 {240} 分（休息 {12:00–13:00} 不算），薪資照扣。」——分鐘＝核定時段裡、第一張上班卡之前的分鐘數 */
+export function lateLeadNote(periods, segs, brk, reqs, date, from) {
+  const c = lateLeadClock(periods, segs, brk, reqs, date, from);
+  if (!c || !clockKeep(c, periods, segs, reqs, brk, date)) return '';      // 第六輪：打卡端因不變式照主線的那份也不寫（同 corePeriods）；第九輪：還沒下班也不寫（clockOpen，不看現在時間）
+  const min = total(intersect(c.ps, [[0, c.fc.t]]));
+  return c.lead.map(([a, b]) => toHm(a) + '–' + toHm(b)).join('、') + ' 整段沒有打卡、' + toHm(c.fc.t) + ' 才到：算遲到 ' + min + ' 分（休息 ' + toHm(c.bs) + '–' + toHm(c.be) + ' 不算），薪資照扣。';
+}
 export const GAP_LATE_SCOPE = 'multi';
 /** 這一天套哪個範圍：o.gapLate（測試直接指定 'off'｜'multi'｜'all'，不看日期）優先；否則看上線日（o.gapFrom 可覆寫）與這天日期（o.date 或 o.plan.date） */
 function gapScopeOf(o) {
@@ -139,7 +213,227 @@ function snapOut(t, bounds) {
  *   brk：不打卡休息帶 {start, end}（沒有就空字串）
  * @returns {null | {periods:[{start,end}], hours, notes:[string], late:number, over:[{start,end}], overMin:number}}（over＝打卡在班表＋加班單以外的時段）
  */
+/** 新規則預填的總閘（2026-11-26 第五輪，驗收員加驗：休息帶內有打卡＋當天有單據的少見組合，前端算的跟打卡端仍會不一致）。
+ *  純函式，只看輸入（打卡段、已核准申請、休息帶）。回 false＝這天照主線預填（照主線永遠不比主線糟；遲到幾分仍由打卡端決定，卡片照打卡端的算法顯示）。
+ *  每一條的理由見下；閘開多寬由 mala-clock-in tests/late-lead-xcheck.test.js（5 個種子 × 1.5 萬組＋格點）以「(a)(b)(c) 全部 0」決定。 */
+export function lateLeadShapeOk(segs, reqs, brk) {
+  const bs = toMin(brk && brk.start), be = toMin(brk && brk.end);
+  if (bs == null || be == null || be <= bs) return true;                       // 沒有休息帶：新規則本來就不會套，閘不用管
+  const docs = (reqs || []).filter((r) => r && r.pending !== true && (r.kind === 'leave' || r.kind === 'trip' || r.kind === 'miss'));
+  // ①（第五輪「休息帶裡有打卡又有單據＝照主線」）2026-11-26 第六輪拿掉：改成照抄打卡端的不變式判斷（clockKeep／clockKeepStrict，見 corePeriods），
+  //   10 種子 × 1.5 萬組＋格點的對照拿掉後 (a)–(e) 仍全 0，新規則預填的日子多回來（亂數裡閘擋回主線的從約 9% 降到約 1%，只剩 ②）
+  // ② 請假／出差單的時數換成分鐘不是整數（例 16:10–18:00 填 1.83 小時＝109.8 分）：前端「上班＋假滿 8 小時就不再多算」那段用時數算，
+  //    新規則把上午補滿後常剛好碰到上限，會切出不到 1 分鐘的時段（18:45–18:45.2），打卡端回「時段格式不對」。主線遇到同樣情形也會這樣（既有），
+  //    但新規則碰到的機會多很多，所以這種日子照主線（第五輪亂數對照 s20261127:1920、s33:14460）
+  if (docs.some((r) => (r.kind === 'leave' || r.kind === 'trip') && r.hours != null && r.hours !== '' && Math.abs(Number(r.hours) * 60 - Math.round(Number(r.hours) * 60)) > 1e-6)) return false;
+  return true;
+}
 export function corePeriods(o) {
+  // 2026-11-26 第四輪（Codex 第二輪擋項 1、2 的根因）：「這天套不套新規則」以打卡端為準——算完預填後拿這組時段問 lateLeadClock（跟打卡端同一套條件）；
+  //   打卡端不會套（例：上午有已核准的單張忘打卡單、出差、預填出來的時段沒有前導段）→ 整個照主線重算（lateLeadFrom: null＝跟改之前逐字相同）。
+  // 2026-11-26 第五輪：再加總閘 lateLeadShapeOk（沒把握的形狀一律照主線）；不論新規則預填或照主線預填，只要這份預填送出去打卡端會套新規則，
+  //   卡片顯示的遲到一律改成打卡端的算法（照主線預填時打卡端仍可能套，例 07–16 班、只打 12:42–13:13＋下午事假＝打卡端 300）。
+  if (!lateLeadOn(o)) return corePeriodsRaw(o);
+  const segs = Array.isArray(o.segs) ? o.segs : [], reqs = Array.isArray(o.reqs) ? o.reqs : [];
+  // 2026-11-26 第七輪：總閘沒過就不跑新規則那條算法（例 0.98 小時假單，新規則那條會切出碎段、甚至丟例外）；新規則那條丟例外一律照主線（主線丟就照主線丟＝跟改之前一樣）
+  const gateOk = o.lateLeadGate === false || lateLeadShapeOk(segs, reqs, o.brk);
+  let r = null;
+  if (gateOk) { try { r = corePeriodsRaw(o); } catch (e) { r = null; } }
+  const date = String(o.date || (o.plan && o.plan.date) || '');
+  const clock = (x) => (x && Array.isArray(x.periods) && x.periods.length ? lateLeadClock(x.periods, segs, o.brk, reqs, date, o.lateLeadFrom) : null);
+  // 2026-11-26 第六輪（不變式；主管選維持範圍）：打卡端套不套＝lateLeadClock 成立、而且 clockKeep（照抄 Requests.gs reqLateLeadKeep_：
+  //   新規則讓缺卡／核定比打卡多判不過、主線判得過＝這份照主線）。第四輪「休息帶裡打一段、休息後晚回來 ≥30 分」那條是這裡的一個特例，併進來
+  // 2026-11-27 第九輪：「還沒下班」（clockOpen）不看現在時間，前端不再收 o.now（第七輪加的、第八輪縮小的都拿掉）
+  const sends = (x) => { const k = clock(x); return k && clockKeep(k, x.periods, segs, reqs, o.brk, date) ? k : null; };
+  // 新規則的預填只在「打卡端照新規則判得過那兩條」時才用（clockKeep 的 strict 版）；判不過就改給主線的預填——主線預填是不同的時段，常常核得了
+  //   （第四輪變體 6：休息帶裡打一段、休息後晚回來 ≥30 分；第六輪對照又找到同類 16 組）
+  const sendsNew = (x) => { const k = clock(x); return k && clockKeepStrict(k, x.periods, segs, reqs, o.brk, date) ? k : null; };
+  let out = r, c = sendsNew(r);
+  if (!gateOk || !c) out = null;      // o.lateLeadGate＝false：只給量測閘擋掉多少的測試用；總閘沒過、新版算不出時段或丟例外、打卡端不會套 → 照主線
+  if (!out) { out = corePeriodsRaw(Object.assign({}, o, { lateLeadFrom: null })); c = sends(out); }
+  if (!c) return out;
+  // 卡片顯示的遲到＝這份預填送出去時打卡端狀態的遲到：前導段合計（核定時段裡、第一張卡之前）＋其餘段照打卡端 computeApprovalStatus 的比法
+  const late = total(c.lead) + clockRestLate(c.ps.slice(c.lead.length), segs);
+  if (late === out.late) return out;
+  const fixed = Object.assign({}, out, { late });
+  const at = out.notes.findIndex((x) => /^遲到 \d+ 分（薪資照扣）$/.test(x));
+  fixed.notes = out.notes.filter((x, i) => i !== at);
+  if (late > 0) fixed.notes.splice(at >= 0 ? at : 0, 0, '遲到 ' + late + ' 分（薪資照扣）');
+  return fixed;
+}
+/* ── 打卡端「新規則會不會讓這份送出核定不了」的照抄（2026-11-26 第六輪，Requests.gs reqLateLeadCoreOk_／reqLateLeadKeep_）──
+ * 打卡端只在綁單兩條（缺卡張數 reqBindMissCards_、核定比打卡多 reqOverCreditMin_）新規則判不過、主線判得過時，這份送出照主線。下面逐支照抄（分鐘為單位）：
+ *   breakBlocksFor_／loneCardsForPeriods_（Code.gs）、reqBindMissCards_、reqSegsWithMiss_、reqOverCreditMin_、reqOverSegsKnown_、reqLeaveBackMs_／reqLeaveStartMs_（Requests.gs）。
+ * 營運系統拿不到、照預設的：綁單／加嚴起算日（打卡端指令碼屬性 REQ_BIND_FROM／REQ_STRICT_FROM，預設都是 2026-11-01）、還在上班那張卡（working）、
+ *   中途離開比照遲到（兩邊都關）、主管還沒填的遲到欄（預填當下一律空白）。見 progress.md 第六輪。 */
+const CLOCK_BIND_FROM = '2026-11-01', CLOCK_STRICT_FROM = '2026-11-01', CLOCK_STRICT_DIFF_MIN = 30, CLOCK_NEAR = 240;
+const gapByBrk = (a, b, bw) => !!bw && a < bw[1] && b > bw[0];      // Code.gs gapExplainedByBreak
+function clockLone(ps, full, cards) {                                     // Code.gs loneCardsForPeriods_（ps：[{s,e}]）
+  const open = ps.map((p, i) => i).filter((i) => !full.some((f) => Math.min(ps[i].e, f.out) - Math.max(ps[i].s, f.in) > 0));
+  if (!open.length || !cards.length || cards.length > 8) return {};
+  let best = {}, bestN = 0, bestD = Infinity;
+  const dist = (c, i) => { const d = c.in != null ? Math.abs(c.in - ps[i].s) : Math.abs(c.out - ps[i].e); return d <= CLOCK_NEAR ? d : null; };
+  const walk = (ci, pick, n, tot) => {
+    if (ci === cards.length) { if (n > bestN || (n === bestN && n > 0 && tot < bestD)) { bestN = n; bestD = tot; best = Object.assign({}, pick); } return; }
+    walk(ci + 1, pick, n, tot);
+    for (const i of open) { if (pick[i]) continue; const d = dist(cards[ci], i); if (d === null) continue; pick[i] = cards[ci]; walk(ci + 1, pick, n + 1, tot + d); delete pick[i]; }
+  };
+  walk(0, {}, 0, 0);
+  return best;
+}
+function clockBlocks(ps, segs, bw) {                                      // Code.gs breakBlocksFor_
+  const sorted = ps.slice().sort((a, b) => a.s - b.s);
+  if (!bw) return sorted;
+  const merged = [];
+  sorted.forEach((p, k) => { const l = merged[merged.length - 1]; if (l && p.s > l.e && gapByBrk(l.e, p.s, bw)) { l.e = Math.max(l.e, p.e); l.last = k; } else merged.push({ s: p.s, e: p.e, first: k, last: k }); });
+  if (merged.length === sorted.length) return sorted;
+  const full = segs.filter((x) => x.in != null && x.out != null), cards = segs.filter((x) => (x.in == null) !== (x.out == null));
+  const hasFull = (b) => full.some((f) => Math.min(b.e, f.out) - Math.max(b.s, f.in) > 0);
+  const blocks = [];
+  merged.forEach((b) => { const parts = sorted.slice(b.first, b.last + 1); if (parts.length > 1 && parts.some(hasFull)) parts.forEach((x) => blocks.push(x)); else blocks.push({ s: b.s, e: b.e }); });
+  if (blocks.length === sorted.length) return sorted;
+  const used = (bs) => Object.keys(clockLone(bs, full, cards)).length;
+  return used(sorted) > used(blocks) ? sorted : blocks;
+}
+function clockMissCards(ps, segs, bw) {                                   // Requests.gs reqBindMissCards_
+  const bl = clockBlocks(ps, segs, bw);
+  const full = segs.filter((x) => x.in != null && x.out != null), cards = segs.filter((x) => (x.in == null) !== (x.out == null));
+  const ordered = bl.map((p) => { let best = -1, bo = 0; full.forEach((f, i) => { const ov = Math.min(p.e, f.out) - Math.max(p.s, f.in); if (ov > bo) { bo = ov; best = i; } }); return { p, idx: best }; });
+  const lone = clockLone(bl, full, cards);
+  let n = 0;
+  ordered.forEach((x, i) => { if (x.idx === -1) n += lone[i] ? 1 : 2; });
+  ordered.sort((a, b) => a.p.s - b.p.s);
+  let maxEnd = null, prevIdx = -1;
+  ordered.forEach((x) => { if (maxEnd !== null && x.p.s > maxEnd && x.idx !== -1 && x.idx === prevIdx && !gapByBrk(maxEnd, x.p.s, bw)) n += 2; if (maxEnd === null || x.p.e > maxEnd) maxEnd = x.p.e; prevIdx = x.idx; });
+  return n;
+}
+function clockSegsWithMiss(segs, ok) {                                    // Requests.gs reqSegsWithMiss_
+  const out = segs.map((x) => ({ in: x.in, out: x.out }));
+  for (const r of ok) {
+    if (r.kind !== 'miss') continue;
+    const a = toMin(r.start), b = toMin(r.end), t = String(r.miss_type || '');
+    if (t === 'both' && a != null && b != null) out.push({ in: a, out: b > a ? b : b + 1440 });
+    else if (t === 'in' && a != null) { const x = out.find((y) => y.in == null); if (x) x.in = a; }
+    else if (t === 'out' && b != null) { const x = out.find((y) => y.out == null); if (x) x.out = x.in != null && b <= x.in ? b + 1440 : b; }
+    else if (t === 'break' && a != null && b != null) { const x = out.find((y) => y.in != null && y.out != null && y.in < b && y.out > a); if (x) { out.push({ in: a, out: x.out }); x.out = b; } }
+  }
+  return out;
+}
+function clockOverMin(ps0, segs, bw, lateGiven, backs, starts, leadMin) {      // Requests.gs reqOverCreditMin_（中途離開比照遲到關著＝0）
+  if (!ps0.length || !segs.length || segs.some((x) => x.in == null || x.out == null)) return null;
+  const ps = ps0.slice().sort((a, b) => a.s - b.s), ss = segs.slice().sort((a, b) => a.in - b.in);
+  const inB = (a, b) => (bw ? Math.max(0, Math.min(b, bw[1]) - Math.max(a, bw[0])) : 0);
+  let over = 0;
+  ps.forEach((p) => {
+    const cov = ss.reduce((acc, x) => acc + Math.max(0, Math.min(p.e, x.out) - Math.max(p.s, x.in)), 0);
+    const covB = ss.reduce((acc, x) => { const a = Math.max(p.s, x.in), b = Math.min(p.e, x.out); return acc + (b > a ? inB(a, b) : 0); }, 0);
+    over += (p.e - p.s - inB(p.s, p.e)) - (cov - covB);
+  });
+  let late = Math.max(0, Math.min(ss[0].in, ps[0].e) - ps[0].s);
+  late -= inB(ps[0].s, ps[0].s + late);
+  if (backs.length) ps.slice(1).forEach((p) => {
+    if (!backs.some((e) => e <= p.s && (p.s - e) - inB(e, p.s) <= 0)) return;
+    if (ss.some((x) => x.in <= p.s && x.out > p.s)) return;
+    const ins = ss.filter((x) => x.in > p.s && x.in < p.e).map((x) => x.in);
+    if (!ins.length) return;
+    const first = Math.min(...ins); late += (first - p.s) - inB(p.s, first);
+  });
+  if (leadMin > 0) { over += leadMin; late += leadMin; }
+  if (lateGiven != null) late = Math.min(late, Math.max(0, lateGiven));
+  let early = 0;
+  if (starts.length) ps.forEach((p) => {
+    if (!starts.some((t) => t >= p.e && (t - p.e) - inB(p.e, t) <= 0)) return;
+    if (ss.some((x) => x.in < p.e && x.out >= p.e)) return;
+    const outs = ss.filter((x) => x.out > p.s && x.out < p.e).map((x) => x.out);
+    if (!outs.length) return;
+    const last = Math.max(...outs); early += (p.e - last) - inB(last, p.e);
+  });
+  return Math.max(0, Math.round(over - late - early));
+}
+function clockCoreOk(date, ps, segs, bw, ok, lead) {                   // Requests.gs reqLateLeadCoreOk_（主管遲到欄空白；還在上班的日子不會走到這裡＝第八輪方案 B，所以不照抄 reqWorkingSegs_）
+  const bindOn = date >= CLOCK_BIND_FROM && ps.length > 0, strict = date >= CLOCK_STRICT_FROM;
+  const bp = lead ? lead.rest : ps, leadMin = lead ? lead.leadMin : 0;
+  const miss = bindOn ? clockMissCards(bp, segs, bw) : 0;
+  const missHave = ok.reduce((a, r) => a + (r.kind !== 'miss' ? 0 : (r.miss_type === 'break' || r.miss_type === 'both') ? 2 : 1), 0);
+  const tripOk = ok.some((r) => r.kind === 'trip'), loneCard = segs.some((x) => (x.in == null) !== (x.out == null));
+  if (bindOn && !(tripOk && !loneCard) && miss > missHave) return false;
+  if (!strict) return true;
+  const sm = clockSegsWithMiss(segs, ok);
+  const backs = [], starts = [];
+  for (const r of ok) {
+    if (r.kind !== 'leave' && r.kind !== 'trip') continue;
+    const a = toMin(r.start), b = toMin(r.end);
+    if (a == null || b == null || a === b) continue;
+    const e = b <= a ? b + 1440 : b;
+    backs.push(e, e - 1440, e + 1440); starts.push(a, a - 1440, a + 1440);
+  }
+  let over = clockOverMin(bp, sm, bw, null, backs, starts, leadMin);
+  // 有沒配對的卡：完整打卡段＋已核准忘打卡單補的卡照算（Requests.gs reqOverSegsKnown_；還在上班那張當 16 小時的那條在方案 B 下走不到）
+  if (over == null && !(bindOn && miss > missHave) && ps.length) {
+    const known = sm.filter((x) => x.in != null && x.out != null);
+    if (known.length) over = clockOverMin(bp, known, bw, null, backs, starts, leadMin);
+  }
+  return !(over != null && over >= CLOCK_STRICT_DIFF_MIN);
+}
+/** c＝lateLeadClock 的結果；這份送出打卡端最後會不會真的套新規則（Requests.gs reqLateLeadKeep_） */
+function clockKeep(c, periods, segs0, reqs, brk, date) { return clockKeepAny(c, segs0, reqs, date, false); }
+/** 同上、但只認「新規則那兩條判得過」（給新規則預填用；判不過就改給主線預填） */
+function clockKeepStrict(c, periods, segs0, reqs, brk, date) { return clockKeepAny(c, segs0, reqs, date, true); }
+function clockSegsMin(segs0) { return (segs0 || []).filter(Boolean).map((x) => { const a = toMin(x.in), b0 = toMin(x.out); return { in: a, out: b0 == null ? null : b0 + (x.cross || (a != null && b0 <= a) ? 1440 : 0) }; }); }
+/** 還沒下班（clockOpen）的對外版本（2026-11-27 第十輪）：segs＝打卡段 [{in,out,cross}]（HH:MM）、reqs＝申請（pending:true 不算）。給共用案例檔 late-lead-open-cases-v1.json 對照用 */
+export function lateLeadOpen(segs0, reqs) { return clockOpen(clockSegsMin(segs0), (reqs || []).filter((r) => r && r.pending !== true)); }
+function clockKeepAny(c, segs0, reqs, date, strictNew) {
+  const segs = clockSegsMin(segs0);
+  const ok = (reqs || []).filter((r) => r && r.pending !== true);
+  const ps = c.ps.map(([s, e]) => ({ s, e })), bw = [c.bs, c.be];
+  const lead = { rest: c.ps.slice(c.lead.length).map(([s, e]) => ({ s, e })), leadMin: total(c.lead) };
+  // 方案 B（主管「可以，照推薦」：同仁還沒打下班卡就核定的日子照現行算法、下班後重新核定才算遲到）：還沒下班（clockOpen）＝打卡端不套、整份照主線
+  //   （Requests.gs reqLateLeadOpen_ 同一條）。2026-11-27 第九輪：不看現在時間、不看 16 小時——第八輪用「上班中 16 小時」，開卡與送出各看各的現在，界線前後卡片≠寫入。
+  //   新規則那條路徑也不算「上班中那張卡打到現在／當 16 小時」（打卡端 reqLateLeadSegs_ 同樣拿掉 working），所以整條判斷跟現在幾點無關
+  if (clockOpen(segs, ok)) return false;
+  // 2026-11-27 第十輪：只看新規則那兩條判不判得過（Requests.gs reqLateLeadKeep_ 同步拿掉「兩邊都判不過也套新規則」；strictNew 現在跟一般版一樣）
+  return clockCoreOk(date, ps, segs, bw, ok, lead);
+}
+/** 還沒下班（照抄 Requests.gs reqLateLeadOpen_，2026-11-27 第九輪）：這天最後一張卡（照時間）是沒配對的上班卡，而且已核准的忘打卡單補不上那張下班卡
+ *  （clockSegsWithMiss 補完那一段仍沒有下班時間）。segs＝分鐘的打卡段；ok＝已核准申請。不看現在時間。 */
+function clockOpen(segs, ok) {
+  let k = -1, last = null;
+  segs.forEach((x, i) => { const t = x.out != null ? x.out : x.in; if (t != null && (last === null || t >= last)) { last = t; k = i; } });
+  if (k < 0 || segs[k].in == null || segs[k].out != null) return false;
+  const filled = clockSegsWithMiss(segs, ok);
+  return !filled[k] || filled[k].out == null;
+}
+/** 其餘段的遲到分鐘，照 Code.gs computeApprovalStatus（新規則那條用其餘段比、不併休息帶、沒有中途離開比照遲到）：
+ *  每段拿重疊最多的完整打卡段，上班卡比那段開頭晚＝遲到；一段都沒配到完整打卡段時照 loneCardsForPeriods_ 配單張卡（4 小時內、配到最多張、距離最短），單張上班卡比開頭晚＝遲到 */
+function clockRestLate(ps, segs) {
+  const full = [], cards = [];
+  for (const x of segs || []) {
+    const a = toMin(x && x.in), b0 = toMin(x && x.out), b = b0 == null ? null : b0 + (x.cross || (a != null && b0 <= a) ? 1440 : 0);
+    if (a != null && b != null) full.push([a, b]); else if (a != null || b != null) cards.push({ in: a, out: b });
+  }
+  const open = ps.map((p, i) => i).filter((i) => !full.some((f) => Math.min(ps[i][1], f[1]) - Math.max(ps[i][0], f[0]) > 0));
+  let lone = {};
+  if (open.length && cards.length && cards.length <= 8) {
+    let bestN = 0, bestD = Infinity;
+    const dist = (c, i) => { const d = c.in != null ? Math.abs(c.in - ps[i][0]) : Math.abs(c.out - ps[i][1]); return d <= 240 ? d : null; };
+    const walk = (ci, pick, n, tot) => {
+      if (ci === cards.length) { if (n > bestN || (n === bestN && n > 0 && tot < bestD)) { bestN = n; bestD = tot; lone = Object.assign({}, pick); } return; }
+      walk(ci + 1, pick, n, tot);
+      for (const i of open) { if (pick[i]) continue; const d = dist(cards[ci], i); if (d === null) continue; pick[i] = cards[ci]; walk(ci + 1, pick, n + 1, tot + d); delete pick[i]; }
+    };
+    walk(0, {}, 0, 0);
+  }
+  let late = 0;
+  ps.forEach((p, i) => {
+    let best = null, bo = 0;
+    for (const f of full) { const ov = Math.min(p[1], f[1]) - Math.max(p[0], f[0]); if (ov > bo) { bo = ov; best = f; } }
+    if (best) { if (best[0] > p[0]) late += best[0] - p[0]; return; }
+    const c = lone[i];
+    if (c && c.out == null && c.in > p[0]) late += c.in - p[0];
+  });
+  return late;
+}
+function corePeriodsRaw(o) {
   // 取整碎段（2026-11-21 複審第 8 項）：卡對不到邊界時取整到時鐘的 15 分格，但假單、休息帶、班表、加班單的起訖不一定在 15 分整點，
   //   取整後的點離這種邊界不到 15 分 → 切完剩一段不到 15 分的時段（例 班表 10:24–13:12、假單 10:48–12:44、下班卡 12:52 → 取整 12:45 → 多出 12:44–12:45）。
   //   「時段以 15 分鐘為一單位」：從邊界到取整點不到一單位＝這張卡就對到那個邊界（那一小段不算）。
@@ -201,6 +495,13 @@ function corePass(o, pin) {
   const all = (Array.isArray(o.segs) ? o.segs : []).map((x) => ({ in: toMin(x.in), out: toMin(x.out), cross: !!x.cross, fromReq: {} }));
   const raw = all.filter((x) => !(x.in != null && x.in === x.out && !x.cross));
   const zeroOnly = all.length > 0 && !raw.some((x) => x.in != null || x.out != null);
+  // 當天第一張真的卡（下面補忘打卡單、照班表猜缺卡會改到 raw，先記下來；上午整段沒到改算遲到用，2026-11-26）
+  let firstCard = null;
+  for (const x of raw) {
+    const isIn = x.in != null, t = isIn ? x.in : (x.out == null ? null : x.out + (x.cross ? 1440 : 0));
+    if (t == null) continue;
+    if (firstCard === null || t < firstCard.t) firstCard = { t, isIn }; else if (t === firstCard.t && !isIn) firstCard.isIn = false;
+  }
   // 忘打卡單補的那張卡接到哪一段（2026-11-17）：補上去之後上班早於下班、而且兩張卡最接近的那段；原本只找第一個缺卡的段、不看時間
   //   （打卡 12:48–16:01、?–17:23、?–21:30＋補上班 17:30 被接成 17:30→隔天 17:23）。下班在午夜後（跨夜）＝隔天，12 小時內才算接得上；都接不上就不接。
   const gapOf = (i, t, cross) => { const d = t + (cross ? 1440 : 0) - i; return d > 0 ? d : (d + 1440 < 720 ? d + 1440 : null); };
@@ -222,6 +523,23 @@ function corePass(o, pin) {
     //   沒標 cross 的卡看它離哪一頭近：往後算到隔天比較近（班表 13:45–22:45、下班卡 00:45）＝過午夜才下班，照舊猜。
     if (x.in == null && x.out != null) { const s = S.find((y) => y[1] >= x.out - TOL) || S[0]; if (s && (x.cross || s[1] > 1440 || s[0] < x.out || x.out + 1440 - s[1] < s[0] - x.out)) x.in = s[0]; x.guess = true; }
     if (x.out == null && x.in != null) { const s = S.find((y) => y[0] <= x.in + TOL && y[1] > x.in) || S[S.length - 1]; if (s && (s[1] > x.in || s[0] + 1440 - x.in < x.in - s[1])) x.out = s[1]; x.guess = true; }
+  }
+  // 2026-11-26 第三輪（Codex 第一輪擋項 2）上午整段沒到：整段落在不打卡休息帶裡的打卡（例 12:16–12:27、13:00–17:00 的前一段）不算上班時間、也不當成班別休息的空檔。
+  //   休息帶本來就不算時數；打卡端（Code.gs lateLeadOf_）照當天第一張卡判「上午整段沒到」、記遲到，這段只是「有多出的打卡段」。
+  //   沒拿掉時同一筆打卡三種班表寫法三種預填：一段 08–17 休 60＝當成 12:27 出去休息 60 分、扣到 13:27（打卡端判不到、要 2 張忘打卡單）；一段沒填休息分鐘＝只預填 13–17；
+  //   兩段 08–12／13–17＝8 小時遲到 240。確認頁第 1 題 A「不管班表寫成一段或兩段，結果一樣」＋逐句表第 3 句「上午整段沒來、休息時間或之後才打上班卡，算遲到」→ 三種都 8 小時、遲到 240。
+  //   只在：知道日期而且生效日起（同 LATE_LEAD_FROM）、班表蓋過休息帶（BRKcut）而且休息帶前面有一段班（一段班蓋過休息帶，或兩段班中間空檔在休息帶裡）、
+  //   當天第一張卡是上班卡而且在休息開始以後（前面整段沒有卡）、沒有任何卡（含忘打卡單補的、照班表猜的）落在休息開始以前、拿掉後休息結束以後還有卡、
+  //   休息帶前面那段班沒有整段被已核准假單／出差單蓋掉（整段請假＝照請假，第 4 題「跟現在一樣」）。其他一律照舊。
+  const llOn = lateLeadOn(o);
+  if (llOn && BRKcut.length && firstCard && firstCard.isIn && firstCard.t >= BRKcut[0][0] && !untimedLeave) {
+    const bS = BRKcut[0][0], bE = BRKcut[0][1];
+    const lead = S.some((s, k) => s[0] < bS && (s[1] >= bE || (s[1] >= bS && S[k + 1] && S[k + 1][0] > s[1] && S[k + 1][0] <= bE)))
+      && total(minus(intersect(S, [[0, bS]]), LVraw)) > 0;
+    const before = raw.some((x) => (x.in != null && x.in < bS) || (x.out != null && !x.cross && x.out <= bS));
+    const inBrk = (x) => x.in != null && x.out != null && !x.cross && !x.guess && !x.fromReq.in && !x.fromReq.out && x.in >= bS && x.out > x.in && x.out <= bE;
+    const keep = raw.filter((x) => !inBrk(x));
+    if (lead && !before && keep.length < raw.length && keep.some((x) => (x.in != null && x.in >= bE) || (x.out != null && (x.cross || x.out > bE)))) raw.splice(0, raw.length, ...keep);
   }
   let W = merge(raw.filter((x) => x.in != null && x.out != null).map((x) => span(x.in, x.out)));
   if (!W.length) {
@@ -313,19 +631,28 @@ function corePass(o, pin) {
   //    （2026-11-17 Eason：六張犁兩段班 09–13／18–22，打卡 09:05–?、19:52–?＋忘打卡單 →「照班表時段填入，有需要更改的話主管自行更改上下班時間」）。
   //    後面的班段打卡完整就照打卡算——11 月正式資料重放：每段都留班表開頭會讓 54 人天預填變動、14 筆離主管實核更遠（墨竹亭兩段班晚上常晚到，主管都照實核）。
   //    共同條件：只補「那張上班卡那段打卡」的開頭，那段取整後還在、而且就在這段班裡。打卡短到取整後消失（09:31–09:44）、或那張卡在這段班快結束才打（兩段班 13:51）→ 不補。
+  //    2026-11-26 上午整段沒到改算遲到：遲到分鐘不把不打卡休息帶算進去（08:00 班 12:47 到＝240，原本 287；同打卡端「核定時段裡、第一張上班卡之前的分鐘數」）；
+  //    班表寫兩段、中間空檔就是休息帶、前一段整段沒來 → 兩段當一段班（第 1 題 A，生效日起、知道日期才套，見 LATE_LEAD_FROM）。
   let late = 0;
-  if (SL.length && core.length && Wraw.length) {
-    for (const s0 of SL) {
+  const SLx = llOn ? mergeLeadSL(SL, BRKs, firstCard, Wraw) : SL;
+  if (SLx.length && core.length && Wraw.length) {
+    const lateStep = (s0) => {      // 一段班的開頭晚到：補到班表開頭、記遲到；有補回 true（2026-11-26 從迴圈抽出來，內容沒改）
       const ins = Wraw.filter((w) => w[0] > s0[0] && w[0] < s0[1]).map((w) => w[0]);
-      if (!ins.length) continue;
+      if (!ins.length) return false;
       const firstIn = Math.min(...ins);
-      if (Wraw.some((w) => w[0] <= s0[0] && w[1] > s0[0])) continue;
+      if (Wraw.some((w) => w[0] <= s0[0] && w[1] > s0[0])) return false;
       // 2026-11-18 Eason（取代上面 11/17「後面的班段打卡完整就照打卡算」）：每一段班的開頭晚到都記遲到、核定從那段班表開始（有假單蓋住開頭＝從假單結束），不論有沒有假單、是第幾段。
       //   原本只補「當天第一段」與「那段靠忘打卡單／班表邊界補上」的段。15 分內對齊照班表邊界現行做法（核定對齊、遲到分鐘由打卡端照實記）。
       const c = core.find((x) => (s0.moved ? x[0] >= s0[0] : x[0] > s0[0]) && x[0] < s0[1]);      // 推過的起點（假單結束／休息結束）不吃 15 分寬限：13:10 回來＝遲到 10
-      if (!c || core.some((x) => x !== c && x[0] < c[0] && x[1] > s0[0])) continue;
-      if (c[0] <= snapIn(firstIn, bounds)) { late += firstIn - s0[0]; c[0] = s0[0]; }
-    }
+      if (!c || core.some((x) => x !== c && x[0] < c[0] && x[1] > s0[0])) return false;
+      // 兩段當一段（驗收第 2 項）：第一張卡取整後落在兩段中間的休息帶（12:00–12:44 到 → 12:15、12:30…），比照寫成一段班時對到下一段開頭，結果才跟一段班一樣
+      let sn = snapIn(firstIn, bounds);
+      if (s0.parts && sn >= s0.parts[0][1] && sn < s0.parts[1][0]) sn = s0.parts[1][0];
+      if (c[0] <= sn) { late += o.lateBrkOff === true || !llOn ? firstIn - s0[0] : total(minus([[s0[0], firstIn]], BRKs)); c[0] = s0[0]; return true; }      // lateBrkOff：只給比對舊凍結副本的測試用
+      return false;
+    };
+    // 兩段併成一段的那組補不上（例：第一張卡是休息中打的短短一段，取整後消失）→ 照改之前兩段各自算
+    for (const s0 of SLx) if (!lateStep(s0) && s0.parts) s0.parts.forEach(lateStep);
     core = merge(core);
   }
   // 早退（2026-11-18，給一頁核定名單的橘色標籤，跟遲到同一個來源）。

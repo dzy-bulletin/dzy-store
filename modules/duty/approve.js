@@ -1,6 +1,7 @@
 // 核定工時：照原系統 ~/mala-clock-in/manager.html 搬。日期列（前一天／後一天／今天）、本月待核定提醒、員工卡（收合展開、時段、
 // 核定時數即時算、休息、假別、出差、遲到分鐘）、送出核定。外觀換成營運系統風格，規則與文案不改。
 import { confirmBox } from '../../js/ui.js';
+import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz；資料上沒有曠職時下面幾處都不做事
 import { S, cancelSyncWaits, dutyManager, call, callAll, readPend, pendTake, pendDrop, brk, brkOf, h, failBar, failedStores, loadLeave, staleLeave, leaveFor, rowKey, canWriteRow, canVoidRow, supportTag, rememberOne, snapLabel, tipText, checkOnce, reqShown, refreshReqBadge, reqCanDecide } from './state.js';
 import { isSyncCancelled } from './sync-wait.js';      // 資料更新中被取消（換頁、換日期）：不顯示結果（2026-11-21）
 import { buildReqItem } from './request.js';
@@ -10,6 +11,7 @@ import * as C from './calc.js';
 import { api } from '../../js/api.js';
 import { leaveOverText } from './core-calc.js';      // 2026-11-18 第 5 題提醒（另起一行：上面那行同時有別的分支在改）
 import * as OM from './over-manual.js';      // 手動修改後重算紅框（2026-11-25 Eason，另起一行同上）
+import { lateLeadNote } from './core-calc.js';      // 上午整段沒到改算遲到的灰字（2026-11-26，另起一行同上）
 import { planFlags, REASONS, pendSplit, planOtText } from './quick-calc.js';
 import { leaveIncrements, leaveShort } from './leave-batch.js';
 import { pendingFor } from './pend-gate.js';
@@ -173,7 +175,7 @@ export function renderApprove(ctx) {
       const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);   // 台北今天
       box.querySelectorAll('.du-card').forEach(card => {
         if (card.dataset.store) return;      // 總部併組進來的別家：dayPlan 只有本店班表，比對會誤標「沒排班卻有打卡」（班表已由 mgr_day 帶在姓名旁）
-        const r = planFlags(res.plan[card.dataset.empId], card.__segments, { past: date <= today, brk: brk(card.dataset.store) });
+        const r = planFlags(res.plan[card.dataset.empId], card.__segments, { past: date <= today, brk: brk(card.dataset.store), date });      // date：生效日起晚到不算休息帶（2026-11-26）
         if (!r || !card.__showPlan) return;
         card.__showPlan(r);
       });
@@ -665,13 +667,17 @@ function buildCard(emp, date, bopt) {
     if (approved) {
       const cls = C.badgeClass(approved.status_text, { approvedHours: approved.approved_hours, periods: approved.periods, leaves, reqs: card.__dayReqs });
       badge.className = 'du-badge ' + cls;
-      badge.textContent = '已核定 ' + approved.approved_hours + ' 小時・' + approved.status_text + C.leavesSuffix(leaves) + '（' + approved.manager_name + '）';
+      const stTxt = KT.kzBadgeText(KT.kzOnFor(emp), approved.status_text, leaves);      // 已認定曠職：顯示「曠職」，不顯示「全天請假」（句 15）；功能關＝原樣
+      badge.textContent = '已核定 ' + approved.approved_hours + ' 小時・' + stTxt + C.leavesSuffix(leaves) + '（' + approved.manager_name + '）';
       mini.className = 'du-mini ' + cls; mini.textContent = '✓ ' + approved.approved_hours + ' 小時';
     } else if (absent) { badge.className = 'du-badge absent'; badge.textContent = '未出勤'; mini.className = 'du-mini absent'; mini.textContent = '未出勤'; }
     else { badge.className = 'du-badge pending'; badge.textContent = '待核定'; mini.className = 'du-mini pending'; mini.textContent = '待核定'; }
     badge.hidden = !approved;                       // 未核定時頭部的精簡徽章已寫「待核定」，不必再重複一顆
   }
   body.append(badge);
+  // 曠職（2026-11-26）：已認定的那天寫句 14（伺服器沒附 kz＝不出現）。「認定曠職」鈕只在一頁核定的卡片上：完整頁只給系統管理員（不是個人帳號，伺服器不附 kz），
+  //   手動修改（single）這張卡跟一頁核定卡片同一位，不重複放
+  if (emp.kz && emp.kz.m === 1 && KT.markedText(emp.kz)) body.append(h('div', 'du-kznote', KT.markedText(emp.kz)));
 
   // ---- 時段預設值（manager.html:1031–1062）：已核定→帶既有；已核定但沒時段（整天請假／出差）→空白（不可再帶預設，重送會多算）；
   //      班表上班→帶班表（分段班照段）；班表休假→空白；沒排班→個人預設班別；碰到休息帶就預先拆成兩段，不做隱形扣除。刻意不從當天打卡時間推算。（C.planPrefill）
@@ -731,7 +737,7 @@ function buildCard(emp, date, bopt) {
     const row = h('div', 'du-row du-leaverow');
     const sel = h('select', 'du-leave', null, { 'aria-label': first ? '請假註記' : '再一種假別' });
     fillLeaveOptions(sel);
-    if (type && ![...sel.options].some(o => o.value === type)) { const o = h('option', null, type); o.value = type; sel.append(o); }   // 不在清單內的既有假別也要能顯示
+    if (type && ![...sel.options].some(o => o.value === type)) { const o = h('option', null, type); o.value = type; if (KT.kzOptLocked(KT.kzOnFor(emp), type)) o.disabled = true; sel.append(o); }   // 不在清單內的既有假別也要能顯示；功能開著時曠職只顯示、選不到（合約 2-5）
     sel.value = type || '';
     const hrs = h('input', 'du-leave-hours', null, { type: 'number', step: '0.25', min: '0', placeholder: '時數', 'aria-label': '假別時數' });
     hrs.value = (hours === 0 || hours) ? hours : '';
@@ -752,7 +758,7 @@ function buildCard(emp, date, bopt) {
     (list && list.length ? list : [{ type: '', hours: '' }]).forEach(x => addLeaveLine(x.type, x.hours));
     syncLeave();
   }
-  const leaveList = () => leaveLines.filter(l => l.sel.value).map(l => ({ type: l.sel.value, hours: l.hours.value }));
+  const leaveList = () => leaveLines.filter(l => l.sel.value && KT.kzSendable(KT.kzOnFor(emp), l.sel.value)).map(l => ({ type: l.sel.value, hours: l.hours.value }));      // 功能開著時曠職不當一般假別送回（重新核定＝覆蓋那天，第 12 題 A）；關＝跟主線一樣照送
   addLeaveBtn.onclick = () => { addLeaveLine('', '').sel.focus(); syncLeave(); };
   const lateIn = h('input', 'du-late', null, { type: 'number', step: '1', min: '0', placeholder: '自動', 'aria-label': '遲到分鐘' });
   lateIn.value = C.lateFromStatus(emp.approved && emp.approved.status_text);
@@ -989,7 +995,7 @@ function buildCard(emp, date, bopt) {
   };
   card.__propose = (po) => {      // po.user＝主管自己選了重複打卡哪張：重算時段，但那不是新的「系統建議」（取消手動修改要還原到選之前）
     if (readOnly || !card.__pending || emp.approved || e2eNoCore()) return;
-    const pr = corePeriods({ segs: C.segsWithDupPicks(emp.segments, dupGroups, dupPicks), plan: emp.plan, reqs: card.__dayReqs || [], brk: br });
+    const pr = corePeriods({ segs: C.segsWithDupPicks(emp.segments, dupGroups, dupPicks), plan: emp.plan, reqs: card.__dayReqs || [], brk: br, date });      // date：上午整段沒到改算遲到生效日起才套（2026-11-26；門市登入的班表沒帶日期，這裡補）
     card.__prop = pr;
     // 假單沒填時段、上班＋假單比班表多（2026-11-18 Eason 第 5 題）：只提醒、不擋
     const lw = leaveOverText(pr);
@@ -1082,6 +1088,10 @@ function buildCard(emp, date, bopt) {
       verdict.className = 'du-verdict ok';
       verdict.append(h('div', 'du-verdict-t', (single ? '✓ 檢查通過：' : '✓ 核定通過：') + (ps || '整天請假') + '＝' + ck.approved_hours + ' 小時'));      // single：這一行不再是按鈕，改叫「檢查通過」
       C.crossNotes(emp, pr && !editOpen ? pr.notes : [], ck.approved_hours).forEach(n => verdict.append(h('div', 'du-verdict-n', n)));   // 跨店加班歸屬提醒（2026-11-18）
+      // 上午整段沒到改算遲到（2026-11-26 第 10 題逐句表第 1 句，只有主管看得到）：沒填遲到分鐘、打卡系統回的狀態真的記了遲到（沒有「第一段上班無打卡」）才寫
+      const llNote = String(lateIn.value || '').trim() === '' && (typeof ck.status_text !== 'string' || (/遲到\d+分/.test(ck.status_text) && !/第一段上班無打卡/.test(ck.status_text)))
+        ? lateLeadNote(rowsNow, C.segsWithDupPicks(emp.segments, dupGroups, dupPicks), br, card.__dayReqs || [], date) : '';
+      if (llNote) verdict.append(h('div', 'du-verdict-n du-ll-n', llNote));
       if (od.changed && od.oldBlock && od.coveredMin > 0) verdict.append(h('div', 'du-verdict-n du-om-n', OM.coveredText(od.covered)));      // 手動時段蓋到系統標的超額（2026-11-25 第 1 句）
       if (od.changed && pr && pr.late > 0) OM.lateDropped(emp.plan, emp.segments, rowsNow, lateIn.value).forEach(x => verdict.append(h('div', 'du-verdict-n du-om-n', OM.lateText(x))));      // 這段不記遲到（第 1 題 A，只提示）
       if (!single) {
@@ -1182,7 +1192,7 @@ function buildCard(emp, date, bopt) {
     const a = h('input', 'du-proxy-a', null, { type: 'time' }), b = h('input', 'du-proxy-b', null, { type: 'time' });
     const lt = h('select', 'du-proxy-lt', null, { 'aria-label': '假別' });
     const firstLeave = body.querySelector('.du-leave');
-    [...(firstLeave ? firstLeave.options : [])].filter(o => o.value && o.value !== '出差').forEach(o => lt.append(h('option', null, o.value, { value: o.value })));
+    [...(firstLeave ? firstLeave.options : [])].filter(o => o.value && o.value !== '出差' && KT.kzSendable(KT.kzOnFor(emp), o.value)).forEach(o => lt.append(h('option', null, o.value, { value: o.value })));
     const hr = h('input', 'du-proxy-h', null, { type: 'number', step: '0.25', min: '0.25', max: '24', placeholder: '時數', 'aria-label': '時數' });
     // 出差地點（2026-11-17）：跟 LINE 申請頁同一份下拉，薪資照地點決定給不給出差餐費（六個地點不給、其他地點給 100）
     const plPick = h('select', 'du-proxy-plpick', null, { 'aria-label': '出差地點' });
@@ -1359,7 +1369,8 @@ function buildCard(emp, date, bopt) {
     const formNow = () => { const ps = []; periodRows.querySelectorAll('.du-prow').forEach(r => { const a = r.querySelector('.p-start').value, b = r.querySelector('.p-end').value; if (a && b) ps.push([a, b]); }); return JSON.stringify([ps, leaveList(), lateIn.value, diffIn.value.trim(), JSON.stringify(dupPicks || null)]); };
     const form0 = formNow();
     if (lv.some(x => x.hours !== '' && Number(x.hours) < 0)) return say('bad', '✕ 請假時數不能是負數，請修正後再送出。');
-    if (periods.length === 0) {                     // 沒填任何上班時段：有選假別＝整天請假（核定 0 小時）；否則就是漏填（manager.html:1340–1366）
+    // 撤銷認定曠職（2026-11-29 主管定案選 B）：已認定那天（伺服器 kz.m、那一列 kz_on）「空時段＋無假別」送出＝撤銷，先跳確認框；功能關、沒認定、字還沒定＝照舊（下一段擋空送出）
+    const kzGo = await KT.kzEmptyGate(KT.kzOnFor(emp), emp, date, periods, lv, confirmBox); if (kzGo === 'cancel') return; if (kzGo === 'revoke') { /* 撤銷：上面已確認過，不再跳整天請假／即將核定的確認框 */ } else if (periods.length === 0) {                     // 沒填任何上班時段：有選假別＝整天請假（核定 0 小時）；否則就是漏填（manager.html:1340–1366）
       if (!lv.length) return say('bad', '✕ 請至少輸入一段上班時間；若是整天請假，請在「請假註記」選假別再送出。');
       if (hasTripLv) {               // 出差不是請假：整天出差核定＝出差時數，沒填就是 0 工時（正職月底會被不足倒扣）
         const t0 = tripH();
@@ -1416,6 +1427,8 @@ function buildCard(emp, date, bopt) {
       const res = await call('mgr_approve', payload);
       delete S.dayCache[approveDate];
       if (res && res.queued) { bgQueued(res.job, approveDate, lv); return; }
+      // 撤銷認定成功（打卡端回 kz_revoked）：那天回到未核定 → 結果字、重讀這天（卡片變回還沒核定）；不發 emp-approved（不算核定完成）
+      if (res && res.kz_revoked === true && KT.kzRevocable(KT.kzOnFor(emp), emp)) { staleLeave(); say('ok', '✓ ' + KT.revokeOkText(emp.name, approveDate)); card.dispatchEvent(new CustomEvent('duty-reload-day', { bubbles: true, detail: { date: approveDate, emp } })); return; }
       if (lv.length || initLeaves.length) staleLeave();      // 有請假的核定會動到額度，下次進核定頁重抓
       say('ok', '✓ 已核定 ' + res.approved_hours + ' 小時・' + res.status_text + C.leavesSuffix(C.leavesOf(res)) + '（' + res.manager_name + '）');
       setBadge(res, C.leavesOf(res));

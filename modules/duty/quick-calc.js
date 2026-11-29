@@ -3,7 +3,9 @@
 // 原則：判斷不了的一律歸「異常」、按鈕只有「到完整頁核對」。寧可多一張卡，不可錯核。
 import * as C from './calc.js';
 import { comparePlan, THRESHOLD_MIN } from '../schedule/compare.js';
+import { lateMinusBrk } from '../schedule/compare.js';      // 2026-11-26 晚到不算休息帶（另起一行：上面那行別的分支也可能改）
 import { corePeriods, leaveOverText } from './core-calc.js';
+import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz，沒有就整段不參與
 
 export const OK_MAX_H = 8;           // 一鍵核定的班表時數上限（Eason 定案）
 export const DIFF_MIN = 30;          // 核定和打卡差達這個分鐘數，伺服器要原因（規則 4）
@@ -149,13 +151,14 @@ export function parseFlags(flags) {
   });
   return r;
 }
-/** 打卡比班表晚到／早退多少分（只算不足的部分，各自 ≥ 0）；plan＝comparePlanOf 的結果 */
-export function lag(plan, segments) {
+/** 打卡比班表晚到／早退多少分（只算不足的部分，各自 ≥ 0）；plan＝comparePlanOf 的結果；brk＝不打卡休息帶、date＝這天（生效日起晚到不算休息帶，2026-11-26，同 compare.js lateMinusBrk） */
+export function lag(plan, segments, brk, date) {
   const segs = segsOf({ segments }).filter((x) => x.in && x.out);
   if (!plan || !segs.length) return { late: 0, early: 0 };
   const s0 = hm(plan.start), e0 = hm(plan.end), fi = hm(segs[0].in), lo = hm(segs[segs.length - 1].out);
   if (s0 == null || e0 == null || fi == null || lo == null) return { late: 0, early: 0 };
-  return { late: Math.max(0, norm(fi - s0)), early: Math.max(0, -norm(lo - e0)) };
+  const late0 = Math.max(0, norm(fi - s0)), len = ((e0 - s0) % 1440 + 1440) % 1440 || 1440;
+  return { late: late0 > 0 && brk ? Math.max(0, lateMinusBrk(s0, s0 + len, s0 + late0, brk, date)) : late0, early: Math.max(0, -norm(lo - e0)) };
 }
 /** 分段班段數相同時逐段比：每段的晚到、早退取最大（中間那兩個邊界 lag 看不到） */
 export function segLag(planSegs, segments) {
@@ -185,10 +188,11 @@ export function lateEarlyOf(emp, br, reqs) {
     const late = core && core.late > 0 ? core.late : 0, early = core && core.early > 0 ? core.early : 0;      // 不另設 15 分門檻：跟說明「遲到 N 分」一字不差（說明有寫就標）
     return { late, early, tags: [late ? '遲到 ' + late + ' 分' : '', early ? '早退 ' + early + ' 分' : ''].filter(Boolean) };
   }
-  const cp = comparePlan(plan, emp.segments, { past: true, brk: br });
+  const day = emp.plan && emp.plan.date;      // 個人登入才有（2026-11-26：生效日起晚到不算休息帶；沒有日期＝照主線）
+  const cp = comparePlan(plan, emp.segments, { past: true, brk: br, date: day });
   const fl = parseFlags(cp ? cp.flags : []);
   const n = emp.plan.segs.length;
-  const lg = n >= 2 && segs.length === n ? segLag(emp.plan.segs, segs) : lag(plan, segs);
+  const lg = n >= 2 && segs.length === n ? segLag(emp.plan.segs, segs) : lag(plan, segs, br, day);
   const late = Math.max(fl.late, lg.late >= THRESHOLD_MIN ? lg.late : 0), early = Math.max(fl.early, lg.early >= THRESHOLD_MIN ? lg.early : 0);      // 達 15 分鐘就算（compare.js 2026-11-10 起同一個標準）
   return { late, early, tags: [late ? '遲到 ' + late + ' 分' : '', early ? '早退 ' + early + ' 分' : ''].filter(Boolean) };
 }
@@ -401,6 +405,7 @@ export function otExcess(emp, reqs) {
     return cross ? { rest, hours, need, have, cross } : { rest, hours, need, have };
   } catch (e) { return null; }
 }
+const PEND_AFTER_NOTE = '核定後又送來新的申請：先審單，核准後再重新送出核定';      // 已核定又送來新的申請（2026-11-16）；認定後才有單的卡片也沿用（2026-11-28）
 function classifyRaw(inp) {
   const { emp, date, today, brk, LO, canHours, skipped } = inp;
   const reqs = inp.reqs || [];
@@ -412,6 +417,24 @@ function classifyRaw(inp) {
   // 休息日／例假出勤要在班表文字標出來（2026-11-15 Eason）；放在已核定分支之前，已核定的人也要標（2026-11-17 Eason：吳佳宜 11/1 已核定卡片看不出是休息日加班）
   if (pv.mode === 'plan' && emp.plan && (emp.plan.day_type === 'H' || emp.plan.day_type === 'R')) base.planText += '（' + (emp.plan.day_type === 'R' ? '例假出勤' : '休息日加班') + '：整天算加班，要有加班單）';
   if (emp.approved) {
+    // 已認定曠職（伺服器附 kz.m：開關開、個人登入；句 14、15）：標籤「曠職」、核定 0 小時，重新核定照「手動修改（重新核定）」（第 12 題 A）
+    //   ①（2026-11-28）認定後這天才出現打卡（伺服器 kz.p：這家 kzPunched 或其他帳號 kzOthers.xpunch，跟按下認定時擋「有打卡」同一個判斷）：
+    //   列進待處理、給「手動修改」；不自動撤銷曠職、不改薪資（曠職照認定，直到主管重新核定）。字＝主管定案版本一（字檔 KT.TEXT.punchAfter）
+    if (emp.kz && emp.kz.m === 1 && emp.kz.p === 1) {
+      const pm = KT.markedText(emp.kz);
+      return Object.assign(base, { status: 'abnormal', hours: 0, tag: KT.TEXT.tagMarked, noCheck: true, kzPunchAfter: true,
+        note: pm + KT.punchAfterText((Array.isArray(emp.segments) ? emp.segments : []).map(C.segmentText).join('、')),
+        actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
+    }
+    // 認定後才有單（2026-11-28；伺服器 kz.q：這家或其他帳號有待審／已核准的請假、出差、忘打卡單，判斷＝按下認定時擋「有單」的同一支 kzReqOf／kzOthers.xreq）：
+    //   跟 kz.p 一樣列進待處理、給「手動修改」＋「先跳過」；不自動撤銷曠職、不送任何核定。字（2026-11-29 主管定案 v1，KT.TEXT.reqAfter）照 kz.p 的放法：句 14＋定案句；
+    //   這家有待審單時再加既有的「有待審單」標籤與說明（同已核定又有待審單，2026-11-16；規則乙＝要先審單才能重新核定）。
+    if (emp.kz && emp.kz.m === 1 && emp.kz.q === 1) {
+      const pend = canHours && reqs.some((r) => r.pending);
+      return Object.assign(base, { status: 'abnormal', hours: 0, tag: pend ? '有待審單' : KT.TEXT.tagMarked, noCheck: true, kzReqAfter: true, note: KT.markedText(emp.kz) + KT.reqAfterText() + (pend ? PEND_AFTER_NOTE : ''),
+        actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] }, pend ? { pendReq: true } : {});
+    }
+    if (emp.kz && emp.kz.m === 1) return Object.assign(base, { status: 'done', hours: 0, tag: KT.TEXT.tagMarked, note: KT.markedText(emp.kz), kzMarked: true });
     const ex = canHours ? otExcess(emp, reqs) : null;
     if (ex) {
       const fix = '照打卡或出差單真的多上班，請按「手動修改」重新核定；沒有多上班，請把加班單作廢。加班單只是憑證，不會自己加進時數。';
@@ -422,7 +445,7 @@ function classifyRaw(inp) {
       return Object.assign(base, { status: 'abnormal', tag: '已核定，加班單比核定多', note, noCheck: true, actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
     }
     // 2026-11-16 Eason：標「有待審單」；pendReq＝送出前檢查不能把他改成「核定通過」（余忠哲 11/1：先核定 8 小時、隔天才送加班單，卡片卻寫核定通過）
-    if (canHours && reqs.some((r) => r.pending)) return Object.assign(base, { status: 'abnormal', tag: '有待審單', pendReq: true, note: '核定後又送來新的申請：先審單，核准後再重新送出核定', actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
+    if (canHours && reqs.some((r) => r.pending)) return Object.assign(base, { status: 'abnormal', tag: '有待審單', pendReq: true, note: PEND_AFTER_NOTE, actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
     return Object.assign(base, { status: 'done', hours: (() => { try { return Number(emp.approved.approved_hours); } catch (e) { return NaN; } })() });      // 核定時數是怪物件時不拋例外（照原本 Number 的結果，讀不出來＝NaN）
   }
 
@@ -519,7 +542,7 @@ function classifyRaw(inp) {
         return mismatch('打卡 ' + segs[0].in + '–' + segs[segs.length - 1].out + '，沒有涵蓋加班單 ' + r.start + '–' + r.end);
       }
       if (!offDay) {
-        const cp = comparePlan(comparePlanOf(emp.plan), emp.segments, { past: true, brk: br });
+        const cp = comparePlan(comparePlanOf(emp.plan), emp.segments, { past: true, brk: br, date: emp.plan && emp.plan.date });
         if (cp && cp.flags.length) return full('遲到或早退又有加班單', cp.flags.join('、'));
       }
       const ot = C.otPeriods([r]);
@@ -559,6 +582,19 @@ function classifyRaw(inp) {
   }
 
   // ================= 沒有申請 =================
+  // 疑似曠職（伺服器附 kz.s：開關開、個人登入、已發布班表上班日、這家這天沒有任何打卡核定登記、那一班整天最後一段已經下班；這裡已確定這家沒有任何申請單）
+  //   v1.4（2026-11-28 主管定案「那一班的下班時間過後，主管就可以認定曠職」，取代第 4 題 A 的自補期限）：放在「今天還沒下班」「跨夜班還沒下班」之前——
+  //   伺服器只在下班時間過後才附 kz，所以今天下班後、跨夜班隔天下班後就能按。下班前伺服器不附 kz，卡片跟沒有曠職功能時一模一樣（走下面原本的分支）。
+  //   還在同仁自補期限內（k.self）：標籤「疑似曠職」、字＝KT.TEXT.selfNote（2026-11-28 主管定案）、幫同仁開單只在同仁沒綁 LINE 時給（期限內主管代開會被打卡端擋）；
+  //   過了期限：照舊句 4、幫同仁開單＋認定曠職。
+  if (!segs.length && emp.kz && emp.kz.s === 1 && emp.kz.can === true && inp.person && canHours) {
+    const k = emp.kz, ps = pv.mode === 'plan' ? emp.plan.segs : null;
+    const kzAct = { id: 'kz', label: KT.TEXT.btn, primary: true, disabled: false, hours: Number(k.h) || 0, span: String(k.span || '') };
+    const proxyAct = { id: 'proxy', label: '主管幫同仁開忘打卡單', primary: false, missType: 'both', defStart: ps ? ps[0].start : '', defEnd: ps ? ps[ps.length - 1].end : '' };
+    if (k.self === true) return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.selfNote(), kz: k,
+      actions: (emp.no_line && date <= today ? [proxyAct] : []).concat([kzAct]) });
+    return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.TEXT.late, kz: k, actions: [proxyAct, kzAct] });
+  }
   if (date === today && !complete) return Object.assign(base, { status: 'blocked', tag: '今天還沒下班', note: '打完下班卡再核定', actions: [skip('先跳過，下班後再核')] });      // 主管自己選到今天：還沒打完卡不算缺卡
   const old = !(today <= '2026-11-28' && date >= '2026-11-01') && date < C.addDaysStr(today, -PROXY_AFTER_DAYS);
   if (!complete && pv.mode === 'plan' && date === C.addDaysStr(today, -1) && inp.nowMin != null && segs.length && segs.every((s) => s.in) && segs.some((s) => !s.out)) {
@@ -593,7 +629,7 @@ function classifyRaw(inp) {
   if (pv.mode !== 'plan') return full('沒有班表', '沒有排這天的班，要自己核對');
 
   if (edgeShift(emp.plan, br)) return full('班表碰到休息時間', '半天班剛好碰到休息時間，要自己判斷扣不扣休息');
-  const cp = comparePlan(comparePlanOf(emp.plan), emp.segments, { past: true, brk: br });
+  const cp = comparePlan(comparePlanOf(emp.plan), emp.segments, { past: true, brk: br, date: emp.plan && emp.plan.date });
   const fl = parseFlags(cp ? cp.flags : []);
   const nPlanSegs = emp.plan.segs.length;
   if (!segCountOk(emp.plan, segs, br)) return full('打卡段數和班表不同', '班表 ' + nPlanSegs + ' 段，打卡 ' + segs.length + ' 段（可能中途離店）');
@@ -608,7 +644,7 @@ function classifyRaw(inp) {
   const planAct = (primary) => ({ id: 'plan', label: '照班表 ' + fmtH(planHours) + ' 小時' + (needReason ? '（選原因）' : ''), primary, hours: planHours, payload: planPayload, askReason: needReason });
   const punchAct = (primary) => ({ id: 'punch', label: '照打卡 ' + fmtH(punchHours) + ' 小時', primary, hours: punchHours, payload: punchPayload, askReason: false });
 
-  const lg = nPlanSegs >= 2 && segs.length === nPlanSegs ? segLag(emp.plan.segs, segs) : lag(comparePlanOf(emp.plan), segs);
+  const lg = nPlanSegs >= 2 && segs.length === nPlanSegs ? segLag(emp.plan.segs, segs) : lag(comparePlanOf(emp.plan), segs, br, emp.plan && emp.plan.date);
   const le = lateEarlyOf(emp, br), lateV = le.late, earlyV = le.early;      // 達 15 分鐘就算（compare.js 2026-11-10 起同一個標準；另外用 lag／segLag 再算一次，兩邊取大的）
   if (lateV || earlyV) {
     if (planHours > OK_MAX_H) return full('班表超過 ' + OK_MAX_H + ' 小時', '有遲到早退，要自己核對');

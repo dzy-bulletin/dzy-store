@@ -13,7 +13,9 @@ import { mirrorLine, mirrorFlags } from './mirror-line.js';      // 「資料更
 import { corePeriods, OVER_BLOCK_MIN, otSuggestText, cardDiffs, cardLabel, cardReasonText } from './core-calc.js';
 import { MOCK } from '../../js/config.js';
 import { capLockMark } from './cap-note.js';      // 系統鎖卡標示（2026-11-23）
-import { otBoxEl } from './ot-text.js';      // 審單出勤試算（2026-11-25，伺服器開關開著才有 ot_check）
+import { otBoxEl } from './ot-text.js';
+import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz
+import { confirmBox } from '../../js/ui.js';      // 審單出勤試算（2026-11-25，伺服器開關開著才有 ot_check）
 
 // 總開關：改成 false、重新發布網站，手機也回到舊畫面（不必動別的）
 export const QUICK_ON = true;
@@ -888,6 +890,7 @@ export function renderQuick(ctx) {
       st.busy = false;
       return afterChange();
     }
+    if (a.id === 'kz') return kzMark(p, a);
     if (a.id === 'proxy') {                                   // 超過 7 天：主管代開忘打卡單（沿用 approve.js 既有 mgr_req_proxy）
       if (!u.proxyOpen) { u.proxyOpen = true; u.msg = ''; u.pa = u.pa || a.defStart; u.pb = u.pb || a.defEnd; render(); return; }
       const why = (u.pwhy || '').trim();
@@ -943,6 +946,45 @@ export function renderQuick(ctx) {
       else { u.msg = '核定失敗：' + msg; u.failed = msg; }      // 核准成功、核定失敗的假單也要標失敗留在異常區（不然會掉進綠框、錯誤訊息消失）
       recompute(); render();
     }
+  }
+  // 認定曠職（2026-11-26，kickoff 第 1、4、5 題）：確認框（句 5–7）→ 前景送 mgr_approve：0 個時段＋假別曠職（時數＝班表時數；伺服器補已發布班表事實）。
+  //   成功：句 8；打卡系統擋下：照它回的字（句 9–13）；那天已經有核定或登記：「這筆已經處理過了，請重新整理。」（既有的字，伺服器換）
+  async function kzMark(p, a) {
+    const u = U(p.key);
+    if (a.disabled || st.busy) return;
+    const emp1 = empOf(p.key);
+    if (!emp1) return;
+    if (!(await confirmBox(KT.confirmText(p.name, st.date, a.span), KT.TEXT.confirmOk))) return;
+    st.busy = true; st.toast = ''; u.msg = ''; render();
+    if (!(await freshEnough([p]))) { st.busy = false; return render(); }
+    const q = st.people.find((x) => x.key === p.key), qa = q && q.actions.find((x) => x.id === 'kz' && !x.disabled);
+    if (!q || !qa) { st.busy = false; st.toast = '資料剛更新，請確認後再送'; recompute(); return render(); }
+    const payload = { store: emp1.store, date: st.date, emp_id: emp1.emp_id, periods: [], leaves: [{ type: KT.KZ_TYPE, hours: qa.hours }], late_min: '' };
+    if (typeof emp1.ver === 'string' && emp1.ver) payload.base_ver = emp1.ver;
+    if (typeof emp1.calc_ver === 'string' && emp1.calc_ver) payload.calc_ver = emp1.calc_ver;
+    const date = st.date;
+    // 同 approveOne：這天這個人還有待審單就不送（伺服器另有最後一道；duty-pend-block 測試）
+    if (st.pending.some((it) => it && it.date === st.date && Q.keyOf(it) === p.key && !st.handled.has(hid(it)))) { st.busy = false; u.msg = '這天還有待審的申請，請先審單'; recompute(); return render(); }
+    try {
+      const res = await call('mgr_approve', payload);
+      delete S.dayCache[date]; staleLeave();
+      const h0 = res && res.kz && Number(res.kz.hours) > 0 ? Number(res.kz.hours) : qa.hours;
+      emp1.approved = res && res.approved_hours !== undefined ? res : { approved_hours: 0, periods: [], status_text: '', manager_name: '' };
+      emp1.leaves = [{ type: KT.KZ_TYPE, hours: h0 }];
+      emp1.kz = { m: 1, h: h0, at: C.taipeiToday(), by: String((ctx.session && ctx.session.person && ctx.session.person.name) || '') };
+      st.toast = KT.okText(date, h0);
+      U(p.key).failed = ''; u.msg = '';
+    } catch (e) {
+      if (isSyncCancelled(e)) { st.busy = false; return; }
+      const msg = (e && e.message) || '沒有成功，請再試一次';
+      if (uncertain(e)) {
+        try { await reconcile(); recompute(); const e2 = empOf(p.key); u.msg = e2 && e2.approved ? '' : '回應逾時，已重新讀取：沒有寫入，可以再按一次'; if (e2 && e2.approved) st.toast = '資料剛更新，請確認後再送'; }
+        catch (e3) { u.msg = '連線有問題，無法確認有沒有寫入，請重新載入頁面再看'; }
+      } else if (/薪資已鎖定/.test(msg)) { u.locked = msg; u.msg = ''; }
+      else u.msg = msg;
+    }
+    st.busy = false;
+    return afterChange();
   }
   const emp2hours = (p) => { const e = empOf(p.key); return e && e.approved ? Number(e.approved.approved_hours) : Number(p.hours); };
 
@@ -1097,7 +1139,9 @@ export function renderQuick(ctx) {
       let label = a.id === 'full' ? fullLabel(a, p) : a.label;
       if (a.id === 'reject' && u.rejecting) label = '確定退回';
       if (a.id === 'proxy' && u.proxyOpen) label = '送出（幫同仁開單，等總監審核）';
-      row.append(btn('dq-act ' + (a.primary ? 'primary' : 'ghost') + (a.id === 'full' ? ' dq-finebtn' : ''), label, () => act(p, a)));
+      const b = btn('dq-act ' + (a.primary ? 'primary' : 'ghost') + (a.id === 'full' ? ' dq-finebtn' : '') + (a.id === 'kz' ? ' dq-kz' : ''), label, () => act(p, a));
+      if (a.disabled) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); }      // 認定曠職：同仁還在自補期限內是灰的（第 4 題 A）
+      row.append(b);
     });
     if (u.rejecting) row.append(btn('dq-cancel', '先不退回', () => { u.rejecting = false; u.msg = ''; render(); }));
     if (u.proxyOpen) row.append(btn('dq-cancel', '先不開單', () => { u.proxyOpen = false; u.msg = ''; render(); }));
@@ -1152,7 +1196,8 @@ export function renderQuick(ctx) {
     c.append(top);
     const tl = tlFor(p); if (tl) c.append(tl);
     if (manual) return manualBody(c, p);
-    if (p.status === 'ok' && p.ft8Pass) c.append(h('div', 'dq-ft8pass', p.ft8Pass));      // 這家自己不滿 8、打卡系統檢查通過（2026-11-25 第 4 題）；其他人這張卡照舊、不多這一行
+    if (p.status === 'ok' && p.ft8Pass) c.append(h('div', 'dq-ft8pass', p.ft8Pass));
+    if (p.kzMarked && p.note) c.append(h('div', 'dq-kznote', p.note));      // 已認定曠職（句 14）      // 這家自己不滿 8、打卡系統檢查通過（2026-11-25 第 4 題）；其他人這張卡照舊、不多這一行
     const row = h('div', 'dq-acts two');
     if (p.status === 'ok') row.append(btn('dq-act primary', '核定 ' + C.round2(mainAction(p).hours != null ? mainAction(p).hours : p.hours) + ' 小時', () => act(p, Object.assign({}, mainAction(p), { label: '' }))));
     row.append(btn('dq-act ghost dq-finebtn', fineShown(p.key) ? '收起' : (p.status === 'done' ? '手動修改（重新核定）' : p.status === 'readonly' ? '查看明細' : '手動修改'), () => goFull(p)));
@@ -1373,7 +1418,7 @@ export function renderQuick(ctx) {
       root.append(btn('dq-toggle dq-donetg', null, () => { st.doneOpen = !showDone; render(); }, { id: 'dqDoneToggle' }));
       root.lastChild.append(h('span', null, '已核定 ' + s.done.length + ' 人：' + s.done.map((p) => p.name + ' ' + C.round2(p.hours) + ' 小時').join('、')), h('span', null, showDone ? '收起' : '›'));
       root.lastChild.disabled = false;
-      if (showDone) s.done.forEach((p) => { const e = empOf(p.key), ap = e && e.approved; root.append(miniCard(p, '已核定 ' + C.round2(p.hours) + ' 小時' + (ap && ap.manager_name ? '（' + ap.manager_name + '）' : ''))); });
+      if (showDone) s.done.forEach((p) => { const e = empOf(p.key), ap = e && e.approved; root.append(miniCard(p, p.kzMarked ? p.tag : '已核定 ' + C.round2(p.hours) + ' 小時' + (ap && ap.manager_name ? '（' + ap.manager_name + '）' : ''))); });      // 已認定曠職：右上角標「曠職」（句 15）
     }
     const doneBits = s.skipped.map((p) => p.name + ' 先跳過').concat(st.extra);
     if (doneBits.length) root.append(h('div', 'dq-done', '已處理：' + doneBits.join('、')));
