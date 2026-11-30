@@ -14,6 +14,27 @@ export const REASONS = ['臨時調班', '主管同意', '打卡機問題'];   //
 export const MAX_DATES = 10;         // 一次最多往前找幾天，避免卡很久
 export const READ_BATCH_DAYS = 3;    // 自動找日期時，每批最多同時讀幾天
 
+// ---- 出差班（2026-11-30 主管定案）：班表排出差、那天沒打卡、也沒有出差單時，卡片先引導開出差單，不先叫人補忘打卡單、不先給「認定曠職」 ----
+// 這天是不是出差班（2026-11-30 驗收修正）：定義跟伺服器曠職那邊同一條——server/kuangzhi.js isTripName／server/absent-sched.js isTripShiftName：
+//   班名（去頭尾空白）＝「差」或包含「出差」（「出差 早班」「出差」「出差半天」都算）。班表勾了出差旗標時伺服器會在班名前加「出差 」（server/schedule.js 117），自然被涵蓋；
+//   但 planOfRow 重組 plan 時沒帶 trip 欄位，畫面只看得到班名。以後伺服器若把 plan.trip 送來也認。
+//   測試 test/server/duty-quick-trip.test.js 把這支跟伺服器兩支逐班名比對，不一致就會紅。只改畫面引導：不碰核定計算、不碰伺服器判斷。
+export const isTripName = (n) => { const s = String(n == null ? '' : n).trim(); return s === '差' || s.includes('出差'); };
+export const isTripPlan = (plan) => !!plan && plan.work === true && (plan.trip === true || isTripName(plan.shift_name));
+// 新字（網頁專用，伺服器不讀；曠職原有的句子仍在 kuangzhi-text.js 一字不改）。每一句另有候選版本，見 PR 說明的候選表
+export const TRIP_TEXT = {
+  noteSelf: '這天班表排出差。請同仁到 LINE 開出差單；有進辦公室上班的話，請同仁補忘打卡單',                                                          // 取代「請該同仁到 LINE 補忘打卡單」
+  noteOld: '這天班表排出差。超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單，請主管幫同仁開出差單；有進辦公室上班的話，改開忘打卡單',               // 取代「超過 N 天，同仁自己補不了單，可以由主管幫同仁開單」
+  noteNoLine: '這天班表排出差。同仁沒綁 LINE，自己補不了單，請主管幫同仁開出差單；有進辦公室上班的話，改開忘打卡單',                                // 取代「同仁沒綁 LINE，自己補不了單，可以由主管幫同仁開單」
+  notePersonOld: '這天班表排出差。超過 ' + PROXY_AFTER_DAYS + ' 天，幫同仁開出差單要用個人帳號登入（門市帳號不能開）',                                 // 取代「超過 N 天；幫同仁開單要用個人帳號登入（門市帳號不能開）」
+  notePersonNoLine: '這天班表排出差。同仁沒綁 LINE，幫同仁開出差單要用個人帳號登入（門市帳號不能開）',                                             // 取代「同仁沒綁 LINE；幫同仁開單要用個人帳號登入（門市帳號不能開）」
+  noteNoProxy: '這天班表排出差。請同仁到 LINE 開出差單；同仁沒綁 LINE，請按「手動修改」幫同仁開出差單',                                            // 取代「請同仁到 LINE 補忘打卡單；同仁沒綁 LINE，請按「手動修改」幫同仁開單」
+  btnProxy: '主管幫同仁開出差單',                                                                                                             // 取代「主管幫同仁開忘打卡單」
+  kzSelf: '班表排的是出差，同仁這天沒有打卡也沒有出差單。請同仁到 LINE 開出差單；確定同仁沒去出差、也沒來上班，才認定曠職。',                    // 取代 KT.TEXT.selfNote
+  kzLate: '班表排的是出差，超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單。請先幫同仁開出差單；確定同仁沒去出差、也沒來上班，才認定曠職。',        // 取代 KT.TEXT.late
+  skipKz: '先跳過，等同仁開出差單',                                                                                                            // 疑似曠職卡新增的「先跳過」（讓「認定曠職」不是第一個鈕）
+};
+
 // 真的重疊才算；「會算成跨夜到隔天」只是提醒，同完整頁 approve.js 的判斷（2026-11-10 Fable 審查）
 const realOverlap = (periods) => C.analyzePeriods(periods).warnings.some((w) => !/跨夜/.test(w));
 export const keyOf = (o) => (o && o.store ? o.store + '|' : '') + String(o && o.emp_id);      // 同 state.js rowKey
@@ -591,6 +612,13 @@ function classifyRaw(inp) {
     const k = emp.kz, ps = pv.mode === 'plan' ? emp.plan.segs : null;
     const kzAct = { id: 'kz', label: KT.TEXT.btn, primary: true, disabled: false, hours: Number(k.h) || 0, span: String(k.span || '') };
     const proxyAct = { id: 'proxy', label: '主管幫同仁開忘打卡單', primary: false, missType: 'both', defStart: ps ? ps[0].start : '', defEnd: ps ? ps[ps.length - 1].end : '' };
+    if (pv.mode === 'plan' && isTripPlan(emp.plan)) {      // 出差班（2026-11-30）：先引導出差單；「認定曠職」退到後面（前面一定有別的鈕），不拿掉
+      const tripAct = Object.assign({}, proxyAct, { label: TRIP_TEXT.btnProxy, primary: true, kindDef: 'trip' });
+      const kzLater = Object.assign({}, kzAct, { primary: false });
+      if (k.self === true) return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: TRIP_TEXT.kzSelf, kz: k,
+        actions: (emp.no_line && date <= today ? [tripAct] : []).concat([skip(TRIP_TEXT.skipKz), kzLater]) });
+      return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: TRIP_TEXT.kzLate, kz: k, actions: [tripAct, skip(TRIP_TEXT.skipKz), kzLater] });
+    }
     if (k.self === true) return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.selfNote(), kz: k,
       actions: (emp.no_line && date <= today ? [proxyAct] : []).concat([kzAct]) });
     return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.TEXT.late, kz: k, actions: [proxyAct, kzAct] });
@@ -610,15 +638,18 @@ function classifyRaw(inp) {
     const ps = pv.mode === 'plan' ? emp.plan.segs : null;
     const noLine = !!emp.no_line && date <= today;            // 沒綁 LINE（打卡端 mgr_day 帶）：7 天內也能代開（2026-11-10）
     const canProxy = old || noLine;
-    Object.assign(base, { status: 'blocked', tag, note: old ? '超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單，可以由主管幫同仁開單' : noLine ? '同仁沒綁 LINE，自己補不了單，可以由主管幫同仁開單' : '請同仁到 LINE 補忘打卡單' });
+    const trip = !segs.length && pv.mode === 'plan' && isTripPlan(emp.plan);      // 出差班、整天沒打卡、沒有任何單（2026-11-30）：引導開出差單；只換說明字與代開鈕，能不能代開（4 天、沒綁 LINE、個人帳號）的判斷一字不動
+    const TT = TRIP_TEXT;
+    Object.assign(base, { status: 'blocked', tag, note: trip ? (old ? TT.noteOld : noLine ? TT.noteNoLine : TT.noteSelf) : old ? '超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單，可以由主管幫同仁開單' : noLine ? '同仁沒綁 LINE，自己補不了單，可以由主管幫同仁開單' : '請同仁到 LINE 補忘打卡單' });
     if (canProxy && proxy && !inp.person) {
-      base.note = (old ? '超過 ' + PROXY_AFTER_DAYS + ' 天' : '同仁沒綁 LINE') + '；幫同仁開單要用個人帳號登入（門市帳號不能開）';
+      base.note = trip ? (old ? TT.notePersonOld : TT.notePersonNoLine) : (old ? '超過 ' + PROXY_AFTER_DAYS + ' 天' : '同仁沒綁 LINE') + '；幫同仁開單要用個人帳號登入（門市帳號不能開）';
       base.actions = [fullAct, skip('先跳過')];
     } else if (canProxy && proxy) {
-      base.actions = [{ id: 'proxy', label: '主管幫同仁開忘打卡單', primary: true, missType: proxy, defStart: ps ? ps[0].start : '', defEnd: ps ? ps[ps.length - 1].end : '' }, skip('先跳過')];
+      const miss = { id: 'proxy', label: '主管幫同仁開忘打卡單', primary: true, missType: proxy, defStart: ps ? ps[0].start : '', defEnd: ps ? ps[ps.length - 1].end : '' };
+      base.actions = [trip ? Object.assign(miss, { label: TT.btnProxy, kindDef: 'trip' }) : miss, skip('先跳過')];
     } else if (canProxy) base.actions = [fullAct, skip('先跳過')];
     else {
-      if (inp.person) base.note = '請同仁到 LINE 補忘打卡單；同仁沒綁 LINE，請按「手動修改」幫同仁開單';      // 這裡不知道誰沒綁，完整頁送出時打卡端會判斷（2026-11-09）
+      if (inp.person) base.note = trip ? TT.noteNoProxy : '請同仁到 LINE 補忘打卡單；同仁沒綁 LINE，請按「手動修改」幫同仁開單';      // 這裡不知道誰沒綁，完整頁送出時打卡端會判斷（2026-11-09）
       base.actions = inp.person ? [skip('先跳過，等同仁補單'), fullAct] : [skip('先跳過，等同仁補單')];
     }
     return base;

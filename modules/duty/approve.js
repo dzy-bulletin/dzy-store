@@ -356,8 +356,8 @@ export function returnsPanel(retEl, onPick, onCancel, live) {
 // 一天打開時整批算一次（每家店一次），之後主管改了某人的時段或假別，停手 0.35 秒只重算那一位（buildCard 的 queueCheck）。
 // 讀不到（舊版打卡、連不上）就不標：畫面照舊，按送出才知道。
 // 出差地點下拉（與打卡 req-line.js TRIP_PLACES 同一份，2026-11-17）
-const TRIP_PLACES = ['總部辦公室', '新竹光復', '新竹金山', '台北六張犁', '台北瑞光', '台中美村'];
-const TRIP_OTHER = '其他';
+export const TRIP_PLACES = ['總部辦公室', '新竹光復', '新竹金山', '台北六張犁', '台北瑞光', '台中美村'];
+export const TRIP_OTHER = '其他';
 const CHECK_MAX = 40;
 // 改時段後這一張卡的單人檢查最多等多久（2026-11-20）：超過就當「讀不到」、按鈕恢復、顯示逾時提示；晚回來的結果只要對得上最後一次輸入就補上顯示（取代逾時提示），改過輸入就丟掉。
 // 只管這條路徑，不動全域 api()；整天那次檢查另有 30 秒上限（quick.js CHECK_WAIT_MS）。示範模式 e2e 可用 window.__duEditCheckMs 縮短

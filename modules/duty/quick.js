@@ -4,7 +4,7 @@
 import { S, cancelSyncWaits, call, callAll, h, failBar, failedStores, supportTag, loadLeave, staleLeave, leaveFor, canWriteRow, brk, brkOf, dutyManager, dutyHours, viewNoHoursStore, snapLabel, checkOnce, reqShown, dropChecks, readPend, pendTake, pendDrop } from './state.js';
 import { isSyncCancelled } from './sync-wait.js';      // 資料更新中被取消（換頁、換日期）：不顯示結果（2026-11-21）
 import * as T from './timeline-calc.js';
-import { fineCard, checkCards, pendingPanel, returnsPanel, elsewhereCards, FULL_UNTIL, leaveFreshOk } from './approve.js';
+import { fineCard, checkCards, pendingPanel, returnsPanel, elsewhereCards, FULL_UNTIL, leaveFreshOk, TRIP_PLACES, TRIP_OTHER } from './approve.js';
 import * as C from './calc.js';
 import * as Q from './quick-calc.js';
 import { batchLeaveDecide, leaveIncrements } from './leave-batch.js';
@@ -892,20 +892,27 @@ export function renderQuick(ctx) {
     }
     if (a.id === 'kz') return kzMark(p, a);
     if (a.id === 'proxy') {                                   // 超過 7 天：主管代開忘打卡單（沿用 approve.js 既有 mgr_req_proxy）
-      if (!u.proxyOpen) { u.proxyOpen = true; u.msg = ''; u.pa = u.pa || a.defStart; u.pb = u.pb || a.defEnd; render(); return; }
+      if (!u.proxyOpen) {
+        u.proxyOpen = true; u.msg = ''; u.pa = u.pa || a.defStart; u.pb = u.pb || a.defEnd;
+        if (a.kindDef === 'trip') u.pk = u.pk || 'trip';      // 出差班（2026-11-30）：單別預設出差單（時數、地點主管自己填）；忘打卡單從下拉改選
+        render(); return;
+      }
       const why = (u.pwhy || '').trim();
+      const emp = empOf(p.key);
+      if (a.kindDef === 'trip' && (u.pk || 'trip') === 'trip') {      // 出差單：送出的欄位同完整頁（approve.js proxyForm）：kind／hours／place／why＋reason
+        const place = u.ppl === TRIP_OTHER ? (u.ppo || '').trim() : (u.ppl || '');
+        if (!(Number(u.ph) > 0)) { u.msg = '請填出差時數'; render(); return; }
+        if (!u.ppl) { u.msg = '請選出差地點'; render(); return; }
+        if (!place) { u.msg = '請填出差地點'; render(); return; }
+        if (!why) { u.msg = '幫同仁開單要寫原因'; render(); return; }
+        return sendProxy(p, u, { store: emp.store, emp_id: emp.emp_id, date: st.date, kind: 'trip', hours: Number(u.ph), place, why, reason: why });
+      }
       const needA = a.missType !== 'out', needB = a.missType !== 'in';
       if ((needA && !u.pa) || (needB && !u.pb)) { u.msg = '請填時間'; render(); return; }
       if (!why) { u.msg = '幫同仁開單要寫原因'; render(); return; }
-      const emp = empOf(p.key), body = { store: emp.store, emp_id: emp.emp_id, date: st.date, kind: 'miss', miss_type: a.missType, reason: why };
+      const body = { store: emp.store, emp_id: emp.emp_id, date: st.date, kind: 'miss', miss_type: a.missType, reason: why };
       if (needA) body.start = u.pa; if (needB) body.end = u.pb;
-      st.busy = true; render();
-      try { const res = await call('mgr_req_proxy', body); u.proxied = res.summary || '已幫同仁開單'; u.proxyOpen = false; u.msg = ''; }
-      catch (e) {
-        if (uncertain(e)) { u.proxyMaybe = true; u.proxyOpen = false; u.msg = '回應逾時，這張單可能已送出。請先到「申請審核」確認，不要重複開單'; }      // 代開人看不到送總監的單，無法重讀確認：收掉按鈕避免重複開單
-        else u.msg = '開單失敗：' + ((e && e.message) || '請再試一次');
-      }
-      st.busy = false; return render();
+      return sendProxy(p, u, body);
     }
     // 核定（照班表／照打卡／核准單）
     if (a.askReason && !(extra && extra.reason)) { u.ask = a.id; u.msg = ''; u.askCards = a.cards || null; u.picks = {}; render(); return; }
@@ -949,6 +956,15 @@ export function renderQuick(ctx) {
   }
   // 認定曠職（2026-11-26，kickoff 第 1、4、5 題）：確認框（句 5–7）→ 前景送 mgr_approve：0 個時段＋假別曠職（時數＝班表時數；伺服器補已發布班表事實）。
   //   成功：句 8；打卡系統擋下：照它回的字（句 9–13）；那天已經有核定或登記：「這筆已經處理過了，請重新整理。」（既有的字，伺服器換）
+  async function sendProxy(p, u, body) {      // 代開單送出（忘打卡單、出差單共用）
+    st.busy = true; render();
+    try { const res = await call('mgr_req_proxy', body); u.proxied = res.summary || '已幫同仁開單'; u.proxyOpen = false; u.msg = ''; }
+    catch (e) {
+      if (uncertain(e)) { u.proxyMaybe = true; u.proxyOpen = false; u.msg = '回應逾時，這張單可能已送出。請先到「申請審核」確認，不要重複開單'; }      // 代開人看不到送總監的單，無法重讀確認：收掉按鈕避免重複開單
+      else u.msg = '開單失敗：' + ((e && e.message) || '請再試一次');
+    }
+    st.busy = false; return render();
+  }
   async function kzMark(p, a) {
     const u = U(p.key);
     if (a.disabled || st.busy) return;
@@ -1123,9 +1139,27 @@ export function renderQuick(ctx) {
       const a = p.actions.find((x) => x.id === 'proxy');
       const box = h('div', 'dq-proxy');
       box.append(h('div', 'dq-ask', '同仁自己補不了單（超過 4 天或沒綁 LINE）。幫同仁開的單要由總監核准。'));
+      const tripKind = !!a && a.kindDef === 'trip';      // 出差班的代開：多一個單別下拉（出差單／忘打卡單），預設出差單
+      const asTrip = tripKind && (u.pk || 'trip') === 'trip';
+      if (tripKind) {
+        const ks = h('select', 'dq-pkind', null, { 'aria-label': '單別' });
+        [['trip', '出差單'], ['miss', '忘打卡單']].forEach(([v, t]) => { const o = h('option', null, t, { value: v }); ks.append(o); });
+        ks.value = u.pk || 'trip'; ks.onchange = () => { u.pk = ks.value; render(); };
+        box.append(ks);
+      }
       const mk = (cls, label, key) => { const w = h('label', 'dq-tm'); w.append(h('span', null, label)); const i = h('input', cls, null, { type: 'time' }); i.value = u[key] || ''; i.oninput = () => { u[key] = i.value; }; w.append(i); return w; };
-      if (a && a.missType !== 'out') box.append(mk('dq-pa', a.missType === 'both' ? '實際上班' : '補上班卡', 'pa'));
-      if (a && a.missType !== 'in') box.append(mk('dq-pb', a.missType === 'both' ? '實際下班' : '補下班卡', 'pb'));
+      if (asTrip) {
+        const hr = h('input', 'dq-ph', null, { type: 'number', step: '0.25', min: '0.25', max: '24', placeholder: '出差時數', 'aria-label': '出差時數' });
+        hr.value = u.ph || ''; hr.oninput = () => { u.ph = hr.value; };
+        const pl = h('select', 'dq-ppl', null, { 'aria-label': '出差地點' });
+        [['', '出差地點'], ...TRIP_PLACES.map((v) => [v, v]), [TRIP_OTHER, '其他（自己填）']].forEach(([v, t]) => pl.append(h('option', null, t, { value: v })));
+        pl.value = u.ppl || ''; pl.onchange = () => { u.ppl = pl.value; render(); };
+        box.append(hr, pl);
+        if (u.ppl === TRIP_OTHER) { const po = h('input', 'dq-ppo', null, { type: 'text', maxlength: '40', placeholder: '其他地點（例如：廠商）', 'aria-label': '其他出差地點' }); po.value = u.ppo || ''; po.oninput = () => { u.ppo = po.value; }; box.append(po); }
+      } else {
+        if (a && a.missType !== 'out') box.append(mk('dq-pa', a.missType === 'both' ? '實際上班' : '補上班卡', 'pa'));
+        if (a && a.missType !== 'in') box.append(mk('dq-pb', a.missType === 'both' ? '實際下班' : '補下班卡', 'pb'));
+      }
       const why = h('input', 'dq-reason', null, { type: 'text', maxlength: '100', placeholder: '原因（必填）', 'aria-label': '幫開單的原因' });
       why.value = u.pwhy || ''; why.oninput = () => { u.pwhy = why.value; };
       box.append(why);
