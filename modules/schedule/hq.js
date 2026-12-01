@@ -4,6 +4,7 @@ import { esc } from '../../js/ui.js';
 import { timeText, shiftCode } from './hours.js';
 import { api } from '../../js/api.js';
 import { addDays, weekday, todayTaipei, periodNo, periodStart, label, diffDays } from './period.js';
+import { LEAVES } from './rules.js';
 
 export const call = (action, body) => api('POST', '/m/schedule/' + action, body || {});
 export const WD = ['日', '一', '二', '三', '四', '五', '六'];
@@ -21,7 +22,7 @@ export function defaultSelfPeriod() {
 }
 
 export const STATUS_TEXT = { draft: '草稿（還沒送出）', submitted: '已送出，等主管核准', approved: '已核准', rejected: '已退回，請修改後再送出' };
-const LEAVE = { '特': '特休', '補': '補休', '國': '國定' };
+const LEAVE = Object.assign(Object.fromEntries(LEAVES), { '國': '國定' });      // 假別名稱共用 rules.js LEAVES（同門市班表 state.js LEAVE_LABEL）；顯示認得全部假別，選單開哪幾個看 HQ_LEAVES
 
 /** 格子的顯示文字與樣式 */
 const shColor = (sh) => (sh && /^#[0-9A-Fa-f]{6}$/.test(sh.color || '') ? sh.color : '');      // 班別顏色（2026-11-03 Eason：三個班表都依班別上色，取代 10/12「班別不分顏色」）
@@ -60,7 +61,9 @@ export function secondHtml(shifts, cur, firstVal, id, stores) {
   const o = `<option value="">不加</option>${shifts.filter((s) => s.active !== 0 && s.active !== false || s.id === cur).map((s) => `<option value="${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('')}${storeGroups(stores, '')}`;
   return `<label class="sc-two" for="${id}">＋第二班</label><select id="${id}" aria-label="第二個班別"${on ? '' : ' disabled'}>${cur ? o.replace(`value="${esc(cur)}"`, `value="${esc(cur)}" selected`) : o}</select>`;
 }
-/** 格子可選的內容（班別、休息日、休息日加班（班別，2026-11-03 Eason：總部、央廚都照門市正職）、例假、特休、補休、國定假日假） */
+/** 總部自填、央廚固定排班的格子選單開放哪些假別（代號，順序照 rules.js LEAVES）：2026-12-01 起特休、事假、補休；其他假別之後再開（伺服器 cellIn 本來就收全部） */
+export const HQ_LEAVES = ['特', '事', '補'];
+/** 格子可選的內容（班別、休息日、休息日加班（班別，2026-11-03 Eason：總部、央廚都照門市正職）、例假、HQ_LEAVES 假別、國定假日假） */
 // 門市班（總部出差＋門市班，2026-11-07）：每家門市一組 optgroup，值「S:門市代號.班別」；ot＝休息日加班那一組（值「O:門市代號.班別」，2026-11-20）
 export const storeGroups = (stores, prefix, ot) => (stores || []).map((x) => `<optgroup label="${esc(x.name)}（門市${ot ? '・休息日加班' : ''}）">${x.shifts.map((s) => `<option value="${prefix}${esc(s.id)}">${esc(x.name)} ${esc(shiftCode(s.name))} ${esc(timeText(s))}${ot ? '（休息日加班）' : ''}</option>`).join('')}</optgroup>`).join('');
 export const isExt = (id) => typeof id === 'string' && id.indexOf('.') > 0;
@@ -70,7 +73,7 @@ export function cellOptions(shifts, cur, withClear, stores) {
     + '<option value="H">休息日</option>'
     + shifts.map((s) => `<option value="O:${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}（休息日加班）</option>`).join('')
     + storeGroups(stores, 'O:', true)      // 總部同仁休息日去門市支援加班（2026-11-20 Eason）：存 {t:'H', s:'門市代號.班別'}，格子顯示門市班名＋橘色「休加」
-    + '<option value="R">例假</option><option value="L:特">特休</option><option value="L:補">補休</option><option value="L:國">國定假日假</option>'
+    + '<option value="R">例假</option>' + LEAVES.filter(([k]) => HQ_LEAVES.includes(k)).map(([k, l]) => `<option value="L:${k}">${l}</option>`).join('') + '<option value="L:國">國定假日假</option>'      // 假別順序同門市（rules.js LEAVES）；目前只開特休、事假、補休（2026-12-01 Eason「先給我事假就好」），之後要加就在 HQ_LEAVES 補代號
     + (withClear ? '<option value="CLEAR">清空</option>' : '');
   return cur ? o.replace(`value="${esc(cur)}"`, `value="${esc(cur)}" selected`) : o;
 }
