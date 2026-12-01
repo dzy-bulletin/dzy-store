@@ -3,6 +3,7 @@
 import { confirmBox } from '../../js/ui.js';
 import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz；資料上沒有曠職時下面幾處都不做事
 import { S, cancelSyncWaits, dutyManager, call, callAll, readPend, pendTake, pendDrop, brk, brkOf, h, failBar, failedStores, loadLeave, staleLeave, leaveFor, rowKey, canWriteRow, canVoidRow, supportTag, rememberOne, snapLabel, tipText, checkOnce, reqShown, refreshReqBadge, reqCanDecide } from './state.js';
+import { dirProxyHere } from './state.js';      // 總監代開不受 4 天限制（2026-12-01，另起一行：上面那行別的分支也常改）
 import { isSyncCancelled } from './sync-wait.js';      // 資料更新中被取消（換頁、換日期）：不顯示結果（2026-11-21）
 import { buildReqItem } from './request.js';
 import { approvedSegTag, proxyOtSegs, segWord, SEG_MAX_OT_ADMIN } from './req-group.js';
@@ -512,6 +513,7 @@ const NC_WHY = '請先選不算工時的原因（會留在核定紀錄）';     
 function buildCard(emp, date, bopt) {
   const br = brkOf(emp);
   const readOnly = !canWriteRow('hours', emp.emp_id, emp.store);      // 不在核定工時名單（只看）：不出現送出核定，欄位不可改
+  const dirMe = dirProxyHere(emp.store, emp.emp_id);      // 這家店的總監層級（2026-12-01）：幫同仁開單不受 4 天限制（今天和以前的日子）；不是總監＝false，下面每一處都跟以前一樣
   // 手動修改只留一條路（2026-11-24 Eason 方案一，docs 見 PR）：只有一頁核定的手動區（fineCard）、而且有權限核定的卡才用。
   // single＝手動區一開就全部攤開、上方不再有「核定 N 小時」「收起」「手動改時段」，整張卡只有最下面一顆紅色「送出核定 N 小時」；其餘（完整頁、只看）逐字照舊
   const single = !!(bopt && bopt.single) && !readOnly;
@@ -1144,7 +1146,7 @@ function buildCard(emp, date, bopt) {
       verdict.append(h('div', 'du-verdict-t', payLock ? '這個月薪資已鎖定，不能核定' : '還不能核定' + (ps ? '（照打卡＋單算：' + ps + '）' : '')));
       if (probs.length) {
         const docs = probs.filter(DOC_RULES), fixes = probs.filter(p => !DOC_RULES(p));
-        const noLine = /沒綁 LINE/.test(msg), canProxy = noLine || proxyOpen(date);
+        const noLine = /沒綁 LINE/.test(msg), canProxy = noLine || proxyOpen(date) || dirMe;
         if (docs.length) {
           verdict.append(h('div', 'du-needk', '要補齊：'));
           const ul = h('ul', 'du-needs');
@@ -1277,11 +1279,15 @@ function buildCard(emp, date, bopt) {
       go.disabled = true; go.textContent = '送出中…';
       try {
         const res = await call('mgr_req_proxy', p);
-        say('ok', '✓ 已幫同仁開單：' + ((twoSeg && res.summary) || segTxt || res.summary) + '。等總監在「申請審核」核准後，再回來送出核定。還缺別張單的話，再按一次「送出核定」就能繼續幫同仁開單。' + (k === 'leave' ? '需要附證明的假別，請同仁在 LINE「我的申請」補附。' : ''));
+        say('ok', '✓ 已幫同仁開單：' + ((twoSeg && res.summary) || segTxt || res.summary) + '。等總監在「申請審核」核准後，再回來送出核定。還缺別張單的話，再按一次「送出核定」就能繼續幫同仁開單。' + (k === 'leave' ? '需要附證明的假別，請同仁在 LINE「我的申請」補附。' : '')
+          + (dirMe ? '你開的單要由另一位總監層級主管或系統管理員核准（你自己不能核准）。' + (emp.approved ? '這天已核定過：單子核准後要重新核定。' : '') : ''));
         proxyBox.remove(); proxyBox = null;
       } catch (e) { say('bad', '✕ 開單失敗：' + e.message); go.disabled = false; go.textContent = '送出（幫同仁開單，等總監審核）'; }
     };
-    proxyBox.append(h('div', 'du-proxy-lead', (noLine ? '這位同仁沒綁 LINE，自己補不了單。' : '這天已超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單。') + '可以幫同仁開單，幫同仁開的單要由總監（品牌總監／廚藝總監；總部是人資主管）核准。'),
+    if (dirMe && readOnly) proxyBox.classList.add('du-dirproxy');      // 只看名單的總監：lockBody 不鎖這張表
+    proxyBox.append(h('div', 'du-proxy-lead', dirMe && !noLine
+      ? '你是總監層級，幫同仁開單不受 ' + PROXY_AFTER_DAYS + ' 天限制。開的單要由另一位總監層級主管或系統管理員核准（你自己不能核准）。' + (emp.approved ? '這天已核定過：單子核准後要重新核定。' : '')
+      : (noLine ? '這位同仁沒綁 LINE，自己補不了單。' : '這天已超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單。') + '可以幫同仁開單，幫同仁開的單要由總監（品牌總監／廚藝總監；總部是人資主管）核准。'),
       h('div', 'du-proxy-row', null), why, go);
     proxyBox.children[1].append(kind, mt, lt, hr, plPick, pl, la, a, lb, b);
     rowsX.forEach(r => { proxyBox.insertBefore(r.row, why); }); proxyBox.insertBefore(add2, why); proxyBox.insertBefore(segSum, why);
@@ -1300,7 +1306,7 @@ function buildCard(emp, date, bopt) {
     if (readOnly) return false;
     if (/^核定和打卡差/.test(msg)) { diffBox.hidden = false; diffIn.focus(); return true; }
     const noLine = /沒綁 LINE/.test(msg);                // 打卡端判斷的：沒綁 LINE 的同仁 7 天內也能代開（2026-11-09）
-    if (/^這天還不能核定/.test(msg) && (noLine || proxyOpen(approveDate))) { proxyForm(approveDate, noLine, msg); return true; }
+    if (/^這天還不能核定/.test(msg) && (noLine || proxyOpen(approveDate) || dirMe)) { proxyForm(approveDate, noLine, msg); return true; }
     return false;
   }
 
@@ -1696,10 +1702,16 @@ function buildCard(emp, date, bopt) {
     rbox.parentNode.insertBefore(rline, rbox);
     card.__rline = rline;
   };
-  const lockBody = () => body.querySelectorAll('input,select,button').forEach(x => { if (!x.closest('.du-reqbox') && !x.closest('.du-hrret-box')) x.disabled = true; });      // 人資退回鈕（2026-11-13）不鎖
+  const lockBody = () => body.querySelectorAll('input,select,button').forEach(x => { if (!x.closest('.du-reqbox') && !x.closest('.du-hrret-box') && !x.closest('.du-dirproxy')) x.disabled = true; });      // 人資退回鈕（2026-11-13）不鎖；總監開單（2026-12-01，只有總監層級才有）不鎖
   if (readOnly) {                                                // 只看：姓名旁「唯讀」小字，內文所有欄位與按鈕鎖住（申請說明框裡的「作廢」另外判斷：能審他申請的人可以作廢）
     nameEl.append(h('span', 'du-ro', '唯讀'));
     lockBody();
+    // 只看名單的總監層級（2026-12-01）：卡片唯讀、不做送出前檢查，另給一顆「總監幫同仁開單」（今天和以前的日子）；伺服器再驗名單與身分
+    if (dirMe && date <= C.taipeiToday()) {
+      const dirBtn = h('button', 'btn sm ghost du-dirproxy du-dirproxy-open', '總監幫同仁開單（不受 ' + PROXY_AFTER_DAYS + ' 天限制）', { type: 'button' });
+      dirBtn.onclick = () => proxyForm(date, false, '');
+      body.append(dirBtn);
+    }
   }
   head.onclick = () => setExpanded(body.hidden);
   head.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded(body.hidden); } };

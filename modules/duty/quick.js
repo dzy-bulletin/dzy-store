@@ -2,6 +2,7 @@
 // 一頁完成：沒問題的人一鍵核定、有異常的人一人一張卡按一下完成、少打卡又沒單的人先擋住。舊畫面（approve.js）完整保留當退路。
 // 規則都在 quick-calc.js（純函式，有單元測試）；這裡只負責讀資料、畫畫面、依序呼叫既有的 mgr_approve／mgr_req_decide／mgr_req_proxy。
 import { S, cancelSyncWaits, call, callAll, h, failBar, failedStores, supportTag, loadLeave, staleLeave, leaveFor, canWriteRow, brk, brkOf, dutyManager, dutyHours, viewNoHoursStore, snapLabel, checkOnce, reqShown, dropChecks, readPend, pendTake, pendDrop } from './state.js';
+import { dirProxyHere } from './state.js';      // 總監代開不受 4 天限制（2026-12-01，另起一行）
 import { isSyncCancelled } from './sync-wait.js';      // 資料更新中被取消（換頁、換日期）：不顯示結果（2026-11-21）
 import * as T from './timeline-calc.js';
 import { fineCard, checkCards, pendingPanel, returnsPanel, elsewhereCards, FULL_UNTIL, leaveFreshOk, TRIP_PLACES, TRIP_OTHER } from './approve.js';
@@ -141,7 +142,7 @@ export function renderQuick(ctx) {
     const key = Q.keyOf(emp);
     u = u || {};
     const p = Q.classify({ emp, date, today: todayNow(), nowMin: taipeiMin(), brk: brkOf(emp), LO: leaveFor(emp.store), canHours: canWriteRow('hours', emp.emp_id, emp.store),
-      reqs: reqsFor(emp, date, approved), skipped: !!skipGet()[skipKey(date, key)], mismatch: u.mismatch || '', person: !!(ctx.session && ctx.session.person) });
+      reqs: reqsFor(emp, date, approved), skipped: !!skipGet()[skipKey(date, key)], mismatch: u.mismatch || '', person: !!(ctx.session && ctx.session.person), director: dirProxyHere(emp.store, emp.emp_id) });
     // 薪資鎖月（2026-11-15 鎖月後不可再動）：這個月薪資鎖了就列在「現在不能核定」、不給核定鈕，寫清楚要先到薪資頁解鎖（重新載入這天會再問一次）
     if (u.locked && (p.status === 'ok' || p.status === 'abnormal')) return Object.assign(p, { status: 'blocked', tag: '薪資已鎖定', note: u.locked, actions: [] });
     if (p.status === 'ok' && u.failed) {                      // 一鍵核定沒成功的人、送出前檢查說會被擋的人（u.pre）：回到異常區

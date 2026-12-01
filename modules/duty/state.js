@@ -294,6 +294,15 @@ export function viewOf(s, store) {
   if (store && Array.isArray(s.attStores)) { const e = s.attStores.find(x => x.code === store); if (e) return e.view || null; }
   return s.dutyView || null;
 }
+// 這家店的總監層級（2026-12-01 總監代開不受 4 天限制）：伺服器只對總監層級回 session.dutyDirector=true（person.js publicAccess，單一門市）。
+//   只決定畫面要不要讓總監開單；真正的放行在伺服器（proxy/duty.js dirProxy）。「全部門市」第一版不給；別家店的列（emp.store 不是目前這家）也不給
+//   empId：只對總監三份原始名單裡的人給入口（伺服器 dutyView.dir；只因作廢權限才看得到的人不給）。沒帶 dir（舊伺服器、或沒有只看／作廢名單的人）＝名單裡看得到的都是三份名單的人
+export function dirProxyHere(store, empId) {
+  const s = getSession();
+  if (!(s && s.person && s.dutyDirector === true && !S.all && (!store || store === s.code))) return false;
+  const v = viewOf(s, store || s.code);      // 兩家以上打卡店時各店的只看資訊在 attStores 裡（viewOf 已處理）
+  return !(empId && v && Array.isArray(v.dir) && v.dir.indexOf(String(empId)) < 0);
+}
 // kind：'hours'＝核定工時、'req'＝申請審核
 export function canWriteRow(kind, empId, store) {
   return viewCanWrite(viewOf(getSession(), store), kind, empId);      // 規則在 calc.js（純函式，假後端 mock.js 共用）

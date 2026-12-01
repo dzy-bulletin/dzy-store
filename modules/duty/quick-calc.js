@@ -10,7 +10,12 @@ import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺�
 export const OK_MAX_H = 8;           // 一鍵核定的班表時數上限（Eason 定案）
 export const DIFF_MIN = 30;          // 核定和打卡差達這個分鐘數，伺服器要原因（規則 4）
 export const PROXY_AFTER_DAYS = 4;   // 超過 4 天同仁自己補不了單，才給主管代開（同 approve.js；2026-11-14 忘打卡由 7 改 4，11/28 以前 11 月的日子不限）
-export const REASONS = ['臨時調班', '主管同意', '打卡機問題'];   // 另有「其他」自己填
+export const REASONS = ['臨時調班', '主管同意', '打卡機問題'];
+// 總監層級代開不受 4 天限制（2026-12-01 Eason「都照推薦」）：classify 的 inp.director＝true（quick.js 依 session.dutyDirector）才用這兩句
+export const DIR_TEXT = {
+  miss: '你是總監層級，可以幫同仁開單（不受 ' + PROXY_AFTER_DAYS + ' 天限制）；開的單要由另一位總監層級主管或系統管理員核准',
+  trip: '這天班表排出差。你是總監層級，可以幫同仁開出差單（不受 ' + PROXY_AFTER_DAYS + ' 天限制）；有進辦公室上班的話，改開忘打卡單',
+};   // 另有「其他」自己填
 export const MAX_DATES = 10;         // 一次最多往前找幾天，避免卡很久
 export const READ_BATCH_DAYS = 3;    // 自動找日期時，每批最多同時讀幾天
 
@@ -616,11 +621,11 @@ function classifyRaw(inp) {
       const tripAct = Object.assign({}, proxyAct, { label: TRIP_TEXT.btnProxy, primary: true, kindDef: 'trip' });
       const kzLater = Object.assign({}, kzAct, { primary: false });
       if (k.self === true) return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: TRIP_TEXT.kzSelf, kz: k,
-        actions: (emp.no_line && date <= today ? [tripAct] : []).concat([skip(TRIP_TEXT.skipKz), kzLater]) });
+        actions: ((emp.no_line || inp.director === true) && date <= today ? [tripAct] : []).concat([skip(TRIP_TEXT.skipKz), kzLater]) });      // 總監層級（2026-12-01）也給
       return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: TRIP_TEXT.kzLate, kz: k, actions: [tripAct, skip(TRIP_TEXT.skipKz), kzLater] });
     }
     if (k.self === true) return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.selfNote(), kz: k,
-      actions: (emp.no_line && date <= today ? [proxyAct] : []).concat([kzAct]) });
+      actions: ((emp.no_line || inp.director === true) && date <= today ? [proxyAct] : []).concat([kzAct]) });      // 總監層級（2026-12-01）也給
     return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.TEXT.late, kz: k, actions: [proxyAct, kzAct] });
   }
   if (date === today && !complete) return Object.assign(base, { status: 'blocked', tag: '今天還沒下班', note: '打完下班卡再核定', actions: [skip('先跳過，下班後再核')] });      // 主管自己選到今天：還沒打完卡不算缺卡
@@ -637,10 +642,12 @@ function classifyRaw(inp) {
     const proxy = !segs.length ? 'both' : lackIn && lackOut ? '' : lackOut ? 'out' : 'in';
     const ps = pv.mode === 'plan' ? emp.plan.segs : null;
     const noLine = !!emp.no_line && date <= today;            // 沒綁 LINE（打卡端 mgr_day 帶）：7 天內也能代開（2026-11-10）
-    const canProxy = old || noLine;
+    const dirP = inp.director === true && date <= today;      // 總監層級（2026-12-01）：今天和以前的日子都能幫同仁開單，不受 4 天限制；不是總監＝false，下面跟以前一樣
+    const canProxy = old || noLine || dirP;
     const trip = !segs.length && pv.mode === 'plan' && isTripPlan(emp.plan);      // 出差班、整天沒打卡、沒有任何單（2026-11-30）：引導開出差單；只換說明字與代開鈕，能不能代開（4 天、沒綁 LINE、個人帳號）的判斷一字不動
     const TT = TRIP_TEXT;
     Object.assign(base, { status: 'blocked', tag, note: trip ? (old ? TT.noteOld : noLine ? TT.noteNoLine : TT.noteSelf) : old ? '超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單，可以由主管幫同仁開單' : noLine ? '同仁沒綁 LINE，自己補不了單，可以由主管幫同仁開單' : '請同仁到 LINE 補忘打卡單' });
+    if (dirP && !old && !noLine) base.note = trip ? DIR_TEXT.trip : DIR_TEXT.miss;      // 總監層級在 4 天內（2026-12-01）
     if (canProxy && proxy && !inp.person) {
       base.note = trip ? (old ? TT.notePersonOld : TT.notePersonNoLine) : (old ? '超過 ' + PROXY_AFTER_DAYS + ' 天' : '同仁沒綁 LINE') + '；幫同仁開單要用個人帳號登入（門市帳號不能開）';
       base.actions = [fullAct, skip('先跳過')];

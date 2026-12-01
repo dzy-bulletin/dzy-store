@@ -32,6 +32,7 @@ export function toSession(d) {
     mustChangePassword: !!d.mustChangePassword, features: d.features || [] };
   if (d.person) Object.assign(s, { person: d.person, canVoid: !!d.canVoid, isManager: !!d.isManager, scheduleAdmin: !!d.scheduleAdmin, dutyUnlocked: !!d.dutyUnlocked, dutyManager: d.dutyManager !== false, dutyHours: d.dutyHours !== false, stores: d.stores || [], attStores: d.attStores || [], dutyView: d.dutyView || null });
   if (d.person) Object.assign(s, schedPart(d));
+  if (d.person && d.dutyDirector === true) s.dutyDirector = true;      // 這家店的總監層級（2026-12-01 總監代開不受 4 天限制）；其他人不多這欄
   return s;
 }
 export async function login(code, password) {

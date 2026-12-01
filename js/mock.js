@@ -621,7 +621,8 @@ const DIR_DENY_MSG = '主管代開的申請要由總監層級（品牌總監／�
 function whoOf(me, s, noView) {
   if (!me || !me.person || !PM) return null;
   const p = PM.personaOf(db, s.sub) || {};
-  return { by: (p.name || '') + '（' + s.sub + '）', director: !!(p.admin || p.hr_head || ['odir', 'dir', 'rdd'].includes(p.title)), view: noView ? null : (p.dutyView || null) };
+  return { by: (p.name || '') + '（' + s.sub + '）', director: !!(p.admin || p.hr_head || ['odir', 'dir', 'rdd'].includes(p.title)), view: noView ? null : (p.dutyView || null),
+    ...(Array.isArray(p.dirStores) && p.dirStores.includes(s.code) ? { dirHere: true, ...(Array.isArray(p.dirIds) ? { dirIds: p.dirIds } : {}) } : {}) };      // dirIds（e2e 設）：三份原始名單裡的員編，不在裡面的（只因作廢權限看得到）伺服器不放行、畫面不給入口      // dirStores（e2e 設）：這家店的總監代開不受 4 天限制（2026-12-01，同伺服器 duty.js dirProxy＋session.dutyDirector）
 }
 const hoursOnlyReq = (d, r) => r.kind !== 'miss' && Array.isArray(d.hoursOnlyEmps) && d.hoursOnlyEmps.includes(String(r.emp_id));
 // 這張待審單這個人核不核得了：回 null＝可以，否則回要擋的回應。門市帳號（沒有 who）照舊不擋
@@ -1063,7 +1064,10 @@ function dutyDo(d, action, b) {
     // 沒單不能核定（伺服器 need_request，11/06 起）：那天打卡缺上班或下班卡、又沒有已核准的忘打卡／加班／假單。示範模式預設不擋；e2e 設 d.needReq 才打開
     if (d.needReq) {
       const f0 = fakeOf(emp.emp_id), openSeg = !!f0 && f0.segs.some(x => !x.in || !x.out), covered = d.reqs.some(r => r.emp_id === emp.emp_id && r.date === date && r.status === 'approved');
-      if (openSeg && !covered) return fail('BAD_INPUT', '這天還不能核定：缺加班單、假單或忘打卡單' + (emp.no_line ? '。這位同仁沒綁 LINE，請店長在考勤管理「代開申請」，送總監層級審核。' : ''));
+      if (openSeg && !covered) {
+        const nr = fail('BAD_INPUT', '這天還不能核定：缺加班單、假單或忘打卡單' + (emp.no_line ? '。這位同仁沒綁 LINE，請店長在考勤管理「代開申請」，送總監層級審核。' : ''));
+        return d.needReqProbs ? Object.assign(nr, { probs: [{ rule: 'miss', text: '少 1 張忘打卡單' }], need_doc: true }) : nr;      // needReqProbs（e2e 設，2026-12-01）：照真的打卡端帶 probs（rule miss），卡片才列「要補齊」與「幫同仁開單」
+      }
     }
     // 核定沒超過 8 小時卻有已核准加班單（打卡端 Requests.gs reqBindCheck_ ot_void，字句照抄；核定時數＝上班時段＋出差時數）：示範模式預設不擋；e2e 設 d.strictOt 才打開（2026-11-24 出差＋同時段加班單）
     const voidText = (() => {
@@ -1331,11 +1335,14 @@ function dutyDo(d, action, b) {
     const reason = String(b.reason ?? '').trim().slice(0, 100);
     if (!reason) return fail('BAD_INPUT', '代開要寫原因');
     if (payLockMsg(d, b.date)) return fail('BAD_INPUT', payLockMsg(d, b.date));      // 薪資鎖月
+    const leftL = (d.leftDays || {})[emp.emp_id];      // leftDays（e2e 設，2026-12-01）：員編 → 離職日；同伺服器 proxy/duty.js「只准處理離職日（含）以前」，字句照抄。沒設就不作用
+    if (leftL && String(b.date || '') > leftL) return fail('FORBIDDEN', `這位同仁已離職（離職日 ${Number(leftL.slice(5, 7))}/${Number(leftL.slice(8, 10))}），只能核定離職日（含）以前的日子`);
     // 2026-11-14：請假／加班／出差／忘打卡都 4 天（11/28 以前 11 月的日子不給代開，同仁自己補；同 Requests.gs reqPastLimit_）
     const dt = String(b.date || '');
     const openT01 = taipeiDay(0) <= '2026-11-28' && dt >= '2026-11-01';
     const lim = 4;
-    if ((openT01 || !(dt < taipeiDay(-lim))) && !(emp.no_line && dt <= taipeiDay(0))) return fail('BAD_INPUT', `${lim} 天內請同仁自己在 LINE 申請；超過 ${lim} 天才能代開`);
+    const dirAny = !!(b.__who && b.__who.dirHere && (!b.__who.dirIds || b.__who.dirIds.includes(emp.emp_id))) && dt <= taipeiDay(0);      // 總監代開（2026-12-01，同 Requests.gs director_ok）：今天和以前不受 4 天限制
+    if (!dirAny && (openT01 || !(dt < taipeiDay(-lim))) && !(emp.no_line && dt <= taipeiDay(0))) return fail('BAD_INPUT', `${lim} 天內請同仁自己在 LINE 申請；超過 ${lim} 天才能代開`);
     // 加班多段（2026-11-18 一次填兩段、2026-11-21 加班最多四段，Requests.gs segments 分支）：只有加班；各段都過才寫好幾張、同一個 group，任一段不過一張都不寫；代開上限 10 小時（單張與合計）
     if (Array.isArray(b.segments)) {
       if (String(b.kind) !== 'ot') return fail('BAD_INPUT', '只有加班單可以分段');
