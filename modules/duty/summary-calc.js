@@ -223,6 +223,17 @@ export function compBankRows(stores) {
   });
 }
 
+// 每位同仁已核准加班單的時數合計（申請單總表目前載入的這個月；補休帳那欄旁邊對照用，不參與任何計算）：Map「門市代號|員編」→ 小時，員編空白的不列
+export function otReqHoursBy(rows) {
+  const m = new Map();
+  for (const r of rows || []) {
+    if (!r || r.kind !== 'ot' || r.status !== 'approved' || !r.emp_id) continue;
+    const k = (r.store || '') + '|' + r.emp_id;
+    m.set(k, r2((m.get(k) || 0) + (r.reqHours || 0)));
+  }
+  return m;
+}
+
 // 補休帳 Excel 分頁（2026-11-14 Eason）：groups＝compBankRows 的結果（rows 不是 null 的門市）；fallback＝單一門市的店名。
 // 數字欄放數字（不帶「小時」），加班扣掉補休後：正數＝加班多、負數＝補休超用；文字欄照 xlsSafe（開頭 = + - @ 補單引號）。
 // 沒有補休帳時的提示（groups＝compBankRows 全部的結果，含 rows 為 null 的店）：主檔沒同仁要請會計建檔；真的沒開補休才寫「薪資沒有開補休」
@@ -234,8 +245,8 @@ export function compNoneText(all) {
   return '這裡的門市沒有補休明細（薪資沒有開補休）。';
 }
 
-import { COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText } from './comp-text.js';
-export { COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText };      // 補休帳的字（畫面、列印、Excel 共用）在 comp-text.js
+import { COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText, otReqNote } from './comp-text.js';
+export { COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText, otReqNote };      // 補休帳的字（畫面、列印、Excel 共用）在 comp-text.js
 
 export function compSheet(groups, fallback) {
   const out = [['門市', '同仁', '員編', COMP_HEAD[1], COMP_HEAD[2], COMP_HEAD[3]]];

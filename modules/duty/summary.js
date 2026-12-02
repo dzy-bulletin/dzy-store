@@ -4,7 +4,7 @@
 import { S, call, callAll, h, tipText } from './state.js';
 import { xLine, MONTH_TAIL } from './mirror-line.js';      // 資料更新於（整月申請從副本給時，2026-11-20）
 import { taipeiToday, tsLabel, shortDate } from './calc.js';
-import { buildRows, filterRows, totals, empKey, empOptions, empResolve, ALL_EMP, numbered, defaultYm, ymAdd, ymLabel, xlsSafe, CAT_LABEL, CAT_ORDER, SLIP_TITLE, MERGED, OT_NOTE, compBankRows, compSheet, compNoneText, COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText } from './summary-calc.js';
+import { buildRows, filterRows, totals, empKey, empOptions, empResolve, ALL_EMP, numbered, defaultYm, ymAdd, ymLabel, xlsSafe, CAT_LABEL, CAT_ORDER, SLIP_TITLE, MERGED, OT_NOTE, compBankRows, compSheet, compNoneText, COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText, otReqNote, otReqHoursBy } from './summary-calc.js';
 // 總部同仁出差單（2026-11-27）：伺服器帶 hq_trip:1 才用得到（開關 HQ_TRIP_ON）；沒帶時下面所有 hq 分支都不走，畫面跟以前一樣
 import * as HQ from './summary-hq.js';
 import { hqFilter, hqCounts, hqEmpOptions, hqEmpResolve, HQ_TEXT } from './summary-hq-calc.js';
@@ -331,8 +331,16 @@ function compView() {
   const names = new Map((st.rows || []).filter(r => r.emp_id && r.name).map(r => [(r.store || '') + '|' + r.emp_id, r.name]));
   const all = compBankRows(c.stores.map(x => Object.assign({}, x, { names: new Map([...names].filter(([k]) => k.startsWith((S.all ? x.code : (st.rows[0] && st.rows[0].store) || '') + '|')).map(([k, v]) => [k.split('|')[1], v])) })));
   const groups = all.filter(g => g.rows !== null);
+  { const ot = otReqHoursBy(st.rows), sk = g => (S.all ? g.code : (st.rows[0] && st.rows[0].store) || '') + '|';      // 加班單合計（只拿來在數字下面對照，不改任何數字）
+    groups.forEach(g => g.rows.forEach(r => { const v = ot.get(sk(g) + r.emp_id); if (v != null) r.req_ot_h = v; })); }
   // 總部另外問的薪酬單位有讀不到的、其他也沒有補休帳：不能說「還沒有同仁」，改顯示「缺：…（讀不到）」（2026-11-23）
   return { status: groups.length ? 'ok' : 'none', ym, groups, noneText: !groups.length && c.payMiss ? missText(c.failed) : compNoneText(all), failed: c.failed || [] };
+}
+// 「可用補休抵的加班」那格：數字；這位的加班單合計不同時，下面小字寫「加班單 N 小時」（對照用，說明在表上方 COMP_CARD_NOTE）
+function otCell(r) {
+  const td = h('td', 'num', H(r.ot_h) + ' 小時'), n = otReqNote(r.ot_h, r.req_ot_h, H);
+  if (n) td.append(h('div', 'sm-comp-reqot', n));
+  return td;
 }
 function compMsg(v) {
   if (v.status === 'loading') return '補休明細還在載入，請等上面的補休明細出來再按';
@@ -366,7 +374,7 @@ function compDraw(box) {
     const body = h('tbody');
     g.rows.forEach(r => {
       const tr = h('tr', compOver(r.balance_h) ? 'neg' : null);
-      tr.append(h('td', null, r.name + (r.active ? '' : '（離職）')), h('td', 'num', H(r.ot_h) + ' 小時'), h('td', 'num', H(r.used_h) + ' 小時'), h('td', 'num bal', compBalText(r.balance_h, H)));
+      tr.append(h('td', null, r.name + (r.active ? '' : '（離職）')), otCell(r), h('td', 'num', H(r.used_h) + ' 小時'), h('td', 'num bal', compBalText(r.balance_h, H)));
       body.append(tr);
     });
     tb.append(body); box.append(tb);
@@ -539,7 +547,7 @@ function compDoc(v) {
     g.rows.forEach(r => {
       const tr = h('tr', compOver(r.balance_h) ? 'neg' : null);
       tr.append(h('td', null, r.name + (r.emp_id && r.emp_id !== r.name ? '（' + r.emp_id + '）' : '') + (r.active ? '' : '（離職）')),
-        h('td', 'num', H(r.ot_h) + ' 小時'), h('td', 'num', H(r.used_h) + ' 小時'), h('td', 'num bal', compBalText(r.balance_h, H)));
+        otCell(r), h('td', 'num', H(r.used_h) + ' 小時'), h('td', 'num bal', compBalText(r.balance_h, H)));
       tb.append(tr);
     });
     tbl.append(tb); s.append(tbl);
