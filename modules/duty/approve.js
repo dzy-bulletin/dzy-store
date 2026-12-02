@@ -1196,7 +1196,7 @@ function buildCard(emp, date, bopt) {
     const firstLeave = body.querySelector('.du-leave');
     [...(firstLeave ? firstLeave.options : [])].filter(o => o.value && o.value !== '出差' && KT.kzSendable(KT.kzOnFor(emp), o.value)).forEach(o => lt.append(h('option', null, o.value, { value: o.value })));
     const hr = h('input', 'du-proxy-h', null, { type: 'number', step: '0.25', min: '0.25', max: '24', placeholder: '時數', 'aria-label': '時數' });
-    // 出差地點（2026-11-17）：跟 LINE 申請頁同一份下拉，薪資照地點決定給不給出差餐費（六個地點不給、其他地點給 100）
+    // 出差地點（2026-11-17）：跟 LINE 申請頁同一份下拉，地點只記在出差單上；2026-11 薪資起出差不另發餐費（不分地點）
     const plPick = h('select', 'du-proxy-plpick', null, { 'aria-label': '出差地點' });
     [['', '出差地點'], ...TRIP_PLACES.map(v => [v, v]), [TRIP_OTHER, '其他（自己填）']].forEach(([v, t]) => plPick.append(h('option', null, t, { value: v })));
     const pl = h('input', 'du-proxy-pl', null, { type: 'text', maxlength: '40', placeholder: '其他地點（例如：廠商）', 'aria-label': '其他出差地點' });
