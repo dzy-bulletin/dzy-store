@@ -119,13 +119,13 @@ const READS = new Set(['all', 'hr_return_list', 'mgr_day', 'mgr_req_day', 'mgr_r
   'mgr_line_binds', 'mgr_qr_token', 'payroll_leave_options', 'payroll_annual_left', 'line_hub_attach_get', 'admin_stores', 'mgr_req_month',
   'mirror_jobs', 'mirror_ack', 'mgr_approve_check']);      // mgr_approve_check：送出前只檢查，不寫入（2026-11-14）      // 背景送出的進度、按知道了：不動考勤資料，不清上次看到的名單
 // 核定「資料更新中」（2026-11-21，sync-wait.js）：伺服器說 Mac mini 副本還在更新時，自動等、自動再送（最多 90 秒）；
-//   等的時候畫面上方顯示「資料更新中，請稍候…」；同一個動作＋同一份內容在等的時候再按＝同一個結果（不多送）
+//   等的時候畫面上方橫幅顯示 SYNC_WAIT_MSG（2026-12-02 起「正在等打卡系統更新資料…」；伺服器回的字不同、畫面不顯示，只看 reason 認等待）；同一個動作＋同一份內容在等的時候再按＝同一個結果（不多送）
 let syncN = 0;
 function syncBanner(on) {
   syncN = Math.max(0, syncN + (on ? 1 : -1));
   if (typeof document === 'undefined') return;
   let el = document.getElementById('du-syncwait');
-  if (syncN && !el) { el = h('div', 'du-syncwait', SYNC_WAIT_MSG, { id: 'du-syncwait', role: 'status', 'aria-live': 'polite' }); el.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:9999;background:#1f2937;color:#fff;padding:8px 14px;border-radius:8px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.2)'; document.body.append(el); }
+  if (syncN && !el) { el = h('div', 'du-syncwait', SYNC_WAIT_MSG, { id: 'du-syncwait', role: 'status', 'aria-live': 'polite' }); el.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;text-align:center;z-index:9999;background:#1f2937;color:#fff;padding:8px 14px;border-radius:8px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.2)'; document.body.append(el); }
   if (!syncN && el) el.remove();
 }
 const mockMax = () => (typeof window !== 'undefined' && window.__dutySyncMaxMs && typeof location !== 'undefined' && /[?&]mode=mock\b/.test(location.search) ? window.__dutySyncMaxMs : undefined);      // e2e 可縮短上限（只有示範模式 ?mode=mock）

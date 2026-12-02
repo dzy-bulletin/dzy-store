@@ -1,12 +1,15 @@
 // 核定「資料更新中」自動等待（2026-11-21，先讀到自己的寫入；Eason 2026-11-21 定案第 1–3 題）：
-//   伺服器回 CONFLICT＋reason:'duty_syncing'＝Mac mini 的副本還沒包含這位同仁剛收下的寫入。前端顯示「資料更新中，請稍候…」，
+//   伺服器回 CONFLICT＋reason:'duty_syncing'＝Mac mini 的副本還沒包含這位同仁剛收下的寫入。前端顯示 SYNC_WAIT_MSG（橫幅），
 //   照 retry_ms 自動再送同一份內容（核定也一樣，base_ver 會擋錯核），最多等 90 秒；超過就停，顯示「資料還在更新，請稍後再試一次」，主管再按一次會整個重來。
 //   取消（#354 驗收必修）：離開頁面、換店、換人、換日期、換登入時呼叫 cancelAll()（或 stale() 回 true）→ 不再重送、橫幅收掉、
 //   還在路上的那一次回來也不採用（丟 DUTY_SYNC_CANCELLED，呼叫端不顯示任何東西）。
 //   不碰畫面（DOM）：顯示交給呼叫端的 onWait，方便測試。
 //   寫回卡住（2026-11-21 設計稿 7b）：reason 'duty_stuck'（這位同仁上一筆超過 3 分鐘還沒寫回）不是 duty_syncing → 這裡不等、不重送，錯誤照丟，
 //   呼叫端照原本顯示錯誤的方式顯示伺服器那句（不新增版面元件）。
-export const SYNC_WAIT_MSG = '資料更新中，請稍候…';
+// 上方橫幅（所有走 sync-wait 的等待共用）。2026-12-02 主管「乙，只留一句」：橫幅改成這句、按鈕旁維持「送出中…」。要改只改這一行。
+//   伺服器回的訊息仍是「資料更新中，請稍候…」（server/duty-auth.js SYNC_MSG，不動）；前端認等待只看 code CONFLICT＋reason duty_syncing（isSyncing），不看字串，
+//   畫面一律顯示這個常數、不顯示伺服器那句。
+export const SYNC_WAIT_MSG = '正在等打卡系統更新資料，通常幾十秒內完成，請不要重按';
 export const SYNC_GIVEUP_MSG = '資料還在更新，請稍後再試一次';
 export const SYNC_MAX_MS = 90000;
 export const isSyncing = (e) => !!(e && e.code === 'CONFLICT' && e.reason === 'duty_syncing');
