@@ -8,6 +8,7 @@ import { canEdit } from './state.js';
 import { kindBox, bindKind } from './fixed.js';
 import { moduleResetKey } from '../../js/auth.js';
 
+const DIR_NOTE = '總監的班表由系統從管理系統的總監名單自動帶入：週六休息日、週日例假、國定假日、其他平日出差（只顯示，不算工時）。';
 export const H = { key: null, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '' };
 export function resetSelf(key) { Object.assign(H, { key, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '' }); }
 
@@ -130,6 +131,9 @@ export function renderSelf(ctx) {
 /** 固定規則的一格：週六休息日、週日例假、平日國定假日（含補假）國定假日假、其他平日上 sid */
 const patternCell = (d, sid) => { const w = weekday(d); return w === 6 ? { t: 'H' } : w === 0 ? { t: 'R' } : (H.data.holidays || {})[d] ? { t: 'L', l: '國' } : { t: 'W', s: sid }; };
 
+/** 部屬班表代改總監：不能點的日子（到職前、離職後、起用日前、在別家打卡切換日前） */
+const dirOff = (row, d) => !!((row.hire_date && d < row.hire_date) || (row.leave_date && d > row.leave_date) || (H.data && H.data.mode_from && d < H.data.mode_from) || (row.lockBefore && d < row.lockBefore));
+
 /** 這一期能不能改：本期（起用期以後）；下一期要開始前 SELF_OPEN 天起（同伺服器 selfWindow） */
 function canFill(D) {
   const n = parseLabel(H.period), cur = parseLabel(D.curPeriod || 'T01');
@@ -155,15 +159,17 @@ function drawSelf(ctx) {
   // 這一天原本排的班已停用：選單照列（標已停用），不然畫面會跳成別的選項
   const shiftsFor = (c) => shifts.concat(allShiftsOf(D).filter((s) => stoppedOf(s) && c && (c.s === s.id || c.s2 === s.id)).map((s) => Object.assign({}, s, { name: s.name + '（已停用）' })));
   const cells = D.cells[emp] || {};
+  // 總監（2026-12-02 主管「都照推薦」A）：班表由系統自動排；本人可以改自己的某一天（改過的不會被蓋回），但不能清空（系統會再補回）
+  const dirMe = !!row.dir;
   const editable = canFill(D);
   // 能改的日子：在職（到職日～離職日）、起用日以後、在別家打卡的人切換日以後
   const off = (d) => (row.hire_date && d < row.hire_date) || (row.leave_date && d > row.leave_date) || (D.mode_from && d < D.mode_from);
   const openDay = (d) => !off(d) && !(row.lockBefore && d < row.lockBefore);
   const fillTag = `<span class="tag ${row.filled >= row.days ? 'on' : ''}" id="hqStatus">${row.filled >= row.days ? '這一期填完了' : `已填 ${row.filled}／${row.days} 天`}</span>`;
-  const acts = editable && shifts.length ? `<div class="row sc-acts"><label class="sc-chk" for="hqFillShift">平日上</label><select id="hqFillShift" aria-label="平日上哪個班">${shifts.map((s) => `<option value="${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('')}</select><button type="button" class="btn ghost" id="hqFill">填入空白的天</button><button type="button" class="btn ghost" id="hqRedo">清空這一期</button></div><p class="hint">填入：週六休息日、週日例假、平日國定假日放假。「清空這一期」會把這一期全部清成空白（請假也清），再用「填入空白的天」重填。</p>` : '';
-  const hint = editable
+  const acts = editable && shifts.length ? `<div class="row sc-acts"><label class="sc-chk" for="hqFillShift">平日上</label><select id="hqFillShift" aria-label="平日上哪個班">${shifts.map((s) => `<option value="${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('')}</select><button type="button" class="btn ghost" id="hqFill">填入空白的天</button>${dirMe ? '' : '<button type="button" class="btn ghost" id="hqRedo">清空這一期</button>'}</div><p class="hint">填入：週六休息日、週日例假、平日國定假日放假。${dirMe ? '' : '「清空這一期」會把這一期全部清成空白（請假也清），再用「填入空白的天」重填。'}</p>` : '';
+  const hint = (dirMe ? `<p class="hint mt" id="hqDirSelf">${esc(DIR_NOTE)}你可以點日期改自己的某一天，改過的不會被系統蓋回；不能清空。</p>` : '') + (editable
     ? '<p class="hint mt">點日期選班別或休假，存了就生效，約 1 分鐘內送到 LINE。四週變形：這一期（28 天）要有 4 天例假、4 天休息日，每兩週至少 2 天例假、最多連上 12 天；不合規定的地方會在上面紅字提醒。</p>'
-    : `<p class="hint mt" id="hqLocked">${parseLabel(H.period) < parseLabel(D.curPeriod || 'T01') ? '這一期已經過了，只能看不能改。' : `下一期開始前 ${SELF_OPEN} 天起才能填。`}</p>`;
+    : `<p class="hint mt" id="hqLocked">${parseLabel(H.period) < parseLabel(D.curPeriod || 'T01') ? '這一期已經過了，只能看不能改。' : `下一期開始前 ${SELF_OPEN} 天起才能填。`}</p>`);
   const empPick = meOn.length > 1 ? `<div class="row mt"><label class="sc-chk" for="hqEmpSel">員編</label><select id="hqEmpSel" aria-label="要看哪個員編的班表">${meOn.map((x) => `<option value="${esc(x)}" ${x === emp ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
   const lockNote = row.lockBefore && periodDates(H.period)[0] < row.lockBefore ? `<p class="hint" id="hqLockNote">${md(row.lockBefore)} 以前的班在${esc(row.lockStore || '打卡的店')}，這裡只能看。</p>` : '';
   el.innerHTML = head(D, `${row.name}・${emp}`, `${empPick}<div class="sc-state mt">${fillTag}</div>${acts}${hint}${lockNote}`)
@@ -173,7 +179,7 @@ function drawSelf(ctx) {
 
   if (H.sel && editable) {
     el.insertAdjacentHTML('beforeend', `<div class="card sc-editor" id="hqEditor"><b>${md(H.sel)}（${WD[weekday(H.sel)]}）${D.holidays[H.sel] ? esc(D.holidays[H.sel]) : ''}</b>
-      <div class="row mt"><select id="hqCellSel" aria-label="這一天要選什麼">${cellOptions(shiftsFor(cells[H.sel]), valueOfCell(cells[H.sel] || {}), true, D.stores)}</select>${slotExtra(cells[H.sel] || {}, '')}${secondHtml(shiftsFor(cells[H.sel]), (cells[H.sel] || {}).s2, valueOfCell(cells[H.sel] || {}), 'hqCellSel2', D.stores)}${slotExtra(cells[H.sel] || {}, '2')}
+      <div class="row mt"><select id="hqCellSel" aria-label="這一天要選什麼">${cellOptions(shiftsFor(cells[H.sel]), valueOfCell(cells[H.sel] || {}), !dirMe, D.stores)}</select>${slotExtra(cells[H.sel] || {}, '')}${secondHtml(shiftsFor(cells[H.sel]), (cells[H.sel] || {}).s2, valueOfCell(cells[H.sel] || {}), 'hqCellSel2', D.stores)}${slotExtra(cells[H.sel] || {}, '2')}
       <button type="button" class="btn" id="hqCellOk">套用</button><button type="button" class="btn ghost" id="hqCellX">取消</button></div></div>`);
   }
   const q = (s) => el.querySelector(s);
@@ -182,7 +188,7 @@ function drawSelf(ctx) {
   if (q('#hqEmpSel')) q('#hqEmpSel').onchange = () => { H.emp = q('#hqEmpSel').value; H.sel = null; say(''); ctx.rerender(); };
   const refresh = async (okMsg) => { try { await reload(); if (okMsg) say(okMsg); } catch (e) { say(e.message, true); } ctx.rerender(); };
   const save = async (cellsIn, okMsg) => {
-    try { await call('selfSave', { period: H.period, emp_id: emp, version: row.version, cells: cellsIn }); H.sel = null; await refresh(okMsg); }
+    try { await call('selfSave', { period: H.period, emp_id: emp, version: row.dirVer !== undefined ? row.dirVer : row.version, cells: cellsIn }); H.sel = null; await refresh(okMsg); }      // dirVer：總監的人工格存小表時用（伺服器 sched-dir manualSink）
     catch (e) { say(e.message, true); if (e.code === 'CONFLICT') { try { await reload(); } catch (e2) { /* 留原畫面 */ } } ctx.rerender(); }
   };
   el.querySelectorAll('button.hq-day').forEach((b) => { b.onclick = () => { H.sel = b.dataset.date; say(''); ctx.rerender(); }; });
@@ -235,13 +241,15 @@ export function renderHqStaff(ctx) {
 function drawHqStaff(ctx) {
   const el = ctx.el, L = H.list, staff = L.staff || [];
   const nOn = staff.filter((s) => s.on).length;
-  const rows = staff.map((s) => `<div class="sc-drow fx-row hq-strow${s.on ? '' : ' hq-stoff'}" data-emp="${esc(s.emp_id)}"><span class="sc-dn">${esc(s.name)}<small class="sc-al">${esc(s.emp_id)}${s.away ? `・班表在${esc(s.away)}` : ''}</small></span>
-      <span class="sc-dv"><label class="sc-chk"><input type="checkbox" class="hq-on" data-emp="${esc(s.emp_id)}" ${s.on ? 'checked' : ''} aria-label="${esc(s.name)} 排進總部班表">${s.on ? '排進總部班表' : '不排班'}</label></span></div>`).join('');
+  // 總監（2026-12-01 主管「都照建議」）：一律排進總部班表、不受這個開關控制——開關鎖住並寫明原因（伺服器也擋，開關原本的值不動）
+  const rows = staff.map((s) => `<div class="sc-drow fx-row hq-strow${s.on ? '' : ' hq-stoff'}${s.dir ? ' hq-stdir' : ''}" data-emp="${esc(s.emp_id)}"><span class="sc-dn">${esc(s.name)}<small class="sc-al">${s.dir && s.dirSrc === 'dzy' ? '管理系統帶入' : esc(s.emp_id)}${s.away ? `・班表在${esc(s.away)}` : ''}</small></span>
+      <span class="sc-dv">${s.dir ? `<label class="sc-chk"><input type="checkbox" class="hq-on" data-emp="${esc(s.emp_id)}" checked disabled aria-label="${esc(s.name)} 是總監，一律排進總部班表">總監・系統帶入</label><small class="hint hq-dirnote">總監一律排進總部班表，不受這個開關控制</small>`
+        : `<label class="sc-chk"><input type="checkbox" class="hq-on" data-emp="${esc(s.emp_id)}" ${s.on ? 'checked' : ''} aria-label="${esc(s.name)} 排進總部班表">${s.on ? '排進總部班表' : '不排班'}</label>`}</span></div>`).join('');
   el.innerHTML = `<div class="card"><h2>總部同仁</h2><p class="hint" id="hqStSum">${staff.length} 位在職，${nOn} 位排進總部班表${staff.length - nOn ? `、${staff.length - nOn} 位不排` : ''}。</p>
       <p class="hint">打開＝這位同仁出現在總部班表（部屬班表、「班表空白」提醒）；關掉＝從總部班表拿掉，他自己的「我的班表」會顯示「你目前不在總部班表中」、不能填。只是顯示開關：他已經排好的班不會刪，打卡帳號也不動；再打開，班表原樣回來。</p>
       <div id="hqStMsg" class="${H.stErr ? 'err' : 'okmsg'}" role="status">${esc(H.stErr || H.stMsg || '')}</div>
       <div class="sc-dlist" id="hqStaffList">${rows || '<p class="hint" style="margin:0" id="hqStEmpty">還沒有同仁。</p>'}</div></div>`;
-  el.querySelectorAll('input.hq-on').forEach((cb) => {
+  el.querySelectorAll('input.hq-on:not([disabled])').forEach((cb) => {
     cb.onchange = async () => {
       cb.disabled = true;
       const name = (staff.find((x) => x.emp_id === cb.dataset.emp) || {}).name || cb.dataset.emp, on = cb.checked;
@@ -273,24 +281,52 @@ function drawApprove(ctx) {
   const list = subs.length ? subs.map((s) => {
     const n = bad(s.emp_id);
     const tag = s.filled < s.days ? `<span class="tag">已填 ${s.filled}／${s.days} 天</span>` : '<span class="tag on">填完了</span>';
-    return `<button type="button" class="sc-drow hq-emp${H.who === s.emp_id ? ' sel' : ''}" data-emp="${esc(s.emp_id)}"><span class="sc-dn">${esc(s.name)}</span><span class="sc-dv">${tag}${n ? `<small class="err">${n} 處不合規定</small>` : ''}</span></button>`;
+    const dirTag = s.dir ? '<small class="tag hq-dirtag">總監・系統帶入</small>' : '';
+    return `<button type="button" class="sc-drow hq-emp${H.who === s.emp_id ? ' sel' : ''}" data-emp="${esc(s.emp_id)}"><span class="sc-dn">${esc(s.name)}${dirTag}</span><span class="sc-dv">${tag}${n ? `<small class="err">${n} 處不合規定</small>` : ''}</span></button>`;
   }).join('') : '<p class="hint" style="margin:0" id="hqNoSubs">沒有部屬。</p>';
   const ses = ctx.session;
   const shiftCard = shiftsInApprove(ses) ? shiftCardHtml(D) : '';
-  el.innerHTML = head(D, `${subs.length} 位部屬・${notDone} 位還沒填完`, '<p class="hint mt">同仁存了就生效、送到 LINE，不用核准；這裡只能看。</p>')
+  const dirHint = D.canDirEdit && subs.some((s) => s.dir) ? `<p class="hint" id="hqDirHint">標「總監・系統帶入」的是總監：${esc(DIR_NOTE)}人資主管、管理員可以點日期代改，改過不會被系統蓋回。</p>` : '';
+  el.innerHTML = head(D, `${subs.length} 位部屬・${notDone} 位還沒填完`, '<p class="hint mt">同仁存了就生效、送到 LINE，不用核准；這裡只能看。</p>' + dirHint)
     + `<div class="card"><h2>部屬</h2><div class="sc-dlist" id="hqSubs">${list}</div></div>` + shiftCard;
 
   const who = subs.find((s) => s.emp_id === H.who);
+  // 人資主管、管理員代改總監（selfDirSave）：只限總監列、這一期還沒過、能填的期（同我的班表 canFill）
+  const dirEdit = !!(who && who.dir && D.canDirEdit && canFill(D) && periodEnd(H.period) >= todayTaipei());
+  if (!dirEdit) H.sel = null;
   if (who) {
     // 正職／計時（2026-11-13 Eason A）：只有人資主管、管理員能改；沒勾＝正職（上班日要滿 8 小時才能核定）
     const kindRow = D.canSetKind ? `<p class="mt" id="hqKind">${kindBox(who, true, 'hq')} <small class="hint">沒勾＝正職</small></p>`
       : `<p class="hint mt" id="hqKind">${who.emp_kind === 'pt' ? '兼職（計時）' : '正職'}</p>`;
     el.insertAdjacentHTML('beforeend', `<div class="card" id="hqDetail"><h2>${esc(who.name)}　已填 ${who.filled}／${who.days} 天</h2>${kindRow}
       ${resultsHtml(D.results, who.emp_id).replace('class="card sc-sum" id="hqSum"', 'class="sc-sum" id="hqSum"')}
-      <div class="hq-calcard mt">${calHtml(periodDates(H.period), D.cells[who.emp_id] || {}, shiftMap, D.holidays, { editable: false, issue: issueMap(D.results, who.emp_id) })}</div></div>`);
+      <div class="hq-calcard mt">${calHtml(periodDates(H.period), D.cells[who.emp_id] || {}, shiftMap, D.holidays, { editable: dirEdit, sel: H.sel, issue: issueMap(D.results, who.emp_id), off: (d) => dirOff(who, d) })}</div>${dirEdit ? '<p class="hint" id="hqDirEditHint">點日期代改這位總監的班；不能清空（系統每天會補回空白的日子）。</p>' : ''}</div>`);
+    if (dirEdit && H.sel) {
+      const c0 = (D.cells[who.emp_id] || {})[H.sel] || {}, sh = D.shifts;
+      el.insertAdjacentHTML('beforeend', `<div class="card sc-editor" id="hqEditor"><b>${esc(who.name)} ${md(H.sel)}（${WD[weekday(H.sel)]}）${D.holidays[H.sel] ? esc(D.holidays[H.sel]) : ''}</b>
+        <div class="row mt"><select id="hqCellSel" aria-label="這一天要選什麼">${cellOptions(sh, valueOfCell(c0), false, D.stores)}</select>${slotExtra(c0, '')}${secondHtml(sh, c0.s2, valueOfCell(c0), 'hqCellSel2', D.stores)}${slotExtra(c0, '2')}
+        <button type="button" class="btn" id="hqCellOk">套用</button><button type="button" class="btn ghost" id="hqCellX">取消</button></div></div>`);
+    }
   }
   bindMonth(ctx, el);
-  el.querySelectorAll('button.hq-emp').forEach((b) => { b.onclick = () => { H.who = b.dataset.emp; say(''); ctx.rerender(); }; });
+  el.querySelectorAll('button.hq-emp').forEach((b) => { b.onclick = () => { H.who = b.dataset.emp; H.sel = null; say(''); ctx.rerender(); }; });
+  if (dirEdit) {
+    const q = (s) => el.querySelector(s);
+    el.querySelectorAll('#hqDetail button.hq-day').forEach((b) => { b.onclick = () => { H.sel = b.dataset.date; say(''); ctx.rerender(); }; });
+    if (q('#hqCellX')) q('#hqCellX').onclick = () => { H.sel = null; ctx.rerender(); };
+    if (q('#hqCellOk')) q('#hqCellOk').onclick = () => busy(q('#hqCellOk'), async () => {
+      try {
+        await call('selfDirSave', { period: H.period, emp_id: who.emp_id, version: who.dirVer !== undefined ? who.dirVer : who.version, cells: { [H.sel]: cellOfValue(q('#hqCellSel').value, q('#hqCellSel2') && !q('#hqCellSel2').disabled ? q('#hqCellSel2').value : '', slotMore(q)) } });
+        H.sel = null; await reload(); say(`已代改 ${who.name} 的班，之後系統不會蓋回`);
+      } catch (e) { say(e.message, true); if (e.code === 'CONFLICT') { try { await reload(); } catch (e2) { /* 留原畫面 */ } } }
+      ctx.rerender();
+    });
+    if (q('#hqCellSel') && q('#hqCellSel2')) {
+      const sync = () => { const on = /^[SO]:/.test(q('#hqCellSel').value); q('#hqCellSel2').disabled = !on; if (!on) q('#hqCellSel2').value = ''; syncSlots(q, D.stores); };
+      q('#hqCellSel').onchange = sync; q('#hqCellSel2').onchange = () => syncSlots(q, D.stores);
+      syncSlots(q, D.stores);
+    }
+  }
   bindShiftCard(ctx, el, D);
   bindKind(el, 'hq', 'selfKind', ctx, { reload, say });
 }

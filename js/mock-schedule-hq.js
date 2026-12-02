@@ -192,6 +192,44 @@ function results(st, emps, month, hol) {
   return checkSelfPeriod({ period: month, staff, shifts: Object.assign({}, st.shifts, st.__ext || {}), days, holidays: hol });
 }
 
+// 總監上總部班表・做法甲（同 server/sched-dir.js、schedule-hq.js overlay，2026-12-02）：示範資料 st.dirs＝名單快照 [{emp_no, name, clock_emp, spans:[[起,迄|null]], ver}]、
+//  st.dirCells＝{平台工號:{日期:格}}（沒有打卡帳號的總監被代改的格）。系統格不存進 st.days，selfLoad 時即時算（sys:1）；示範模式沒有名單同步，e2e 直接放 st.dirs
+const dirActive = (r) => !!(r.spans && r.spans.length && r.spans[r.spans.length - 1][1] == null);
+const dirIn = (r, d) => (r.spans || []).some(([a, z]) => d >= a && (z == null || d <= z));
+const dirOver = (r, a0, z0) => (r.spans || []).some(([a, z]) => a <= z0 && (z == null || z >= a0));
+function dirsOf(st) {
+  const out = [];
+  for (const r of st.dirs || []) {
+    const row = r.clock_emp ? st.staff.find((s) => s.emp_id === r.clock_emp) : null;
+    if (row) { out.push(Object.assign({}, r, { id: row.emp_id, clockRow: row })); continue; }
+    if (st.staff.some((s) => s.emp_id === r.emp_no)) continue;
+    out.push(Object.assign({}, r, { id: r.emp_no, clockRow: null }));
+  }
+  return out;
+}
+const dirTrip = (st) => { const c = Object.values(st.shifts).filter((x) => x.active && String(x.name || '').trim() === '出差' && x.start === '09:00' && x.end === '18:00').sort((a, z) => (a.sort || 0) - (z.sort || 0)); return c.length ? c[0].id : null; };
+function dirWant(d, trip, hol) {
+  const w = weekday(d);
+  if (w === 6) return { day_type: 'H', shift_id: null, leave: null };
+  if (w === 0) return { day_type: 'R', shift_id: null, leave: null };
+  if (holName(hol, d)) return holDefault();
+  return trip ? { day_type: 'W', shift_id: trip, leave: null } : null;
+}
+/** 一位總監這一期（含前 13、後 7 天）顯示的格：真的格子＞人工格＞系統格（sys）＞平日國定假日預設 */
+function dirDays(st, dr, month, hol) {
+  const ds = spanD(month), first = ds[0], last = ds[ds.length - 1], trip = dirTrip(st);
+  const real = dr.clockRow ? (st.days[dr.id] || {}) : {}, man = (st.dirCells || {})[dr.emp_no] || {}, row = dr.clockRow || { hire_date: null, leave_date: null };
+  const days = {}, sys = new Set(), hd = new Set(holDates(month, hol));
+  for (let d = addDays(first, -13); d <= addDays(last, 7); d = addDays(d, 1)) {
+    if (real[d]) { days[d] = real[d]; continue; }
+    if (man[d]) { days[d] = man[d]; continue; }
+    const w = dirIn(dr, d) && d >= st.modeFrom && employed(row, d) ? dirWant(d, trip, hol) : null;
+    if (w) { days[d] = w; sys.add(d); continue; }
+    if (hd.has(d)) days[d] = holDefault();
+  }
+  return { days, sys };
+}
+
 export function hqAction(action, me, b, db, hol, pa, seedStores) {
   const st = seedHq(db, me.code, hol);
   if (seedStores) seedStores();      // 總部可以選的門市班要有示範門市（TEST1）的資料
@@ -360,13 +398,16 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
   // 「同仁」開關（同 server selfStaffList／selfStaffSet，2026-11-20）：只有排班負責人；hq_off＝不排進總部班表，已排的班（st.days）留著
   if (action === 'selfStaffList') {
     if (!pa.scheduleAdmin) return fail('FORBIDDEN', '只有排班負責人（主管、人資主管、管理員）可以設定誰排進總部班表');
-    return ok({ staff: st.staff.filter((s) => !s.leave_date || s.leave_date >= today).map((s) => ({ emp_id: s.emp_id, name: s.name, on: !s.hq_off, hire_date: s.hire_date || null, leave_date: s.leave_date || null, away: null })), me: mine });
+    const dirs = dirsOf(st).filter(dirActive), dirIds = new Set(dirs.map((x) => x.id));      // 總監（同 server）：一律排進、開關鎖住
+    return ok({ staff: st.staff.filter((s) => !s.leave_date || s.leave_date >= today).map((s) => Object.assign({ emp_id: s.emp_id, name: s.name, on: dirIds.has(s.emp_id) || !s.hq_off, hire_date: s.hire_date || null, leave_date: s.leave_date || null, away: null }, dirIds.has(s.emp_id) ? { dir: true, dirSrc: 'clock' } : {}))
+      .concat(dirs.filter((x) => !x.clockRow).map((x) => ({ emp_id: x.id, name: x.name, on: true, hire_date: null, leave_date: null, away: null, dir: true, dirSrc: 'dzy' }))), me: mine });
   }
   if (action === 'selfStaffSet') {
     if (!pa.scheduleAdmin) return fail('FORBIDDEN', '只有排班負責人（主管、人資主管、管理員）可以設定誰排進總部班表');
     if (typeof b.on !== 'boolean') return fail('BAD_INPUT', '開關只能是開或關');
     const emp = st.staff.find((s) => s.emp_id === b.emp_id);
     if (!emp) return fail('BAD_INPUT', '找不到這位同仁');
+    if (dirsOf(st).some((x) => x.id === emp.emp_id && dirActive(x))) return fail('BAD_INPUT', '總監一律排進總部班表，不受這個開關控制（開關的設定值不改）');
     emp.hq_off = b.on ? 0 : 1;
     return ok({ ok: true, emp_id: emp.emp_id, on: b.on });
   }
@@ -374,10 +415,21 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
     if (!mine.length && !canView && !pa.shiftAdmin) return fail('FORBIDDEN', '你沒有這家店的排班權限');      // 同 server：總部總監沒有員編也能讀班別清單
     const ids = new Set(mine);
     if (pa.approveAll) st.staff.forEach((s) => ids.add(s.emp_id)); else (pa.approveIds || []).forEach((e) => ids.add(e));
-    const dates = spanD(month), staff = [], cells = {};
-    const offIds = new Set(st.staff.filter((s) => s.hq_off).map((s) => s.emp_id));      // 同 server：關掉的人整個不列（含本人，回 off 清單給畫面顯示提示）
-    const rows = st.staff.filter((s) => ids.has(s.emp_id) && !offIds.has(s.emp_id) && (mine.includes(s.emp_id) || dates.some((d) => employed(s, d)))).sort((a, c) => (mine.includes(c.emp_id) ? 1 : 0) - (mine.includes(a.emp_id) ? 1 : 0));      // 同 server：只列這一期在職的部屬
+    const dates = spanD(month), staff = [], cells = {}, dirRes = [];
+    const dirHere = new Map(dirsOf(st).filter((x) => dirOver(x, dates[0], dates[dates.length - 1]) || Object.keys(((st.dirCells || {})[x.emp_no]) || {}).some((d) => dates.includes(d))).map((x) => [x.id, x]));
+    const offIds = new Set(st.staff.filter((s) => s.hq_off && !(dirHere.has(s.emp_id) && dirActive(dirHere.get(s.emp_id)))).map((s) => s.emp_id));      // 同 server：關掉的人整個不列（含本人，回 off 清單給畫面顯示提示）；這一期的總監不受開關控制
+    const rows = st.staff.filter((s) => ids.has(s.emp_id) && !offIds.has(s.emp_id) && (mine.includes(s.emp_id) || dates.some((d) => employed(s, d)))).sort((a, c) => (mine.includes(c.emp_id) ? 1 : 0) - (mine.includes(a.emp_id) ? 1 : 0))      // 同 server：只列這一期在職的部屬
+      .concat(pa.approveAll ? [...dirHere.values()].filter((x) => !x.clockRow).map((x) => ({ emp_id: x.id, name: x.name, hire_date: null, leave_date: null, virtual: true })) : []);      // 沒有打卡帳號的總監：只有看全部的人看得到
     for (const s of rows) {
+      const dr = dirHere.get(s.emp_id);
+      if (dr) {
+        const dd = dirDays(st, dr, month, hol), out = {};
+        for (const d of dates) if (dd.days[d]) out[d] = Object.assign(toCell(dd.days[d]), dd.sys.has(d) ? { sys: 1 } : {});
+        cells[s.emp_id] = out;
+        staff.push(Object.assign({ emp_id: s.emp_id, name: s.name, version: s.virtual ? dr.ver || 0 : mrow(st, s.emp_id, month).version, filled: dates.filter((d) => dd.days[d] && employed(s, d)).length, days: dates.filter((d) => employed(s, d)).length, hire_date: s.hire_date || null, leave_date: s.leave_date || null, emp_kind: s.emp_kind || null, dir: true, dirSrc: s.virtual ? 'dzy' : 'clock' }, s.virtual ? { dirVer: dr.ver || 0 } : {}));
+        dirRes.push({ s, days: dd.days });
+        continue;
+      }
       const r = mrow(st, s.emp_id, month);
       const base = Object.assign({}, st.days[s.emp_id] || {});
       for (const d of holDates(month, hol)) if (!base[d]) base[d] = holDefault();
@@ -386,16 +438,77 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
       cells[s.emp_id] = out;
       staff.push({ emp_id: s.emp_id, name: s.name, version: r.version, filled: dates.filter((d) => base[d] && employed(s, d)).length, days: dates.filter((d) => employed(s, d)).length, hire_date: s.hire_date || null, leave_date: s.leave_date || null, emp_kind: s.emp_kind || null });
     }
-    return ok({ period: month, from: dates[0], to: dates[dates.length - 1], curPeriod: label(Math.max(1, periodNo(today) || 0)), mode: 'self', me: mine, off: mine.filter((e) => offIds.has(e)), canView, canSetKind: !!pa.approveAll, shifts: Object.values(st.shifts).filter((s) => s.active).map((s) => ({ id: s.id, name: s.name, start: s.start, end: s.end, break_min: s.break_min, color: s.color || '', sort: s.sort || 0, ...(s.segs ? { segs: s.segs } : {}) })), allShifts: Object.values(st.shifts).map((s) => ({ id: s.id, name: s.name, start: s.start, end: s.end, break_min: s.break_min, color: s.color || '', sort: s.sort || 0, active: !!s.active, ...(s.segs ? { segs: s.segs } : {}) })), holidays: Object.fromEntries(Object.entries(Object.assign({}, (hol.gov && hol.gov.off) || {}, hol.days)).filter(([k]) => k >= dates[0] && k <= dates[dates.length - 1])),
-      staff, cells, results: results(st, rows.map((s) => s.emp_id), month, hol), mode_from: st.modeFrom,
+    const dirStaff = dirRes.map((x) => (st.modeFrom && !(x.s.hire_date && x.s.hire_date > st.modeFrom) ? Object.assign({}, x.s, { hire_date: st.modeFrom }) : x.s));
+    const resAll = results(st, rows.filter((s) => !dirHere.has(s.emp_id)).map((s) => s.emp_id), month, hol)
+      .concat(dirRes.length ? checkSelfPeriod({ period: month, staff: dirStaff, shifts: Object.assign({}, st.shifts, st.__ext || {}), days: Object.fromEntries(dirRes.map((x) => [x.s.emp_id, x.days])), holidays: hol }) : []);
+    return ok({ period: month, from: dates[0], to: dates[dates.length - 1], curPeriod: label(Math.max(1, periodNo(today) || 0)), mode: 'self', me: mine, off: mine.filter((e) => offIds.has(e)), canView, canSetKind: !!pa.approveAll, ...(dirRes.length ? { canDirEdit: !!pa.approveAll } : {}), shifts: Object.values(st.shifts).filter((s) => s.active).map((s) => ({ id: s.id, name: s.name, start: s.start, end: s.end, break_min: s.break_min, color: s.color || '', sort: s.sort || 0, ...(s.segs ? { segs: s.segs } : {}) })), allShifts: Object.values(st.shifts).map((s) => ({ id: s.id, name: s.name, start: s.start, end: s.end, break_min: s.break_min, color: s.color || '', sort: s.sort || 0, active: !!s.active, ...(s.segs ? { segs: s.segs } : {}) })), holidays: Object.fromEntries(Object.entries(Object.assign({}, (hol.gov && hol.gov.off) || {}, hol.days)).filter(([k]) => k >= dates[0] && k <= dates[dates.length - 1])),
+      staff, cells, results: resAll, mode_from: st.modeFrom,
       extShifts: Object.values(st.__ext || {}).map((x) => ({ id: x.id, name: x.name, start: x.start, end: x.end, break_min: x.break_min, ...(x.segs ? { segs: x.segs } : {}) })),
       stores: mockStores(db).map((x) => ({ code: x.code, name: x.name, shifts: x.shifts.map((y) => ({ id: y.id, name: y.name, start: y.start, end: y.end, break_min: y.break_min, ...(y.segs ? { segs: y.segs } : {}) })), stations: x.stations })) });
   }
   const own = () => (typeof b.emp_id === 'string' && mine.includes(b.emp_id) ? null : fail('FORBIDDEN', '只能改自己的班表'));
   const prefill = (e) => { st.days[e] = st.days[e] || {}; for (const d of holDates(month, hol)) if (!st.days[e][d] && d >= st.modeFrom) putDay(st, e, d, holDefault(), 'self'); };
+  // 格子驗證（同 server cellIn）：回 { cell } 或 { err }
+  const cellOf = (d, c) => {
+    let cell = { day_type: c.t, shift_id: c.s || null, leave: c.l || null, shift2_id: c.s2 || null };
+    const err = comboError(cell, hol, d); if (err) return { err: fail('BAD_INPUT', err) };
+    const SX = Object.assign({}, st.shifts, st.__ext), stores = mockStores(db);
+    for (const [k, w, tr, n] of [['shift_id', 'w', 'tr', ''], ['shift2_id', 'w2', 'tr2', '2']]) {      // 同 server cellIn：門市班、出差、門市站
+      const id = cell[k]; if (!id) continue;
+      if (id.indexOf('.') > 0) {
+        const x = stores.find((y) => y.code === id.slice(0, id.indexOf('.')));
+        if (!x || !x.shifts.some((y) => y.id === id)) return { err: fail('BAD_INPUT', '門市的班別不存在或已停用') };
+        if (c[tr]) return { err: fail('BAD_INPUT', '出差只能標在總部的班') };
+        if (c[w] && !x.stations.some((y) => y.id === c[w])) return { err: fail('BAD_INPUT', '門市的工作站不存在或已停用') };
+        cell['xst' + n] = c[w] || null;
+      } else if (c[tr]) cell['trip' + n] = 1;
+    }
+    if (cell.shift_id && !(SX[cell.shift_id] && SX[cell.shift_id].active)) return { err: fail('BAD_INPUT', '班別不存在或已停用') };
+    if (cell.shift2_id) {                                       // 同 server/schedule-hq.js cellIn
+      if (!(SX[cell.shift2_id] && SX[cell.shift2_id].active)) return { err: fail('BAD_INPUT', '第二班的班別不存在或已停用') };
+      const o = orderTwo(SX, cell); if (o.err) return { err: fail('BAD_INPUT', o.err) }; cell = o.cell;
+    }
+    return { cell };
+  };
+  const DIR_CLEAR = '總監的格子不能清空（系統每天會再補回），請改成要的班別、休息日或例假';
+  // 人資主管、管理員代改總監的格子（同 server selfDirSave，2026-12-02 做法甲）：只限目前的總監；虛擬列存 st.dirCells、打卡列寫 st.days（manual）並送出；不能清空、不能改已過去的期
+  if (action === 'selfDirSave') {
+    if (!pa.approveAll) return fail('FORBIDDEN', '只有人資主管、管理員可以改總監的班表');
+    const dr = dirsOf(st).find((x) => x.id === b.emp_id && dirActive(x));
+    if (!dr) return fail('FORBIDDEN', '只能代改總監的班表；其他同仁的班表請本人自己填');
+    const w = window_(); if (w) return w;
+    if (periodEnd(month) < today) return fail('BAD_INPUT', '這一期已經過了，不能修改');
+    const items = [];
+    for (const d of Object.keys(b.cells || {})) {
+      if (!spanD(month).includes(d)) return fail('BAD_INPUT', '格子的日期不在這一期');
+      if (d < st.modeFrom) return fail('BAD_INPUT', `${st.modeFrom} 以前的日子不在這套排班`);
+      const c = b.cells[d];
+      if (!c || !c.t) return fail('BAD_INPUT', DIR_CLEAR);
+      const r = cellOf(d, c); if (r.err) return r.err;
+      items.push([d, r.cell]);
+    }
+    if (!items.length) return fail('BAD_INPUT', '沒有要存的格子');
+    if (!dr.clockRow) {
+      const rec = st.dirs.find((x) => x.emp_no === dr.emp_no);
+      if ((rec.ver || 0) !== Number(b.version)) return fail('CONFLICT', '別人剛改過這一期的班表，請重新整理後再改');
+      st.dirCells = st.dirCells || {};
+      const m = st.dirCells[dr.emp_no] = st.dirCells[dr.emp_no] || {};
+      for (const [d, c] of items) m[d] = Object.assign({}, c, { source: 'manual' });
+      rec.ver = (rec.ver || 0) + 1;
+      return ok({ version: rec.ver, results: [] });
+    }
+    const e = dr.id, row = mrow(st, e, month);
+    if (row.version !== Number(b.version)) return fail('CONFLICT', '別人剛改過這一期的班表，請重新整理後再改');
+    st.days[e] = st.days[e] || {};
+    for (const [d, c] of items) putDay(st, e, d, c, 'manual');
+    const n = putMonth(st, e, month, { status: 'approved' });
+    publish(st, month);
+    return ok({ version: n.version, results: results(st, [e], month, hol) });
+  }
   if (action === 'selfSave') {
     const f = own(); if (f) return f;
-    if ((st.staff.find((s) => s.emp_id === b.emp_id) || {}).hq_off) return fail('FORBIDDEN', '你目前不在總部班表中，請洽排班負責人');      // 同 server：關掉的人不能存
+    const dirMe = dirsOf(st).some((x) => x.id === b.emp_id && dirActive(x));      // 總監本人（同 server，2026-12-02 主管第 2 題）：可以改自己、不受同仁開關控制、不能清空
+    if (!dirMe && (st.staff.find((s) => s.emp_id === b.emp_id) || {}).hq_off) return fail('FORBIDDEN', '你目前不在總部班表中，請洽排班負責人');      // 同 server：關掉的人不能存
     const w = window_(); if (w) return w;
     const e = b.emp_id, row = mrow(st, e, month);
     if (row.version !== Number(b.version)) return fail('CONFLICT', '別人剛改過這一期的班表，請重新整理後再改');
@@ -404,26 +517,9 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
       if (!spanD(month).includes(d)) return fail('BAD_INPUT', '格子的日期不在這一期');
       if (d < st.modeFrom) return fail('BAD_INPUT', `${st.modeFrom} 以前的日子不在這套排班`);
       const c = b.cells[d];
-      if (c && c.t === '') { items.push([d, null]); continue; }
-      let cell = { day_type: c.t, shift_id: c.s || null, leave: c.l || null, shift2_id: c.s2 || null };
-      const err = comboError(cell, hol, d); if (err) return fail('BAD_INPUT', err);
-      const SX = Object.assign({}, st.shifts, st.__ext), stores = mockStores(db);
-      for (const [k, w, tr, n] of [['shift_id', 'w', 'tr', ''], ['shift2_id', 'w2', 'tr2', '2']]) {      // 同 server cellIn：門市班、出差、門市站
-        const id = cell[k]; if (!id) continue;
-        if (id.indexOf('.') > 0) {
-          const x = stores.find((y) => y.code === id.slice(0, id.indexOf('.')));
-          if (!x || !x.shifts.some((y) => y.id === id)) return fail('BAD_INPUT', '門市的班別不存在或已停用');
-          if (c[tr]) return fail('BAD_INPUT', '出差只能標在總部的班');
-          if (c[w] && !x.stations.some((y) => y.id === c[w])) return fail('BAD_INPUT', '門市的工作站不存在或已停用');
-          cell['xst' + n] = c[w] || null;
-        } else if (c[tr]) cell['trip' + n] = 1;
-      }
-      if (cell.shift_id && !(SX[cell.shift_id] && SX[cell.shift_id].active)) return fail('BAD_INPUT', '班別不存在或已停用');
-      if (cell.shift2_id) {                                       // 同 server/schedule-hq.js cellIn
-        if (!(SX[cell.shift2_id] && SX[cell.shift2_id].active)) return fail('BAD_INPUT', '第二班的班別不存在或已停用');
-        const o = orderTwo(SX, cell); if (o.err) return fail('BAD_INPUT', o.err); cell = o.cell;
-      }
-      items.push([d, cell]);
+      if (c && c.t === '') { if (dirMe) return fail('BAD_INPUT', DIR_CLEAR); items.push([d, null]); continue; }
+      const r = cellOf(d, c); if (r.err) return r.err;
+      items.push([d, r.cell]);
     }
     if (!items.length) return fail('BAD_INPUT', '沒有要存的格子');
     prefill(e);
