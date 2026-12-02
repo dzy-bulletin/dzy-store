@@ -361,9 +361,9 @@ function compDraw(box) {
     b.onclick = () => { SM.comp = null; compLoad(box); };
     const f = h('div', 'du-fail'); f.append(h('span', 'du-fail-msg', '補休明細讀不到：' + (v.err.message || '網路或伺服器忙碌')), b); box.append(f); return;
   }
-  if (v.status === 'none') { box.append(h('div', 'sm-muted', v.noneText)); return; }
+  if (v.status === 'none') { box.append(h('div', 'sm-muted', v.noneText)); if (v.failed.length) box.append(compMissBar(box, v.failed)); return; }
   box.append(h('div', 'sm-muted sm-comp-note', COMP_CARD_NOTE));
-  if (v.failed.length) box.append(h('div', 'sm-failed', missText(v.failed)));
+  if (v.failed.length) box.append(compMissBar(box, v.failed));
   const multi = v.groups.length > 1 || S.all;
   v.groups.forEach(g => {
     if (multi) box.append(h('div', 'sm-comp-store', g.name || g.code));
@@ -381,6 +381,14 @@ function compDraw(box) {
   });
 }
 
+// 補休明細有單位讀不到（多半是薪資系統忙、逾時；偶發）：紅字旁邊給重新載入，只重讀補休明細（2026-12-03）
+function compMissBar(box, failed) {
+  const f = h('div', 'sm-failed', null, { role: 'alert' });
+  const b = h('button', 'btn sm ghost', '重新載入', { type: 'button', id: 'smCompMissRetry' });
+  b.onclick = () => { SM.comp = null; compLoad(box); };
+  f.append(h('div', 'sm-comp-miss-t', missText(failed) + '。多半是薪資系統忙、逾時，按右邊重新載入再讀一次；讀不到的單位，同仁不會出現在下表。'), b);
+  return f;
+}
 const missText = failed => '缺：' + failed.map(f => f.storeName || f.store).join('、') + '（讀不到）';
 const payFailedOf = o => (o && Array.isArray(o.pay_failed) ? o.pay_failed.filter(f => f && typeof f === 'object') : []);
 // 補休明細：伺服器放行的個人例外（薪資在這組、打卡在別家，home_people）不在這組名冊上：補進名冊，免得被當成離職、姓名只剩員編（名冊讀不到時不補，照舊一律當在職）

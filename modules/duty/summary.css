@@ -10,7 +10,7 @@
 .sm-store-one{min-height:40px;display:flex;align-items:center;font-weight:700;overflow-wrap:anywhere}
 .sm-muted{color:var(--muted);font-size:12.5px}
 .sm-failed{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#fdf0ee;border-left:4px solid var(--bad);border-radius:0 7px 7px 0;padding:10px 12px;margin-bottom:12px;color:var(--bad);font-weight:900;overflow-wrap:anywhere}
-.sm-failed span{flex:1;min-width:0}
+.sm-failed span,.sm-failed .sm-comp-miss-t{flex:1;min-width:0}
 .sm-top{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:10px}
 .sm-checkbtn{font:inherit;font-weight:900;font-size:14px;border:1px solid var(--line);background:#fff;border-radius:20px;padding:7px 16px;cursor:pointer;min-height:40px}
 .sm-checkbtn.warn{background:#fff4e5;border-color:#f0b35a;color:#8a4b00}
