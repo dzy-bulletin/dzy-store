@@ -17,7 +17,7 @@ export function reset(key) {
   cancelSyncWaits();      // 換登入：正在等的「資料更新中」全部取消
   S.key = key; S.asStore = ''; S.asName = ''; S.stores = null; S.meta = { clockStore: '', label: '', breakStart: '', breakEnd: '' }; S.date = null; S.dayCache = {}; S.dayTok++;
   S.pend = null; S.pendPrev = ''; S.pendPrevWait = false; S.pendPrevFail = false; S.pendGen = (S.pendGen || 0) + 1; S.pendAll = false; S.focusEmp = null; S.elsewhere = []; S.leave = null; S.leaveP = null; S.reqCount = 0; S.reqAt = 0; S.metaBy = {}; S.leaveBy = {}; S.recent = {}; S.reqPre = null; S.dqFull = false;
-  S.leaveMirrorStale = false; S.leaveErr = false; S.leaveStale = false;      // 換登入／換模式：上一個人的額度狀態不留（第三輪審查）
+  S.leaveMirrorStale = false; S.leaveErr = false; S.leaveStale = false; S.leaveGotAt = 0; S.leaveMirrorAt = 0;      // 換登入／換模式：上一個人的額度狀態不留（第三輪審查）
 }
 
 // ---- 全部門市（個人登入、可核的人分布在兩家以上打卡店；2026-10-19）----
@@ -251,23 +251,28 @@ export function failBar(el, label, e, retry) {
 
 // 假別清單與額度（payroll_leave_options）：整個登入期間抓一次；抓不到靜默退回內建清單、只是沒有額度提示與硬擋（原頁同樣不擋人，manager.html:644–652）。
 // 抓失敗不快取，下次進核定頁再試。核定了有假別的人之後，額度就舊了，同樣清掉讓下次重抓。
-export function loadLeave() {
+// opt.now（考勤第 1 批 A24，一頁核定用）：請伺服器不等假別變動重讀完、先給副本（標 mirror_stale）；送出含請假時照 A09 規則判要不要即時重讀
+// S.leaveGotAt／S.leaveMirrorAt：這份額度網頁收到的時間、伺服器說的副本時間（A09「副本超過 30 分鐘才即時重讀」用）
+export function loadLeave(opt) {
   if (S.leave) return Promise.resolve(S.leave);
+  const lvb = opt && opt.now ? { lv_now: true } : undefined;
   if (!S.leaveP && S.all) {                                               // 全部門市：各店各一份（by_store），讀不到的店安靜略過、只是沒有額度提示
     const k = S.key;
-    const p = callAll('payroll_leave_options').then(r => {
+    const p = callAll('payroll_leave_options', lvb).then(r => {
       if (S.key !== k || S.leaveP !== p) return null;
       const by = {}; for (const [c, v] of Object.entries((r && r.by_store) || {})) if (v && Array.isArray(v.types)) by[c] = v;
-      S.leaveBy = by; S.leave = Object.keys(by).length ? by : null; if (!S.leave) S.leaveP = null; S.leaveMirrorStale = !!(r && r.mirror_stale); if (S.leave) S.leaveErr = false; return S.leave;
+      S.leaveBy = by; S.leave = Object.keys(by).length ? by : null; if (!S.leave) S.leaveP = null; S.leaveMirrorStale = !!(r && r.mirror_stale); if (S.leave) S.leaveErr = false;
+      S.leaveGotAt = Date.now(); S.leaveMirrorAt = (r && r.mirror_at) || 0; return S.leave;
     }, () => { if (S.key === k && S.leaveP === p) S.leaveP = null; return null; });
     S.leaveP = p;
   }
   if (!S.leaveP) {
     const k = S.key, st = S.asStore;
     const same = () => S.key === k && S.asStore === st;                   // 管理者換店後，上一家店的假別不能套到新店
-    const p = call('payroll_leave_options').then(r => {
+    const p = call('payroll_leave_options', lvb).then(r => {
       if (same() && S.leaveP === p) {
         S.leave = r && Array.isArray(r.types) ? r : null; if (!S.leave) S.leaveP = null;
+        S.leaveGotAt = Date.now(); S.leaveMirrorAt = (r && r.mirror_at) || 0;
         S.leaveMirrorStale = !!(r && r.mirror_stale);                    // 上游慢、伺服器先給副本的額度（2026-11-18）：一頁核定背景再問一次（quick.js revalidate）
         S.leaveErr = false;
         const by = {}; for (const [c, v] of Object.entries((r && r.by_store) || {})) if (v && Array.isArray(v.types)) by[c] = v;

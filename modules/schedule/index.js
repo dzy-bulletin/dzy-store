@@ -75,11 +75,13 @@ export default {
       (VIEWS[ctx.tab] || renderBoard)({ el: ctx.el, rerender: ctx.rerender, session: ctx.session });
       const ses = ctx.session || getSession();
       if (!canEdit(ses)) lockDown(ctx.el, ses);
+      if (S.nav) { S.nav(true); S.nav = null; }      // 切期別計時：按下去到畫完（state.js movePeriod）
     };
     if (S.data && S.data.period === S.period) return draw();
     ctx.el.innerHTML = '<div class="card"><p class="hint" style="margin:0">讀取中…</p></div>';
     if (!S.loading) S.loading = load().finally(() => { S.loading = null; });
     return S.loading.then(draw, (e) => {
+      if (S.nav) { S.nav(false); S.nav = null; }
       if (!ctx.el.isConnected) return;
       ctx.el.innerHTML = `<div class="card"><div class="err" id="scLoadErr" role="alert">${esc(e.message)}</div><button class="btn mt" id="scRetry" type="button">重新讀取</button></div>`;
       ctx.el.querySelector('#scRetry').onclick = () => ctx.rerender();

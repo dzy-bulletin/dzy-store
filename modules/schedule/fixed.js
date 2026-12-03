@@ -3,33 +3,57 @@
 // 廠長改格子立即生效，系統約 1 分鐘內合併重送 LINE。2026-10-27 Eason 改「央廚用 T01」：畫面跟門市排班一樣 ‹ T01 › 一期 28 天，跨月那欄標月份。
 import { esc, busy, confirmBox } from '../../js/ui.js';
 import { timeText, shiftCode } from './hours.js';
-import { call, cellInfo, cellOptions, cellOfValue, valueOfCell, otTag, md, resultsHtml, WD } from './hq.js';
+import { call, serial, cellInfo, cellOptions, cellOfValue, valueOfCell, otTag, md, resultsHtml, WD } from './hq.js';
 import { weekday, periodOf, periodNo, periodStart, periodEnd, periodDates, shiftPeriod, parseLabel, label, todayTaipei, addDays } from './period.js';
 import { stHidden, setStHidden, stToggleHtml } from './stview.js';
 import { moduleResetKey } from '../../js/auth.js';
+import { createPeriodCache, cacheGet, cachePut, cacheClear, prefetch } from './pcache.js';
+import { onPick, saveNotice, markFails } from './autosave.js';
+import { startTiming } from './timing.js';
 
 export const F = { key: null, period: null, data: null, loading: null, sel: null, msg: '', err: '' };
 // 設定頁（班別、站別）改了東西後，央廚班表／固定班別的快取要作廢，下次進去重讀（不然新站別、新班別要換期才看得到）
 export function staleFixed() { F.data = null; }
-export function resetFixed(key) { Object.assign(F, { key, period: null, data: null, loading: null, sel: null, msg: '', err: '' }); }
+const FC = createPeriodCache();      // 期別快取（pcache.js，S14）
+const NOTICE = saveNotice();      // 存檔失敗提示（連點時不被下一格的「已存」蓋掉，autosave.js）
+const enqueue = serial();      // 存檔排隊（S12/S13）：選了就存之後連續點格子，一筆一筆依序送、每筆用上一筆回來的新版本
+export function resetFixed(key) { cacheClear(FC); Object.assign(F, { key, period: null, data: null, loading: null, sel: null, msg: '', err: '', nav: null }); }
 
 // 今天所在的期（最早 T01）；往後最多看到再兩期（還沒產生＝空白），同原本「當月＋兩個月」
 const curPeriod = () => label(Math.max(1, periodNo(todayTaipei()) || 0));
 const ymd = (d) => `${d.slice(0, 4)}/${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
 async function load() {
   if (!F.period) F.period = curPeriod();
-  let d = await call('fixedLoad', { period: F.period });
+  let p = F.period, pr = call('fixedLoad', { period: p }), g = FC.gen;      // 發出請求之後立刻記世代：回來前有寫入就不放進快取
+  let d = await pr;
   const lo = d.mode_from ? periodOf(d.mode_from) : null;
-  if (lo && parseLabel(F.period) < parseLabel(lo)) { F.period = lo; d = await call('fixedLoad', { period: F.period }); }
+  if (lo && parseLabel(F.period) < parseLabel(lo)) { F.period = p = lo; pr = call('fixedLoad', { period: p }); g = FC.gen; d = await pr; }
   F.data = d;
+  cachePut(FC, p, d, g);
+  prefetchFixed(d, 400);
   return d;
+}
+/** 期別可切的範圍（head 的上一期／下一期鈕與背景預讀共用） */
+const boundsOf = (D) => ({ n: parseLabel(F.period), lo: D.mode_from ? parseLabel(periodOf(D.mode_from)) : 1, hi: parseLabel(curPeriod()) + 2 });
+/** 前後各一期背景預讀（只在能切的範圍內） */
+function prefetchFixed(D, delay) {
+  const { n, lo, hi } = boundsOf(D), p = F.period, k = F.key, ps = [];
+  if (n + 1 <= hi) ps.push(shiftPeriod(p, 1));
+  if (n - 1 >= lo) ps.push(shiftPeriod(p, -1));
+  prefetch(FC, ps, (x) => call('fixedLoad', { period: x }), () => F.key === k && F.period === p, delay);
+}
+/** 存完同一趟附回來的整包（S11）：換成畫面資料並放進快取；沒附（舊伺服器）就照舊自己讀 */
+async function takeLoad(r, period, g) {
+  const D = r && r.load; if (r) delete r.load;
+  if (D && D.period === period && F.period === period) { F.data = D; cachePut(FC, period, D, g); prefetchFixed(D, 1500); }
+  else if (F.period === period) await reload();
 }
 const say = (m, isErr) => { F.msg = isErr ? '' : m; F.err = isErr ? m : ''; };
 const reload = async () => { F.data = null; await load(); };
 
 // nav＝false：固定班別頁不分期，不畫換期鈕
 function head(D, title, extra, nav) {
-  const lo = D.mode_from ? parseLabel(periodOf(D.mode_from)) : 1, hi = parseLabel(curPeriod()) + 2, n = parseLabel(F.period);
+  const { n, lo, hi } = boundsOf(D);
   const start = periodStart(F.period), end = periodEnd(F.period);
   const bar = nav === false ? `<div class="sc-period"><div><b>${esc(title)}</b></div></div>`
     : `<div class="sc-printtitle" id="fxPrintTitle">央廚班表　${esc(F.period)}　${ymd(start)}–${+end.slice(5, 7)}/${+end.slice(8, 10)}　<small>列印日期 ${ymd(todayTaipei())}</small></div>
@@ -40,18 +64,20 @@ function head(D, title, extra, nav) {
     <div id="fxMsg" class="${F.err ? 'err' : 'okmsg'}" role="status">${esc(F.err || F.msg || '')}</div></div>`;
 }
 function bindPeriod(ctx, el) {
-  const go = (k) => { F.period = shiftPeriod(F.period, k); F.data = null; F.sel = null; say(''); ctx.rerender(); };
+  const go = (k) => { F.period = shiftPeriod(F.period, k); F.data = cacheGet(FC, F.period); F.nav = startTiming('period:fixed', { hit: !!F.data }); F.sel = null; say(''); if (F.data) prefetchFixed(F.data, 400); ctx.rerender(); };
   const p = el.querySelector('#fxPrev'), n = el.querySelector('#fxNext');
   if (p) p.onclick = () => go(-1);
   if (n) n.onclick = () => go(1);
 }
-function shell(ctx, draw) {
+function shell(ctx, draw0) {
   const key = moduleResetKey(ctx.session);
   if (F.key !== key) resetFixed(key);
+  const draw = () => { draw0(); if (F.nav) { F.nav(true); F.nav = null; } };      // 切期別計時：按下去到畫完
   if (F.data && F.period && F.data.period === F.period) return draw();
   ctx.el.innerHTML = '<div class="card"><p class="hint" style="margin:0">讀取中…</p></div>';
   if (!F.loading) F.loading = load().finally(() => { F.loading = null; });
   return F.loading.then(draw, (e) => {
+    if (F.nav) { F.nav(false); F.nav = null; }
     if (!ctx.el.isConnected) return;
     ctx.el.innerHTML = `<div class="card"><div class="err" id="fxLoadErr" role="alert">${esc(e.message)}</div><button class="btn mt" id="fxRetry" type="button">重新讀取</button></div>`;
     ctx.el.querySelector('#fxRetry').onclick = () => ctx.rerender();
@@ -114,14 +140,34 @@ function drawFixed(ctx) {
   }
   const q = (s) => el.querySelector(s);
   bindPeriod(ctx, el);
+  markFails(el, NOTICE, (k) => { const [e, d] = k.split('|'); return `td.sc-c[data-emp="${e}"][data-date="${d}"]`; });      // 沒存成的格子標紅框（維持原值）
   const after = async (okMsg) => { try { await reload(); say(okMsg); } catch (e) { say(e.message, true); } ctx.rerender(); };
   if (D.canEdit) el.querySelectorAll('td.sc-c[data-emp]').forEach((td) => { td.onclick = () => { F.sel = { emp: td.dataset.emp, date: td.dataset.date }; say(''); ctx.rerender(); }; });
   if (q('#fxCellX')) q('#fxCellX').onclick = () => { F.sel = null; ctx.rerender(); };
-  if (q('#fxCellOk')) q('#fxCellOk').onclick = () => busy(q('#fxCellOk'), async () => {
-    const { emp, date } = F.sel;
-    try { await call('fixedSave', { period: F.period, version: D.version, cells: { [emp]: { [date]: cellOfValue(q('#fxCellSel').value) } } }); F.sel = null; await after('已存，立即生效，約 1 分鐘內送到 LINE'); }
-    catch (e) { say(e.message, true); if (e.code === 'CONFLICT') { try { await reload(); } catch (e2) { /* 留原畫面 */ } } ctx.rerender(); }
-  });
+  // 存檔（S11 存完同一趟附回整包、不再另外讀；S12/S13 排隊依序送，輪到才取最新版本）。early＝選了就存：編輯框先收起來，馬上可以點下一格
+  const saveFixed = (cellsIn, okMsg, early) => {
+    const period = F.period, sel0 = F.sel, stop = startTiming('save:fixed');
+    const pairs = Object.keys(cellsIn).flatMap((e) => Object.keys(cellsIn[e]).map((d) => [e, d]));
+    const lab = pairs.length === 1 ? ((D.staff.find((x) => x.emp_id === pairs[0][0]) || {}).name || pairs[0][0]) + ' ' + md(pairs[0][1]) : pairs.length + ' 格';
+    NOTICE.begin();
+    if (early) { F.sel = null; say('存檔中…'); ctx.rerender(); }
+    return enqueue(async () => {
+      let ok = true;
+      try {
+        const ver = F.data && F.data.period === period ? F.data.version : D.version;      // 前一筆剛存完的新版本
+        const pr = call('fixedSave', { period, version: ver, cells: cellsIn, withLoad: true }); const g = FC.gen;
+        await takeLoad(await pr, period, g);
+        if (F.sel === sel0) F.sel = null;
+        say(NOTICE.has() ? NOTICE.text() : okMsg, NOTICE.has());      // 前面有失敗的就一直顯示失敗（那格畫面維持原值、標紅框）
+      } catch (e) { ok = false; pairs.forEach(([em, d]) => NOTICE.fail(em + '|' + d, lab, e.message)); say(NOTICE.text(), true); if (e.code === 'CONFLICT') { try { await reload(); } catch (e2) { /* 留原畫面 */ } } }
+      NOTICE.end();
+      ctx.rerender(); stop(ok);
+    });
+  };
+  const fxCellNow = () => { const { emp, date } = F.sel; return { [emp]: { [date]: cellOfValue(q('#fxCellSel').value) } }; };
+  if (q('#fxCellOk')) q('#fxCellOk').onclick = () => busy(q('#fxCellOk'), () => saveFixed(fxCellNow(), '已存，立即生效，約 1 分鐘內送到 LINE'));
+  // 排班批次 1・S13（2026-12-02）：央廚格子沒有第二班、也不用同時選站（站別在下面另一排、有自己的按鈕）→ 下拉選好就存
+  if (q('#fxCellSel') && q('#fxCellOk')) onPick(q('#fxCellSel'), () => busy(q('#fxCellOk'), () => saveFixed(fxCellNow(), '已存，立即生效，約 1 分鐘內送到 LINE', true)));
   if (q('#fxStationOk')) q('#fxStationOk').onclick = () => busy(q('#fxStationOk'), async () => {
     const { emp, date } = F.sel;
     try { await call('fixedStation', { period: F.period, version: D.version, cells: [{ emp_id: emp, date, station_id: q('#fxStationSel').value || null }] }); F.sel = null; await after('已存站別，立即生效，約 1 分鐘內送到 LINE'); }
@@ -141,8 +187,7 @@ function drawFixed(ctx) {
     }
     if (!n) { say('這一期明天起已經是空白的'); return ctx.rerender(); }
     if (!(await confirmBox(`把 ${F.period} 這一期 ${md(from)} 起所有同仁的班表清空（共 ${n} 格）？請假、手改的也會一起清掉，清完按「重新產生這一期」重排。`, '全部清空'))) return;
-    try { await call('fixedSave', { period: F.period, version: D.version, cells: out }); F.sel = null; await after(`已清空 ${n} 格，按「重新產生這一期」可以重排；約 1 分鐘內送到 LINE`); }
-    catch (e) { say(e.message, true); if (e.code === 'CONFLICT') { try { await reload(); } catch (e2) { /* 留原畫面 */ } } ctx.rerender(); }
+    await saveFixed(out, `已清空 ${n} 格，按「重新產生這一期」可以重排；約 1 分鐘內送到 LINE`);
   });
   if (q('#fxGen')) q('#fxGen').onclick = () => busy(q('#fxGen'), async () => {
     try { const r = await call('fixedGenerate', { period: F.period }); await after(`產生了 ${r.generated} 格，保留 ${r.kept} 格${r.generated ? '，正在送到 LINE' : '（沒有需要改的）'}`); }

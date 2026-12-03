@@ -5,8 +5,10 @@ import { timeText, shiftCode } from './hours.js';
 import { api } from '../../js/api.js';
 import { addDays, weekday, todayTaipei, periodNo, periodStart, label, diffDays } from './period.js';
 import { LEAVES } from './rules.js';
+import { noteAction } from './pcache.js';
 
-export const call = (action, body) => api('POST', '/m/schedule/' + action, body || {});
+export const call = (action, body) => { noteAction(action); return api('POST', '/m/schedule/' + action, body || {}); };      // 寫入一送出，所有期別的快取作廢（pcache.js）
+export { serial } from './pcache.js';      // 寫入排隊（S12/S13，定義在 pcache.js）
 export const WD = ['日', '一', '二', '三', '四', '五', '六'];
 export const monthDates = (m) => { const out = []; for (let d = m + '-01'; d.slice(0, 7) === m; d = addDays(d, 1)) out.push(d); return out; };
 export const nextMonth = (m) => addDays(m + '-01', 32).slice(0, 7);

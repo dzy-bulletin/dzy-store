@@ -898,7 +898,7 @@ function duty(action, me, s, b) {
       if (d.mirrorRoStale) { r.data.mirror_stale = true; r.data.mirror_at = Date.now() - (d.mirrorRoAgeMs || 70 * 60e3); }
     }
   }
-  if (r.ok && action === 'mgr_day' && Array.isArray(r.data.employees)) { r.data.employees.forEach(e => { e.ver = mverOf(d, r.data.date, e.emp_id); e.calc_ver = mcalcOf(d, e.emp_id); e.ver_req = true; }); noteSeen(tgt || (me && me.code) || '', r.data.date, r.data.employees); }      // 名單一律帶版本（同伺服器 with_ver、calc_ver、ver_req，2026-11-19）
+  if (r.ok && action === 'mgr_day' && Array.isArray(r.data.employees)) { r.data.employees.forEach(e => { e.ver = mverOf(d, r.data.date, e.emp_id); e.calc_ver = mcalcOf(d, e.emp_id); e.ver_req = true; if (d.lvCopy) { e.auth_mini = true; e.lv_copy_ok = true; } }); noteSeen(tgt || (me && me.code) || '', r.data.date, r.data.employees); }      // 名單一律帶版本（同伺服器 with_ver、calc_ver、ver_req，2026-11-19）
   if (fault && fault.mode === 'partial' && r.ok) r.data.failed = [{ store: 'cf', storeName: '央廚', message: '打卡系統暫時沒有回應，請稍後再試' }];      // 部分門市讀不到（伺服器 failed 契約）
   if (r.ok && ms && ms.mine) {
     if (action === 'mgr_req_pending') r.data.items = r.data.items.map(it => (ms.mine(it.emp_id) ? { ...it, self: true } : it));

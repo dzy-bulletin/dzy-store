@@ -383,9 +383,7 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
     const n = parseLabel(month), cur = Math.max(1, periodNo(today) || 0), lo = Math.max(cur, periodNo(st.modeFrom) || 1);
     if (n < lo) return fail('BAD_INPUT', '這一期已經過了，不能修改');
     if (n > cur + 1) return fail('BAD_INPUT', '只能填到下一期');
-    const open = addDays(periodStart(month), -14);
-    if (n === cur + 1 && today < open) return fail('BAD_INPUT', `下一期（${month}）的班表 ${+open.slice(5, 7)}/${+open.slice(8, 10)} 起才能填`);
-    return null;
+    return null;      // 2026-12-02 S16：拿掉「下一期開始前 14 天起才能填」（同伺服器 selfWindow）
   };
   if (action === 'selfKind') {      // 同 server：只有人資主管、管理員（示範模式＝看全部部屬的人）
     if (!pa.approveAll) return fail('FORBIDDEN', '只有人資主管、管理員可以設定正職或計時');

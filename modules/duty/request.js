@@ -2,12 +2,12 @@
 // 批次核准（2026-10-09 第二批）：勾選＋全選＋「核准勾選的 N 筆」→ mgr_req_decide_batch（只能核准；退回要理由，一筆一筆退）。
 // 照 ~/mala-clock-in manager.html（feature/requests-qr）的 loadPendingRequests／buildReqItem 搬，文案不改；外觀換成營運系統風格。
 // 核准申請「不會」直接寫入核定：只是讓那天的核定頁先幫主管填好，主管核定那天時確認送出才算數（見 approve.js 的 __applyReq）。
-import { confirmBox } from '../../js/ui.js';
+import * as UX from './ux-b1.js';      // 考勤第 1 批（2026-12-02）：批次核准摘要列
 import { S, call, callAll, h, failBar, failedStores, setReqBadge, loadLeave, leaveFor, supportTag, reqShown, reqCanDecide } from './state.js';
 import { watchJob } from './bg.js';
 import { tsLabel, shortDate, punchEvidence, compBalanceNote, reqQuotaBlock, reqWarnLines, REQ_KIND_LABEL, REQ_BATCH_MAX } from './calc.js';
 import { groupPairs, groupHours, segWord } from './req-group.js';
-import { otBoxEl, otTagEl, otConfirmText, otBatchText } from './ot-text.js';      // 審單出勤試算（2026-11-25，伺服器 DUTY_REQ_OT_CHECK 開著才有 ot_check）
+import { otBoxEl, otTagEl, otBatchText } from './ot-text.js';      // 審單出勤試算（2026-11-25，伺服器 DUTY_REQ_OT_CHECK 開著才有 ot_check）
 
 export function renderRequest(ctx) {
   const el = ctx.el;
@@ -56,6 +56,16 @@ function refreshTitle(card, title) {
 }
 function syncBatch(card) {
   const picks = [...card.querySelectorAll('.du-rq-pick')], on = picks.filter(x => x.checked).length;
+  { // A19：勾選區上方摘要列（原本批次確認框裡的兩段提示，不移除）
+    const sum = card.querySelector('.du-rq-sum');
+    if (sum) {
+      const els = [...card.querySelectorAll('.du-rq')].filter(el => { const c = el.querySelector('.du-rq-pick'); return c && c.checked && el.__req && !el.__quotaBlock; });
+      const elseL = els.filter(el => elsewhereText(el.__req)).map(el => '・' + elsewhereText(el.__req));
+      const otB = els.length ? otBatchText(els.map(el => ({ store: el.__req.storeName || (S.meta && S.meta.label) || '', name: el.__req.name, date: shortDate(el.__req.date), oc: el.__req.ot_check }))) : '';
+      const t = UX.batchSummary(elseL, otB);
+      sum.textContent = t; sum.hidden = !t;
+    }
+  }
   const all = card.querySelector('.du-rq-all'), btn = card.querySelector('.du-rq-batchgo');
   if (!all || !btn) return;
   all.checked = picks.length > 0 && on === picks.length;
@@ -70,7 +80,8 @@ function buildBatchBar(card, title) {
   lab.append(all, document.createTextNode('全選'));
   const btn = h('button', 'du-rq-batchgo btn', '核准勾選的 0 筆', { type: 'button' }); btn.disabled = true;
   const msg = h('div', 'du-rq-msg'); msg.setAttribute('role', 'status');
-  bar.append(lab, btn); wrap.append(bar, msg);
+  const sum = h('div', 'du-rq-warn du-rq-sum'); sum.hidden = true; sum.setAttribute('role', 'status');      // A19：勾選區上方摘要列
+  bar.append(lab, btn); wrap.append(sum, bar, msg);
   all.onchange = () => { card.querySelectorAll('.du-rq-pick').forEach(x => { x.checked = all.checked; }); syncBatch(card); };
   btn.onclick = async () => {
     const picked = [...card.querySelectorAll('.du-rq')].filter(el => { const c = el.querySelector('.du-rq-pick'); return c && c.checked; });
@@ -95,10 +106,7 @@ async function runBatchInner(picked, card, title, msg, lock) {
   skipQ.forEach(el => { const c = el.querySelector('.du-rq-pick'); if (c) c.checked = false; });
   if (!els.length) { if (skipNote) { msg.className = 'du-rq-msg bad'; msg.textContent = '✕ ' + skipNote; syncBatch(card); } return; }
   if (els.length > REQ_BATCH_MAX) { msg.className = 'du-rq-msg bad'; msg.textContent = '一次最多核准 ' + REQ_BATCH_MAX + ' 筆，請少勾幾筆'; return; }
-  const list = els.map(el => '・' + (el.__req.storeName ? el.__req.storeName + ' ' : '') + el.__req.name + '：' + el.__req.summary).join('\n');
-  const elseL = els.filter(el => elsewhereText(el.__req)).map(el => '・' + elsewhereText(el.__req));
-  const otB = otBatchText(els.map(el => ({ store: el.__req.storeName || (S.meta && S.meta.label) || '', name: el.__req.name, date: shortDate(el.__req.date), oc: el.__req.ot_check })));
-  if (!await confirmBox('核准以下 ' + els.length + ' 筆申請？\n' + list + (elseL.length ? '\n\n⚠ 其中有這天沒在本店打卡的（可能送錯店）：\n' + elseL.join('\n') : '') + (otB ? '\n\n' + otB : '') + '\n\n核准後，那幾天的核定會先幫你填好，你核定那天時確認送出才算數。', '核准 ' + els.length + ' 筆')) return;
+  // 考勤第 1 批 A19（2026-12-02）：批次核准不再跳確認框；「可能送錯店」與加班試算提示改在勾選區上方的摘要列（syncBatch 隨勾選更新）
   lock(true); msg.className = 'du-rq-msg'; msg.textContent = '送出中…';
   // 跨店時依店分批（每批一次 mgr_req_decide_batch，帶那一批的店）；任一批沒通過只影響那一批，結果逐店回報
   const groups = new Map();
@@ -283,7 +291,7 @@ function buildItem(it, card, title, onDone) {
       }
       if (!reason.value.trim()) return say('bad', '請寫退回理由');
       body.reason = reason.value.trim();
-    } else if (!await confirmBox((elsewhereText(it) ? '⚠ ' + elsewhereText(it) + '\n\n確定要在本店核准嗎？\n\n' : '') + '核准 ' + it.name + '：' + it.summary + '？\n' + (otConfirmText(it.ot_check) ? otConfirmText(it.ot_check) + '\n' : '') + '核准後，那天的核定會先幫你填好，你核定那天時確認送出才算數。', '核准')) return;
+    }      // 考勤第 1 批 A19：單筆核准不再跳確認框（「可能送錯店」、加班試算提示本來就在這張卡片上黃字，不移除）
     ok.disabled = no.disabled = true; say('', '送出中…');
     if (it.__mirror) body.bg = true;      // Mac mini 副本讀的清單：先顯示、背景送（2026-11-14），打卡端照樣檢查還是不是待審
     try {

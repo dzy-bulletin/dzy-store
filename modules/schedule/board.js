@@ -9,7 +9,10 @@ import { stHidden, setStHidden, stToggleHtml } from './stview.js';
 import { setupChecklist } from './checklist.js';
 import { getSession } from '../../js/auth.js';
 import { importButtons, bindImport } from './importui.js';
+import { onPick, saveNotice, markFails } from './autosave.js';
+import { startTiming } from './timing.js';
 
+const NOTICE = saveNotice();      // 存檔失敗提示（連點時不被下一格的「已存」蓋掉，autosave.js）
 const PUB_TEXT = { pending: '等待送到 LINE', sent: '已發布到 LINE', failed: '送 LINE 失敗', stale: '已被較新版本取代' };
 
 const shColor = (sh) => (sh && /^#[0-9A-Fa-f]{6}$/.test(sh.color || '') ? sh.color : '');      // 班別顏色（2026-11-03 Eason：三個班表都依班別上色，取代 10/12「班別不分顏色」）
@@ -332,6 +335,7 @@ export function renderBoard(ctx) {
   }
 
   el.innerHTML = head + sum + body + editor + noteEditor;
+  markFails(el, NOTICE, (k) => { const [e, d] = k.split('|'); return `[data-emp="${e}"][data-date="${d}"]`; });      // 沒存成的格子標紅框
   const q = (s) => el.querySelector(s);
   const rerender = () => ctx.rerender();
   const say = (m, isErr) => { S.msg = isErr ? '' : m; S.err = isErr ? m : ''; };
@@ -400,7 +404,10 @@ export function renderBoard(ctx) {
     } catch (e) { say(e.message, true); }
     rerender();
   });
-  if (q('#scCellOk')) q('#scCellOk').onclick = () => busy(q('#scCellOk'), async () => {
+  // 存這一格（「套用」鈕與下拉選了就存共用）。計時：從按下去到畫面更新完（timing.js）
+  const saveCell = async (early) => {
+    const stop = startTiming('save:store');
+    const sel0 = S.sel;
     const v = q('#scCellSel').value, cell = { emp_id: S.sel.emp, date: S.sel.date };
     if (v === 'CLEAR') cell.clear = true;
     else if (v.startsWith('S:')) {
@@ -411,9 +418,15 @@ export function renderBoard(ctx) {
     }
     else if (v.startsWith('L:')) Object.assign(cell, { day_type: 'L', leave: v.slice(2) });
     else Object.assign(cell, { day_type: v });
-    try { await mutate('saveDays', { cells: [cell] }); S.sel = null; say('已存'); } catch (e) { say(e.message, true); }
-    rerender();
-  });
+    NOTICE.begin();
+    if (early) { S.sel = null; say('存檔中…'); rerender(); }      // 選了就存：編輯框先收起來，馬上可以點下一格（寫入在 state.js mutate 排隊依序送）
+    let ok = true;
+    const nm = ((D.staff.find((x) => x.emp_id === cell.emp_id) || {}).name || cell.emp_id) + ' ' + md(cell.date);
+    try { await mutate('saveDays', { cells: [cell] }); if (S.sel === sel0) S.sel = null; say(NOTICE.has() ? NOTICE.text() : '已存', NOTICE.has()); } catch (e) { ok = false; NOTICE.fail(cell.emp_id + '|' + cell.date, nm, e.message); say(NOTICE.text(), true); }      // 存的時候使用者已經點開別格就不要把那格的編輯框關掉；前面有失敗的就一直顯示失敗（那格畫面維持原值、標紅框）
+    NOTICE.end();
+    rerender(); stop(ok);
+  };
+  if (q('#scCellOk')) q('#scCellOk').onclick = () => busy(q('#scCellOk'), () => saveCell(false));
   // 支援別家門市的班：旁邊的工作站下拉列出那家店的站（沒有選支援別店的班就藏起來）
   const syncX = () => {
     if (!q('#scCellSel') || !q('#scXSt')) return;
@@ -433,15 +446,22 @@ export function renderBoard(ctx) {
   if (q('#scCellSel') && q('#scCellSel2')) q('#scCellSel').onchange = () => { const isShift = q('#scCellSel').value.startsWith('S:'); q('#scCellSel2').disabled = !isShift; if (!isShift) q('#scCellSel2').value = ''; syncX(); };
   if (q('#scCellSel2')) q('#scCellSel2').onchange = syncX;
   syncX();
+  // 排班批次 1・S13（2026-12-02）：下拉選好就存，不用再按「套用」。有第二班（選單有選、或這格本來就有）或支援別店的班要另外選工作站時，保留套用鈕（那些要選完才能存）
+  if (q('#scCellSel') && q('#scCellOk')) onPick(q('#scCellSel'), () => {
+    const two = q('#scCellSel2'), x1 = q('#scXSt'), x2 = q('#scXSt2');
+    if ((two && two.value) || (x1 && !x1.hidden) || (x2 && !x2.hidden)) return;
+    busy(q('#scCellOk'), () => saveCell(true));
+  });
   if (q('#scAuto')) q('#scAuto').onclick = () => busy(q('#scAuto'), async () => {
-    const all = q('#scAll').checked;
-    if (all && !(await confirmBox('手動改過的格子也會被重新排，確定嗎？', '全部重排'))) return;
+    const all = q('#scAll').checked;      // 排班批次 1・S15（2026-12-02）：拿掉「手動改過的格子也會被重新排，確定嗎？」二次確認——要先勾「連手動改過的也重排」才會走到（近 30 天使用 0 次）
+    const stop = startTiming('auto:store');
+    let ok = true;
     try {
       const r = await mutate('auto', { keepManual: !all });
       if (r.ok) say(r.problems && r.problems.length ? '排好了，有幾個地方要注意：' + r.problems.join('；') : '排好了');
       else say('排不出來：' + r.problems.slice(0, 5).join('；'), true);
-    } catch (e) { say(e.message, true); }
-    rerender();
+    } catch (e) { ok = false; say(e.message, true); }
+    rerender(); stop(ok);
   });
 
   // 清空這一期（2026-11-04 Eason：門市排班跟總部一樣要能整期清空）：每一格清成空白（請假也清）；指定休假（pins）保留，下次自動排班照用。

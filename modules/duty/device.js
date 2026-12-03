@@ -1,6 +1,5 @@
 // 裝置核准：照 manager.html:1767–1880（待核准裝置區）。核准邏輯全在後端 applyDeviceDecision（含「核准只解裝置這關、店外打的卡仍不入帳」），這裡只顯示與送出。
 // 原頁沒有待核准時整區不畫；這裡是獨立分頁，所以沒有時顯示一行「目前沒有待核准的裝置」。
-import { confirmBox } from '../../js/ui.js';
 import { S, call, h, failBar } from './state.js';
 import { tsLabel } from './calc.js';
 import { xLine } from './mirror-line.js';      // 從副本給時的「資料更新於」（第 1 階段）
@@ -34,9 +33,7 @@ function buildCard(g) {
   const result = h('div', 'du-dev-result'); result.setAttribute('role', 'status');
   card.append(actions, result);
   async function decide(approve) {
-    const msg = approve ? '核准 ' + g.name + ' 的新裝置？\n\n這 ' + g.count + ' 筆打卡會開始計入出勤，且她之後只能用這個裝置打卡。'
-      : '拒絕 ' + g.name + ' 的新裝置？\n\n這 ' + g.count + ' 筆打卡將不予計入，原本綁定的裝置維持不變。';
-    if (!await confirmBox(msg + '\n\n確定?', approve ? '核准' : '拒絕')) return;
+    // 考勤第 1 批 A20（2026-12-02）：核准／拒絕新裝置不再跳確認框，按了就送
     ok.disabled = no.disabled = true; result.className = 'du-dev-result'; result.textContent = '處理中…';
     try {
       const res = await call('mgr_device_decision', { emp_id: g.emp_id, device_id: g.device_id, approve });

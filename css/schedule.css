@@ -284,3 +284,4 @@ button.hq-day{cursor:pointer}
 .sc-kinds { display: inline-flex; gap: 10px; align-items: center; white-space: nowrap; }
 .sc-kind { display: inline-flex; gap: 4px; align-items: center; font-size: 14px; cursor: pointer; }
 .sc-kind input { width: 18px; height: 18px; margin: 0; }
+.save-fail{outline:2px solid #c0392b;outline-offset:-2px}

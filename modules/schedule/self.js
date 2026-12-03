@@ -2,30 +2,57 @@
 // 規格 docs/schedule-hq/spec.md §3、§5、§10.1。資料一律整包重讀（selfLoad 回來的就是最新的狀態、版本與檢查結果），畫面不自己拼。
 import { esc, busy, confirmBox } from '../../js/ui.js';
 import { timeText, shiftCode } from './hours.js';
-import { call, calHtml, resultsHtml, issueMap, cellOptions, cellOfValue, valueOfCell, secondHtml, isExt, md, defaultSelfPeriod, SELF_OPEN, WD } from './hq.js';
+import { call, serial, calHtml, resultsHtml, issueMap, cellOptions, cellOfValue, valueOfCell, secondHtml, isExt, md, defaultSelfPeriod, WD } from './hq.js';
 import { weekday, periodOf, periodNo, periodStart, periodEnd, periodDates, shiftPeriod, parseLabel, diffDays, todayTaipei } from './period.js';
 import { canEdit } from './state.js';
 import { kindBox, bindKind } from './fixed.js';
 import { moduleResetKey } from '../../js/auth.js';
+import { createPeriodCache, cacheGet, cachePut, cacheClear, prefetch } from './pcache.js';
+import { onPick, saveNotice, markFails } from './autosave.js';
+import { startTiming } from './timing.js';
 
 const DIR_NOTE = '總監的班表由系統從管理系統的總監名單自動帶入：週六休息日、週日例假、國定假日、其他平日出差（只顯示，不算工時）。';
 export const H = { key: null, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '' };
-export function resetSelf(key) { Object.assign(H, { key, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '' }); }
+const HC = createPeriodCache();      // 期別快取（pcache.js，S14）：切回去、背景預讀好的那一期不用再讀
+const NOTICE = saveNotice();      // 存檔失敗提示（連點時不被下一格的「已存」蓋掉，autosave.js）
+const enqueue = serial();      // 存檔排隊（S12/S13）：選了就存之後連續點格子，一筆一筆依序送、每筆用上一筆回來的新版本
+export function resetSelf(key) { cacheClear(HC); Object.assign(H, { key, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '', nav: null }); }
 
 async function load() {
   if (!H.period) H.period = defaultSelfPeriod();
-  let d = await call('selfLoad', { period: H.period });
+  let p = H.period, pr = call('selfLoad', { period: p }), g = HC.gen;      // 發出請求之後立刻記世代：回來前有寫入就不放進快取
+  let d = await pr;
   const lo = d.mode_from ? periodOf(d.mode_from) : null;
-  if (lo && parseLabel(H.period) < parseLabel(lo)) { H.period = lo; d = await call('selfLoad', { period: H.period }); }       // 起用日以前的期別不在這套排班
+  if (lo && parseLabel(H.period) < parseLabel(lo)) { H.period = p = lo; pr = call('selfLoad', { period: p }); g = HC.gen; d = await pr; }       // 起用日以前的期別不在這套排班
   H.data = d;
+  cachePut(HC, p, d, g);
+  prefetchSelf(d, 400);
   return d;
+}
+/** 期別可切的範圍（head 的上一期／下一期鈕與背景預讀共用）：最早起用那期、最晚下一期 */
+function boundsOf(D) {
+  const n = parseLabel(H.period);
+  return { n, lo: D.mode_from ? parseLabel(periodOf(D.mode_from)) : Math.max(1, n - 1), hi: Math.max(1, periodNo(todayTaipei()) || 0) + 1 };
+}
+/** 前後各一期背景預讀（只在能切的範圍內） */
+function prefetchSelf(D, delay) {
+  const { n, lo, hi } = boundsOf(D), p = H.period, k = H.key, ps = [];
+  if (n + 1 <= hi) ps.push(shiftPeriod(p, 1));
+  if (n - 1 >= lo) ps.push(shiftPeriod(p, -1));
+  prefetch(HC, ps, (x) => call('selfLoad', { period: x }), () => H.key === k && H.period === p, delay);
+}
+/** 存完同一趟附回來的整包（S11）：換成畫面資料並放進快取；沒附（舊伺服器）就照舊自己讀 */
+async function takeLoad(r, period, g) {
+  const D = r && r.load; if (r) delete r.load;
+  if (D && D.period === period && H.period === period) { H.data = D; cachePut(HC, period, D, g); prefetchSelf(D, 1500); }
+  else if (H.period === period) await reload();
 }
 const say = (m, isErr) => { H.msg = isErr ? '' : m; H.err = isErr ? m : ''; };
 const reload = async () => { H.data = null; await load(); };
 
 /** 期別切換（兩個分頁共用；2026-11-03 起四週一期）：最早起用那期、最晚下一期 */
 function head(D, title, extra) {
-  const n = parseLabel(H.period), lo = D.mode_from ? parseLabel(periodOf(D.mode_from)) : Math.max(1, n - 1), hi = Math.max(1, periodNo(todayTaipei()) || 0) + 1;
+  const { n, lo, hi } = boundsOf(D);
   const start = periodStart(H.period), end = periodEnd(H.period);
   return `<div class="card sc-head"><div class="sc-period"><button type="button" class="btn ghost sm" id="hqPrev" aria-label="上一期" ${n <= lo ? 'disabled' : ''}>‹</button>
     <div><b id="hqMonth">${esc(H.period)}</b><span class="sc-range" id="hqRange">${md(start)}（日）– ${md(end)}（六）・${esc(title)}</span></div>
@@ -33,18 +60,20 @@ function head(D, title, extra) {
     <div id="hqMsg" class="${H.err ? 'err' : 'okmsg'}" role="status">${esc(H.err || H.msg || '')}</div></div>`;
 }
 function bindMonth(ctx, el) {
-  const go = (k) => { H.period = shiftPeriod(H.period, k); H.data = null; H.sel = null; H.who = null; say(''); ctx.rerender(); };
+  const go = (k) => { H.period = shiftPeriod(H.period, k); H.data = cacheGet(HC, H.period); H.nav = startTiming('period:hq', { hit: !!H.data }); H.sel = null; H.who = null; say(''); if (H.data) prefetchSelf(H.data, 400); ctx.rerender(); };
   const p = el.querySelector('#hqPrev'), n = el.querySelector('#hqNext');
   if (p) p.onclick = () => go(-1);
   if (n) n.onclick = () => go(1);
 }
 
 /** 資料載入外殼：沒資料先讀；讀不到顯示白話＋重新讀取 */
-function shell(ctx, draw) {
+function shell(ctx, draw0) {
+  const draw = () => { draw0(); if (H.nav) { H.nav(true); H.nav = null; } };      // 切期別計時：按下去到畫完
   if (H.data && H.data.period === H.period) return draw();
   ctx.el.innerHTML = '<div class="card"><p class="hint" style="margin:0">讀取中…</p></div>';
   if (!H.loading) H.loading = load().finally(() => { H.loading = null; });
   return H.loading.then(draw, (e) => {
+    if (H.nav) { H.nav(false); H.nav = null; }
     if (!ctx.el.isConnected) return;
     ctx.el.innerHTML = `<div class="card"><div class="err" id="hqLoadErr" role="alert">${esc(e.message)}</div><button class="btn mt" id="hqRetry" type="button">重新讀取</button></div>`;
     ctx.el.querySelector('#hqRetry').onclick = () => ctx.rerender();
@@ -134,12 +163,11 @@ const patternCell = (d, sid) => { const w = weekday(d); return w === 6 ? { t: 'H
 /** 部屬班表代改總監：不能點的日子（到職前、離職後、起用日前、在別家打卡切換日前） */
 const dirOff = (row, d) => !!((row.hire_date && d < row.hire_date) || (row.leave_date && d > row.leave_date) || (H.data && H.data.mode_from && d < H.data.mode_from) || (row.lockBefore && d < row.lockBefore));
 
-/** 這一期能不能改：本期（起用期以後）；下一期要開始前 SELF_OPEN 天起（同伺服器 selfWindow） */
+/** 這一期能不能改：本期（起用期以後）與下一期（同伺服器 selfWindow）。2026-12-02 S16：拿掉「下一期開始前 14 天起才能填」，下一期隨時可以先填 */
 function canFill(D) {
   const n = parseLabel(H.period), cur = parseLabel(D.curPeriod || 'T01');
   const lo = Math.max(cur, D.mode_from ? parseLabel(periodOf(D.mode_from)) : 1);
-  if (n < lo || n > cur + 1) return false;
-  return n === cur || diffDays(todayTaipei(), periodStart(H.period)) <= SELF_OPEN;
+  return n >= lo && n <= cur + 1;
 }
 
 function drawSelf(ctx) {
@@ -169,7 +197,7 @@ function drawSelf(ctx) {
   const acts = editable && shifts.length ? `<div class="row sc-acts"><label class="sc-chk" for="hqFillShift">平日上</label><select id="hqFillShift" aria-label="平日上哪個班">${shifts.map((s) => `<option value="${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('')}</select><button type="button" class="btn ghost" id="hqFill">填入空白的天</button>${dirMe ? '' : '<button type="button" class="btn ghost" id="hqRedo">清空這一期</button>'}</div><p class="hint">填入：週六休息日、週日例假、平日國定假日放假。${dirMe ? '' : '「清空這一期」會把這一期全部清成空白（請假也清），再用「填入空白的天」重填。'}</p>` : '';
   const hint = (dirMe ? `<p class="hint mt" id="hqDirSelf">${esc(DIR_NOTE)}你可以點日期改自己的某一天，改過的不會被系統蓋回；不能清空。</p>` : '') + (editable
     ? '<p class="hint mt">點日期選班別或休假，存了就生效，約 1 分鐘內送到 LINE。四週變形：這一期（28 天）要有 4 天例假、4 天休息日，每兩週至少 2 天例假、最多連上 12 天；不合規定的地方會在上面紅字提醒。</p>'
-    : `<p class="hint mt" id="hqLocked">${parseLabel(H.period) < parseLabel(D.curPeriod || 'T01') ? '這一期已經過了，只能看不能改。' : `下一期開始前 ${SELF_OPEN} 天起才能填。`}</p>`);
+    : `<p class="hint mt" id="hqLocked">${parseLabel(H.period) < parseLabel(D.curPeriod || 'T01') ? '這一期已經過了，只能看不能改。' : '這一期現在還不能改。'}</p>`);
   const empPick = meOn.length > 1 ? `<div class="row mt"><label class="sc-chk" for="hqEmpSel">員編</label><select id="hqEmpSel" aria-label="要看哪個員編的班表">${meOn.map((x) => `<option value="${esc(x)}" ${x === emp ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
   const lockNote = row.lockBefore && periodDates(H.period)[0] < row.lockBefore ? `<p class="hint" id="hqLockNote">${md(row.lockBefore)} 以前的班在${esc(row.lockStore || '打卡的店')}，這裡只能看。</p>` : '';
   el.innerHTML = head(D, `${row.name}・${emp}`, `${empPick}<div class="sc-state mt">${fillTag}</div>${acts}${hint}${lockNote}`)
@@ -184,21 +212,38 @@ function drawSelf(ctx) {
   }
   const q = (s) => el.querySelector(s);
   bindMonth(ctx, el);
+  markFails(el, NOTICE, (k) => { const [e, d] = k.split('|'); return e === emp ? `button.hq-day[data-date="${d}"]` : 'x-none'; });      // 沒存成的格子標紅框（維持原值）
   bindShiftCard(ctx, el, D);
   if (q('#hqEmpSel')) q('#hqEmpSel').onchange = () => { H.emp = q('#hqEmpSel').value; H.sel = null; say(''); ctx.rerender(); };
-  const refresh = async (okMsg) => { try { await reload(); if (okMsg) say(okMsg); } catch (e) { say(e.message, true); } ctx.rerender(); };
-  const save = async (cellsIn, okMsg) => {
-    try { await call('selfSave', { period: H.period, emp_id: emp, version: row.dirVer !== undefined ? row.dirVer : row.version, cells: cellsIn }); H.sel = null; await refresh(okMsg); }      // dirVer：總監的人工格存小表時用（伺服器 sched-dir manualSink）
-    catch (e) { say(e.message, true); if (e.code === 'CONFLICT') { try { await reload(); } catch (e2) { /* 留原畫面 */ } } ctx.rerender(); }
+  // 存檔（S11 存完同一趟附回整包、不再另外讀；S12/S13 排隊依序送，輪到才取最新版本）。early＝選了就存：編輯框先收起來，馬上可以點下一格
+  const save = (cellsIn, okMsg, early) => {
+    const period = H.period, sel0 = H.sel, stop = startTiming('save:hq'), ds = Object.keys(cellsIn), lab = ds.length === 1 ? md(ds[0]) : ds.length + ' 格';
+    NOTICE.begin();
+    if (early) { H.sel = null; say('存檔中…'); ctx.rerender(); }
+    return enqueue(async () => {
+      let ok = true;
+      try {
+        const cur = (H.data && H.data.period === period ? H.data.staff.find((x) => x.emp_id === emp) : null) || row;      // 前一筆剛存完的新版本
+        const pr = call('selfSave', { period, emp_id: emp, version: cur.dirVer !== undefined ? cur.dirVer : cur.version, cells: cellsIn, withLoad: true }); const g = HC.gen;      // dirVer：總監的人工格存小表時用（伺服器 sched-dir manualSink）
+        await takeLoad(await pr, period, g);
+        if (H.sel === sel0) H.sel = null;
+        if (NOTICE.has()) say(NOTICE.text(), true); else if (okMsg) say(okMsg);      // 前面有失敗的就一直顯示失敗（那格畫面維持原值、標紅框）
+      } catch (e) { ok = false; ds.forEach((d) => NOTICE.fail(emp + '|' + d, lab, e.message)); say(NOTICE.text(), true); if (e.code === 'CONFLICT') { try { await reload(); } catch (e2) { /* 留原畫面 */ } } }
+      NOTICE.end();
+      ctx.rerender(); stop(ok);
+    });
   };
   el.querySelectorAll('button.hq-day').forEach((b) => { b.onclick = () => { H.sel = b.dataset.date; say(''); ctx.rerender(); }; });
   if (q('#hqCellX')) q('#hqCellX').onclick = () => { H.sel = null; ctx.rerender(); };
-  if (q('#hqCellOk')) q('#hqCellOk').onclick = () => busy(q('#hqCellOk'), () => save({ [H.sel]: cellOfValue(q('#hqCellSel').value, q('#hqCellSel2') && !q('#hqCellSel2').disabled ? q('#hqCellSel2').value : '', slotMore(q)) }, '已存，約 1 分鐘內送到 LINE'));
+  const cellNow = () => ({ [H.sel]: cellOfValue(q('#hqCellSel').value, q('#hqCellSel2') && !q('#hqCellSel2').disabled ? q('#hqCellSel2').value : '', slotMore(q)) });
+  if (q('#hqCellOk')) q('#hqCellOk').onclick = () => busy(q('#hqCellOk'), () => save(cellNow(), '已存，約 1 分鐘內送到 LINE'));
   if (q('#hqCellSel') && q('#hqCellSel2')) {
     const sync = () => { const on = /^[SO]:/.test(q('#hqCellSel').value); q('#hqCellSel2').disabled = !on; if (!on) q('#hqCellSel2').value = ''; syncSlots(q, D.stores); };
     q('#hqCellSel').onchange = sync; q('#hqCellSel2').onchange = () => syncSlots(q, D.stores);
     syncSlots(q, D.stores);
   }
+  // 排班批次 1・S13（2026-12-02）：下拉選好就存。有第二班、門市工作站、出差要另外選／勾時保留「套用」（autosave.js）
+  if (q('#hqCellSel') && q('#hqCellOk')) onPick(q('#hqCellSel'), () => { if (pickNeedsApply(q)) return; busy(q('#hqCellOk'), () => save(cellNow(), '已存，約 1 分鐘內送到 LINE', true)); });
   if (q('#hqFill')) q('#hqFill').onclick = () => busy(q('#hqFill'), async () => {
     const sid = q('#hqFillShift').value, out = {};
     if (!sid) { say('還沒有總部班別，請先請主管新增班別', true); return ctx.rerender(); }
@@ -309,23 +354,38 @@ function drawApprove(ctx) {
     }
   }
   bindMonth(ctx, el);
+  markFails(el, NOTICE, (k) => { const [e, d] = k.split('|'); return who && e === who.emp_id ? `#hqDetail button.hq-day[data-date="${d}"]` : 'x-none'; });      // 沒存成的格子標紅框
   el.querySelectorAll('button.hq-emp').forEach((b) => { b.onclick = () => { H.who = b.dataset.emp; H.sel = null; say(''); ctx.rerender(); }; });
   if (dirEdit) {
     const q = (s) => el.querySelector(s);
     el.querySelectorAll('#hqDetail button.hq-day').forEach((b) => { b.onclick = () => { H.sel = b.dataset.date; say(''); ctx.rerender(); }; });
     if (q('#hqCellX')) q('#hqCellX').onclick = () => { H.sel = null; ctx.rerender(); };
-    if (q('#hqCellOk')) q('#hqCellOk').onclick = () => busy(q('#hqCellOk'), async () => {
-      try {
-        await call('selfDirSave', { period: H.period, emp_id: who.emp_id, version: who.dirVer !== undefined ? who.dirVer : who.version, cells: { [H.sel]: cellOfValue(q('#hqCellSel').value, q('#hqCellSel2') && !q('#hqCellSel2').disabled ? q('#hqCellSel2').value : '', slotMore(q)) } });
-        H.sel = null; await reload(); say(`已代改 ${who.name} 的班，之後系統不會蓋回`);
-      } catch (e) { say(e.message, true); if (e.code === 'CONFLICT') { try { await reload(); } catch (e2) { /* 留原畫面 */ } } }
-      ctx.rerender();
-    });
+    // 人資代改總監：存完同一趟附回整包（S11）、排隊依序送（S12/S13）；選了就存的條件同「我的班表」
+    const saveDir = (early) => {
+      const period = H.period, sel0 = H.sel, stop = startTiming('save:hq-dir'), cells = { [H.sel]: cellOfValue(q('#hqCellSel').value, q('#hqCellSel2') && !q('#hqCellSel2').disabled ? q('#hqCellSel2').value : '', slotMore(q)) };
+      const lab = who.name + ' ' + md(Object.keys(cells)[0]);
+      NOTICE.begin();
+      if (early) { H.sel = null; say('存檔中…'); ctx.rerender(); }
+      return enqueue(async () => {
+        let ok = true;
+        try {
+          const cur = (H.data && H.data.period === period ? H.data.staff.find((x) => x.emp_id === who.emp_id) : null) || who;
+          const pr = call('selfDirSave', { period, emp_id: who.emp_id, version: cur.dirVer !== undefined ? cur.dirVer : cur.version, cells, withLoad: true }); const g = HC.gen;
+          await takeLoad(await pr, period, g);
+          if (H.sel === sel0) H.sel = null;
+          if (NOTICE.has()) say(NOTICE.text(), true); else say(`已代改 ${who.name} 的班，之後系統不會蓋回`);
+        } catch (e) { ok = false; Object.keys(cells).forEach((d) => NOTICE.fail(who.emp_id + '|' + d, lab, e.message)); say(NOTICE.text(), true); if (e.code === 'CONFLICT') { try { await reload(); } catch (e2) { /* 留原畫面 */ } } }
+        NOTICE.end();
+        ctx.rerender(); stop(ok);
+      });
+    };
+    if (q('#hqCellOk')) q('#hqCellOk').onclick = () => busy(q('#hqCellOk'), () => saveDir(false));
     if (q('#hqCellSel') && q('#hqCellSel2')) {
       const sync = () => { const on = /^[SO]:/.test(q('#hqCellSel').value); q('#hqCellSel2').disabled = !on; if (!on) q('#hqCellSel2').value = ''; syncSlots(q, D.stores); };
       q('#hqCellSel').onchange = sync; q('#hqCellSel2').onchange = () => syncSlots(q, D.stores);
       syncSlots(q, D.stores);
     }
+    if (q('#hqCellSel') && q('#hqCellOk')) onPick(q('#hqCellSel'), () => { if (pickNeedsApply(q)) return; busy(q('#hqCellOk'), () => saveDir(true)); });
   }
   bindShiftCard(ctx, el, D);
   bindKind(el, 'hq', 'selfKind', ctx, { reload, say });
@@ -335,6 +395,11 @@ function drawApprove(ctx) {
 function slotExtra(c, n) {
   return `<label class="sc-two hq-trip" for="hqTrip${n}"><input type="checkbox" id="hqTrip${n}"${c['tr' + n] ? ' checked' : ''}> 出差</label>`
     + `<select id="hqSt${n}" aria-label="門市的工作站" data-cur="${esc(c['w' + n] || '')}" hidden></select>`;
+}
+/** 選了就存（S13）：第二班有選、門市工作站要選（選單有顯示）、出差有勾的時候不自動存，等按「套用」 */
+function pickNeedsApply(q) {
+  const two = q('#hqCellSel2'), tr = q('#hqTrip'), tr2 = q('#hqTrip2'), st = q('#hqSt'), st2 = q('#hqSt2');
+  return !!((two && !two.disabled && two.value) || (st && !st.hidden) || (st2 && !st2.hidden) || (tr && !tr.disabled && tr.checked) || (tr2 && !tr2.disabled && tr2.checked));
 }
 const slotVal = (q, n) => { const el = q(n ? '#hqCellSel2' : '#hqCellSel'); if (!el || el.disabled) return ''; return n ? el.value : el.value.replace(/^[SO]:/, ''); };
 function syncSlots(q, stores) {

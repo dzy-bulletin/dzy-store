@@ -111,9 +111,27 @@ function ctxOf(st, period, hol) {
   return { period, shifts: st.shifts, staff: st.staff, terms: st.terms, days: st.days, actuals: st.actuals, demand: demandFor(st, dates), pins, pairs: st.pairs, holidays: hol, monthOtMin: {}, stations: st.stations, stationNeed: stationNeedFor(st, dates) };
 }
 
+/** 示範模式也留一份呼叫紀錄（window.__schCalls，只給 e2e 數「按一下送了幾個請求、有沒有衝突」；不寫進 localStorage） */
 export async function schedule(action, me, b, db, s, hooks) {
+  const r = await scheduleRun(action, me, b, db, s, hooks);
+  // 存完同一趟附整包（同 server/schedule.js mod() 的 withLoad，2026-11-02）：只附給存檔類動作、有帶期別、存成功的；讀取動作不附
+  if (r && r.ok && b && b.withLoad === true && typeof b.period === 'string' && !['load', 'dayPlan', 'annual', 'lockLog'].includes(action) && !/^(self|fixed)[A-Z]/.test(action)) {
+    const l = await scheduleRun('load', me, { period: b.period }, db, s, hooks);
+    if (l && l.ok) r.data = Object.assign({}, r.data, { load: l.data });
+  }
+  try { (window.__schCalls = window.__schCalls || []).push({ action, ok: !!(r && r.ok), error: (r && r.error) || null, period: (b && b.period) || null, withLoad: !!(b && b.withLoad === true), hasLoad: !!(r && r.ok && r.data && r.data.load) }); } catch (e) { /* 紀錄不能影響示範 */ }
+  return r;
+}
+async function scheduleRun(action, me, b, db, s, hooks) {
   const hol = await holidays();
-  if (/^(self|fixed)[A-Z]/.test(action)) return hqAction(action, me, b, db, hol, (hooks && hooks.pa) || {}, () => { if (db.accounts.TEST1) storeOf(db, 'TEST1'); });      // 總部自填／央廚固定排班（docs/schedule-hq/spec.md）
+  if (/^(self|fixed)[A-Z]/.test(action)) {      // 總部自填／央廚固定排班（docs/schedule-hq/spec.md）
+    const hqRun = (a, bb) => hqAction(a, me, bb, db, hol, (hooks && hooks.pa) || {}, () => { if (db.accounts.TEST1) storeOf(db, 'TEST1'); });
+    const r = hqRun(action, b);
+    // 存檔同一趟附回整包（同 server schedule.js HQ_SAVE_LOAD，2026-12-02 S11）：withLoad === true 才附
+    const LOAD_OF = { selfSave: 'selfLoad', selfDirSave: 'selfLoad', fixedSave: 'fixedLoad' };
+    if (r && r.ok && b.withLoad === true && LOAD_OF[action] && typeof b.period === 'string') { const l = hqRun(LOAD_OF[action], { period: b.period }); if (l && l.ok) r.data.load = l.data; }
+    return r;
+  }
   if (db.accounts[me.code] && db.accounts[me.code].mode) seedHq(db, me.code, hol);      // 這兩家店的班別、同仁用自己的假資料
   const st = storeOf(db, me.code);
   const clockAlias = me.code === 'TEST2' ? null : '';

@@ -15,6 +15,7 @@ import * as OM from './over-manual.js';      // 手動修改後重算紅框（20
 import { lateLeadNote } from './core-calc.js';      // 上午整段沒到改算遲到的灰字（2026-11-26，另起一行同上）
 import { planFlags, REASONS, pendSplit, planOtText } from './quick-calc.js';
 import { leaveIncrements, leaveShort } from './leave-batch.js';
+import * as UX from './ux-b1.js';      // 考勤第 1 批（2026-12-02）：額度看副本、確認框改頁內提示、版本被退的重新載入（另起一行）
 import { pendingFor } from './pend-gate.js';
 import { capLockMark, capUnmatched } from './cap-note.js';      // 系統鎖卡標示（2026-11-23）
 import { ssoSwitch, setSession, toSession } from '../../js/auth.js';
@@ -481,13 +482,21 @@ async function freshCheck(emp, date, card) {      // 名單、已核准申請、
 // 這位同仁這天的待審單（同卡片 __applyPending 的 byAll：連本人的、只給最小列的都算；跟伺服器 server/duty-pend-gate.js 同一條規則）
 const pendOf = (items, emp, date) => pendingFor(items, emp.emp_id, date, emp.store || '');
 // 含請假的核定送出前（審查 R5；main 也沒有這道＝既有缺口）：直接問打卡最新的假別額度，讀不到或不夠就不送。原本就登記著的假別照舊放行（同畫面上的硬擋）
-export async function leaveFreshOk(emp, date, leaves, prevLeaves) {      // prevLeaves：原本登記的假別（同一假別時數增加的部分也要查）
+// 考勤第 1 批 A09（2026-12-02 主管「平常看副本、快用完才重讀」）：平常用畫面上那份副本額度判；只有副本太舊（超過 30 分鐘、標過期、沒有）
+//   或「這次之後剩不到 1 天」才直接問打卡；直接問讀不到（逾時、失敗）不擋、照副本判。連副本都沒有＝照舊不送
+export const leaveCopyOf = (store, emp) => ({ LO: leaveFor(store || ''), stale: !!S.leaveMirrorStale, gotAt: S.leaveGotAt || 0, mirrorAt: S.leaveMirrorAt || 0, trust: UX.leaveTrust(emp) });      // trust：這位同仁有序列化保護才看副本（mini 店、非跨店；12/02 驗收），否則每次即時重讀
+export async function leaveFreshOk(emp, date, leaves, prevLeaves, out) {      // prevLeaves：原本登記的假別（同一假別時數增加的部分也要查）；out.lv_at：這次判額度用的資料時間（核定時帶給伺服器）
   const lv = leaveIncrements(leaves, prevLeaves);
   if (!lv.length) return true;
-  let r;
-  try { r = await call('payroll_leave_options', { fresh: true, store: emp.store || undefined }); } catch (e) { return '假別額度讀不到，含請假的核定這次沒有送出，請稍後再試'; }
-  const LO = r && Array.isArray(r.types) ? r : null;
+  const copy = leaveCopyOf(emp.store, emp);
+  let LO = copy.LO && Array.isArray(copy.LO.types) ? copy.LO : null;
+  if (UX.leavePlan(copy, emp.emp_id, lv, date).fresh) {      // 快用完、副本太舊：直接問；讀不到照舊不送（2026-12-02「會影響薪資金額的都要擋」）
+    let r = null;
+    try { r = await call('payroll_leave_options', { fresh: true, store: emp.store || undefined }); } catch (e) { r = null; }
+    LO = UX.leavePick(r);
+  }
   if (!LO) return '假別額度讀不到，含請假的核定這次沒有送出，請稍後再試';
+  if (out) out.lv_at = UX.lvAtOf(LO);
   const r2 = leaveShort(LO, emp.emp_id, lv, date);      // 跟一鍵整批同一個判斷：用完、期限、計時沒有補休，以及增加的時數超過剩餘（第三輪審查）
   return r2.why || true;
 }
@@ -834,14 +843,43 @@ function buildCard(emp, date, bopt) {
   if (whyEl) whyEl.hidden = true;
   const setWhy = t => { if (!whyEl) return; whyEl.textContent = t || ''; whyEl.hidden = !t; };      // 不能送出時畫在送出鈕下面的一句話（原本只是按鈕的 title 提示）
   const curHours = () => { const { total, filled } = C.sumPeriods(readRows()), th = tripH(); return filled || th ? C.round2(total + th) : null; };
+  // 考勤第 1 批 A16、A17、A18（2026-12-02）：原本送出時才跳的確認框改成送出鈕上方的頁內提示（隨時段、假別即時更新）；有 ⚠ 時送出鈕寫「仍要核定 N 小時」
+  const noteEl = h('div', 'du-prenote', null, { role: 'status' }); noteEl.hidden = true;
+  let warnOn = false;
+  const noteData = () => {
+    const lv = leaveList(), periods = readRows().filter(r => r.start && r.end).map(r => ({ start: r.start, end: r.end }));
+    const leaveNotes = [];
+    for (const L of lv) {      // A18：假別期限快到的提醒、事假用完（原本兩個確認框的字）
+      if (!LO || prevHad(L.type)) continue;
+      const d0 = C.leaveDefOf(LO, L.type), q0 = d0 ? C.quotaOf(LO, String(emp.emp_id), d0.code) : null;
+      if (d0) { const wc = C.windowCheck(d0, LO.events, String(emp.emp_id), date); if (wc.ok && wc.note) leaveNotes.push(wc.note); }
+      if (C.personalOver(d0, q0)) leaveNotes.push(C.personalOverText(emp.name, q0));
+    }
+    const t2 = tripH(), tot = periods.length ? C.analyzePeriods(periods) : null, cw = periods.length ? C.contBreakWarn(periods) : null;
+    return UX.preNotes({ name: emp.name, periods, leaves: lv, lvText: C.leavesText(lv), tripH: t2, totals: tot,
+      dayOver: tot ? C.dayLoadOver(emp, tot.totalH + t2, lv) : false, dayOverText: C.dayOverText(emp), contText: cw ? C.contBreakText(cw) : '',
+      dupLine: C.dupConfirmLine(dupGroups, dupPicks), openSeg: hasOpenSeg, leaveNotes });
+  };
+  const paintNote = () => {
+    if (readOnly) { noteEl.hidden = true; warnOn = false; return; }
+    let n; try { n = noteData(); } catch (e) { n = { red: [], info: [] }; }
+    noteEl.textContent = '';
+    n.info.forEach(t => noteEl.append(h('div', 'du-prenote-info', t)));
+    n.red.forEach(t => noteEl.append(h('div', 'du-prenote-red', t)));
+    noteEl.hidden = !(n.info.length || n.red.length);
+    warnOn = n.red.length > 0;
+  };
   const subLabel = () => {
-    if (!single) return '重新送出核定';      // 完整頁：照舊
+    const hw = warnOn && !pendBlocked() ? curHours() : null;      // 有 ⚠：「仍要核定 N 小時」（A16）
+    if (!single) return ncLabel || (hw !== null ? UX.againLabel(hw) : '重新送出核定');      // 完整頁：「確認沒加班…」優先；沒有 ⚠ 照舊
     if (ncLabel) return ncLabel;
+    if (hw !== null) return UX.againLabel(hw);
     const base = card.__pending ? '送出核定' : '重新送出核定';
     const hrs = pendBlocked() ? null : curHours();      // 還有待審單：時數審完才定，不帶時數
     return hrs === null ? base : base + ' ' + hrs + ' 小時';
   };
-  if (single) syncLabel = () => { if (!card.__subBusy) submit.textContent = subLabel(); };
+  if (single) syncLabel = () => { paintNote(); if (!card.__subBusy) submit.textContent = subLabel(); };
+  else syncLabel = () => { paintNote(); const t0 = submit.textContent; if (!card.__subBusy && !ncLabel && ((warnOn && /^(重新)?送出核定$/.test(t0)) || UX.isAgainLabel(t0))) submit.textContent = subLabel(); };      // 完整頁：只在一般送出鈕（不是「確認沒加班…」等別的字）上換「仍要核定」
   if (readOnly) actions.hidden = true;
   const result = h('div', 'du-result'); result.hidden = true;
   // 規則 4（2026-11-16 起）：核定和打卡差 30 分鐘以上要填原因；伺服器說要填才打開，重新核定帶回上次的原因
@@ -852,7 +890,7 @@ function buildCard(emp, date, bopt) {
   diffIn.value = prevDiff; diffBox.hidden = !prevDiff;
   if (readOnly) diffIn.disabled = true;
   const preBox = h('div', 'du-pre', null, { role: 'status' }); preBox.hidden = true;      // 送出前檢查的結果與處理按鈕
-  body.append(diffBox, preBox, actions);
+  body.append(diffBox, preBox, noteEl, actions);
   if (whyEl) body.append(whyEl);
   body.append(result);
   const say = (cls, text) => { result.className = 'du-result ' + cls; result.hidden = false; result.textContent = text; };
@@ -1357,14 +1395,14 @@ function buildCard(emp, date, bopt) {
       if (d0) {
         const wc = C.windowCheck(d0, LO.events, String(emp.emp_id), date);
         if (!wc.ok) return say('bad', '✕ ' + wc.msg + '，無法送出。確有需要請聯絡 Eason。');
-        if (wc.note && !await confirmBox(wc.note + '\n\n仍要送出嗎？', '送出')) return;
+        // A18：期限快到的提醒改在送出鈕上方（noteData），不再跳框
       }
       // 補休：只擋計時同仁（2026-11-01 起可以先休後補，不看餘額；同一天重送原本的補休紀錄放行）
       if (q0 && q0.comp && !q0.allowed) return say('bad', '✕ ' + emp.name + ' 是計時同仁，沒有補休，無法送出。');
       if (C.quotaHardBlocked(d0, q0)) return say('bad', '✕ ' + emp.name + ' 的「' + L.type + '」額度已用完（上限 ' + q0.cap_days + ' 日，已用 ' + (Math.round((q0.used_days || 0) * 10) / 10) + ' 日），無法送出。確有需要請聯絡 Eason 調整假別設定。');
-      if (C.personalOver(d0, q0) && !await confirmBox(C.personalOverText(emp.name, q0), '仍要送出')) return;      // 事假用完不擋（2026-11-10 Eason）：超過的部分照曠職標紅
+      // 事假用完不擋（2026-11-10 Eason）：超過的部分照曠職標紅；A18 提示在送出鈕上方，不再跳框
     }
-    const lvText = C.leavesText(lv), hasTripLv = lv.some(x => x.type === '出差');
+    const hasTripLv = lv.some(x => x.type === '出差');
     const periods = []; let half = false;
     periodRows.querySelectorAll('.du-prow').forEach(r => {
       const s = r.querySelector('.p-start').value, e = r.querySelector('.p-end').value;
@@ -1381,28 +1419,16 @@ function buildCard(emp, date, bopt) {
       if (hasTripLv) {               // 出差不是請假：整天出差核定＝出差時數，沒填就是 0 工時（正職月底會被不足倒扣）
         const t0 = tripH();
         if (!t0) return say('bad', '✕ 整天出差請在出差時數填幾小時（填幾小時就核定幾小時）。');
-        if (!await confirmBox('整天出差：' + emp.name + '\n' + lvText + '\n核定時數 ' + t0 + ' 小時（只有出差時數算進核定）\n\n確定送出?', '送出')) return;
-      } else if (!await confirmBox('整天請假：' + emp.name + '\n' + lvText + '\n核定時數 0 小時（整天沒上班）\n\n確定送出?', '送出')) return;
-    } else {                                        // 送出前把總時數與提醒攤開給主管看過（manager.html:1367–1415）
-      const { segs, totalH, warnings } = C.analyzePeriods(periods), t2 = tripH();
-      if (hasOpenSeg) warnings.push('・這天有打卡段還沒打下班卡，現在核定可能會核不到那一段，且之後補打卡不會自動重算——請同仁立即打卡避免忘打卡。');
-      let msg = '即將核定 ' + emp.name + '：\n' + segs.map(s => s.start + '–' + s.end).join('、')
-        + (t2 ? '\n上班 ' + totalH + ' 小時＋出差 ' + t2 + ' 小時\n核定時數共 ' + C.round2(totalH + t2) + ' 小時' : '\n核定時數共 ' + totalH + ' 小時');
-      if (C.dayLoadOver(emp, totalH + t2, lv)) msg += '\n⚠ ' + C.dayOverText(emp);      // 同上面的紅字（開關關著＝跟改之前逐字相同）
-      const cw2 = C.contBreakWarn(periods);
-      if (cw2) msg += '\n⚠ ' + C.contBreakText(cw2);
-      const dupLine = C.dupConfirmLine(dupGroups, dupPicks);
-      if (dupLine) msg += '\n' + dupLine;
-      if (periodRows.querySelector('.du-break')) msg += '\n（休息 ' + br.start + '–' + br.end + ' 不計入）';
-      const noted = lv.filter(x => !(x.type === '出差' && Number(x.hours) > 0));      // 沒算進核定的假別（出差以外、或沒填時數的出差）列出來給主管看
-      if (noted.length) msg += '\n' + (noted.every(x => x.type === '出差') ? '註記' : '請假') + '：' + C.leavesText(noted);
-      if (warnings.length) msg += '\n\n⚠ 請再確認：\n' + warnings.join('\n');
-      const skip = card.__noConfirm; card.__noConfirm = false;      // 「核定 N 小時」綠燈：已先檢查過會過，不跳確認框
-      if (!skip && !await confirmBox(msg + '\n\n確定送出?', '送出')) return;
+      }
+      // A17：整天請假／整天出差的摘要改在送出鈕上方（noteData），不再跳框
+    } else {
+      // A16：「即將核定…確定送出?」不再跳框；⚠ 提示（超過一天上限、連續上班沒休息、重複打卡選擇、還沒打下班卡）一直顯示在送出鈕上方紅字，送出鈕寫「仍要核定 N 小時」
+      card.__noConfirm = false;
     }
     // 畫面是伺服器先給的副本舊值（2026-11-19）：送出前先向打卡重讀這位同仁這天，跟畫面不一樣就不送（一頁核定由 quick.js 傳 __beforeSubmit；完整頁用 freshCheck）
     {
-      const chk = card.__beforeSubmit || (S.dayMirrorStale || S.dayReqStale || S.dayPendStale || S.leaveMirrorStale ? () => freshCheck(emp, date, card) : null);
+      // 考勤第 1 批 A13：新流程店（伺服器標 auth_mini）不重讀——版本必帶、mini 引擎在先讀到自己寫入的副本上比，資料變了照樣退回（卡片給「重新載入這天」）；google 店照舊
+      const chk = UX.miniRow(emp) ? null : card.__beforeSubmit || (S.dayMirrorStale || S.dayReqStale || S.dayPendStale || S.leaveMirrorStale ? () => freshCheck(emp, date, card) : null);
       if (chk) {
         submit.disabled = true; submit.textContent = '確認最新資料…';
         let okGo = false, why = '';
@@ -1412,7 +1438,8 @@ function buildCard(emp, date, bopt) {
       }
       if (emp.ver_req && !(typeof emp.ver === 'string' && emp.ver)) { say('bad', '✕ 這位同仁這天的資料版本讀不到，這次沒有送出，請重新整理後再按一次'); return; }      // 一律要帶版本（審查 R2）
       submit.disabled = true; submit.textContent = '確認最新資料…';
-      let lq; try { lq = await leaveFreshOk(emp, date, leaveList(), initLeaves); } catch (e) { lq = '假別額度讀不到，含請假的核定這次沒有送出，請稍後再試'; }
+      var lvo = {};      // 考勤第 1 批：判額度用的資料時間（lv_at），送出時帶給伺服器
+      let lq; try { lq = await leaveFreshOk(emp, date, leaveList(), initLeaves, lvo); } catch (e) { lq = '假別額度讀不到，含請假的核定這次沒有送出，請稍後再試'; }
       submit.disabled = false; submit.textContent = subLabel();
       if (lq !== true) { say('bad', '✕ ' + lq); return; }
     }
@@ -1430,6 +1457,7 @@ function buildCard(emp, date, bopt) {
       if (typeof emp.ver === 'string' && emp.ver) payload.base_ver = emp.ver;      // 所有送出核定一律帶版本（2026-11-19；上面已擋：伺服器要求版本時沒有就不送）：畫面看的資料跟打卡端現在的不一樣就退回，不會照舊資料核定
       if (typeof emp.calc_ver === 'string' && emp.calc_ver) payload.calc_ver = emp.calc_ver;      // 營運系統的班表版本（審查 R4）：伺服器比對當下班表
       if (canBg(emp)) payload.bg = true;      // 資料是 Mac mini 副本讀的：先顯示、背景送（2026-11-14）
+      if (lvo && lvo.lv_at !== undefined) payload.lv_at = lvo.lv_at;      // 考勤第 1 批：有增加假別才帶（伺服器比同一人同一種假剛核定）
       const res = await call('mgr_approve', payload);
       delete S.dayCache[approveDate];
       if (res && res.queued) { bgQueued(res.job, approveDate, lv); return; }
@@ -1444,7 +1472,12 @@ function buildCard(emp, date, bopt) {
     } catch (e) {
       if (isSyncCancelled(e)) return;      // 畫面已換（資料更新中被取消）：不顯示
       say('bad', '✕ 核定失敗：' + e.message);
-      failHelp(e.message, approveDate);
+      if (UX.isLeaveRace(e.message)) staleLeave();      // 同一人同一種假剛核定：額度副本清掉，重新載入時重讀
+      if (!failHelp(e.message, approveDate) && UX.isVerReject(e.message)) {      // 考勤第 1 批 A13：版本被退（送出前不再重讀）→ 給「重新載入這天」（同背景被退回那顆）
+        const rb = h('button', 'btn sm du-bgreload', UX.RELOAD_DAY, { type: 'button' });
+        rb.onclick = () => card.dispatchEvent(new CustomEvent('duty-reload-day', { bubbles: true, detail: { date: approveDate, emp } }));
+        result.append(rb);
+      }
     }
     finally { submit.disabled = !!(card.__pending && card.__check && card.__check.error === 'pay_locked' && !e2eNoCore()); submit.textContent = subLabel(); }      // 薪資鎖月：送出鈕維持不能按
   };
