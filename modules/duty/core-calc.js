@@ -196,13 +196,20 @@ const nearBound = (t, groups) => {
 };
 // 2026-11-21 碎段修正（複審第 8 項）：bounds.pin＝上一輪找到的「這張卡改對到這個邊界」（見 corePeriods 外層）；bounds.fb＝這一輪哪些卡是靠取整（沒對到邊界）、取整到哪
 const noteFb = (bounds, side, t, g) => { if (!bounds.fb) return g; const m = bounds.fb[side]; if (!m.has(g)) m.set(g, new Set()); m.get(g).add(t); return g; };
+/** 緊貼班表的已核准加班單（2026-12-03 主管「要，改成算進去」）：班表邊界照上面的優先順序排在加班單前面，15 分鐘的加班單打卡剛好打滿時，卡會被拉回班表邊界、那 15 分不見
+ *    （例 班表到 14:00、加班單 14:00–14:15、14:15 打下班卡 → 原本算到 14:00；14:16 打卡反而算到 14:15）。
+ *  只改這一種：卡對到班表邊界 b，而且有已核准加班單從 b 接出去（下班：單的開始＝b；上班：單的結束＝b）、打卡把那張單整張蓋到 → 算到單的另一頭；一張接一張的照順序接。
+ *  打卡沒到單的另一頭、沒有已核准的單 → 照班表邊界（2026-11-16「上班前 15 分鐘、下班後 15 分鐘打卡都不算」仍有效）。
+ *  結果一定落在班表邊界和那張卡中間，不會超過打卡。bounds.tie＝{ st: 班表開始, en: 班表結束, ot: 已核准加班單 } */
+const tieOut = (t, b, { en, ot }) => { if (en.includes(b)) for (let x; (x = ot.find((y) => y[0] === b && y[1] <= t));) b = x[1]; return b; };
+const tieIn = (t, b, { st, ot }) => { if (st.includes(b)) for (let x; (x = ot.find((y) => y[1] === b && y[0] >= t));) b = x[0]; return b; };
 function snapIn(t, bounds) {
   if (bounds.pin && bounds.pin.has('i' + t)) return bounds.pin.get('i' + t);
-  const b = nearBound(t, bounds.st); return b != null ? b : noteFb(bounds, 'i', t, Math.ceil(t / 15) * 15);
+  const b = nearBound(t, bounds.st); return b != null ? tieIn(t, b, bounds.tie) : noteFb(bounds, 'i', t, Math.ceil(t / 15) * 15);
 }
 function snapOut(t, bounds) {
   if (bounds.pin && bounds.pin.has('o' + t)) return bounds.pin.get('o' + t);
-  const b = nearBound(t, bounds.en); return b != null ? b : noteFb(bounds, 'o', t, Math.floor(t / 15) * 15);
+  const b = nearBound(t, bounds.en); return b != null ? tieOut(t, b, bounds.tie) : noteFb(bounds, 'o', t, Math.floor(t / 15) * 15);
 }
 
 /**
@@ -475,7 +482,8 @@ function corePass(o, pin) {
   // 排休（plan.work === false：休息日／例假整天算加班）不算這種，照舊只算加班單那段
   const noSched = !S.length && !(o.plan && o.plan.work === false);
   const reqs = Array.isArray(o.reqs) ? o.reqs : [];
-  const otRaw = reqs.filter((r) => r.kind === 'ot' && r.pending !== true).map((r) => span(toMin(r.start), toMin(r.end)));      // 只算已核准（2026-11-19 防呆，同下面假單；待審單不算進核定，要先審單）
+  const otReqs = reqs.filter((r) => r.kind === 'ot' && r.pending !== true);
+  const otRaw = otReqs.map((r) => span(toMin(r.start), toMin(r.end)));      // 只算已核准（2026-11-19 防呆，同下面假單；待審單不算進核定，要先審單）
   const lvReqs = reqs.filter((r) => r && (r.kind === 'leave' || r.kind === 'trip') && r.pending !== true);      // 只算已核准（呼叫端本來就只給已核准的；防呆）
   const lvSpan = (r) => (toMin(r.start) != null && toMin(r.start) === toMin(r.end) ? null : span(toMin(r.start), toMin(r.end)));      // 起訖相同（11:00–11:00）＝沒有時段，忽略（同打卡端；原本被當成 24 小時）
   const LVraw = lvReqs.map(lvSpan).filter((x) => x && x[1] > x[0]);
@@ -553,7 +561,9 @@ function corePass(o, pin) {
   // 跨夜班之後接續的加班單（例：班表 22:00–06:00、加班單 06:00–08:00）：單上只有時鐘時間，其實是隔天早上 → 換到跨日後的時間再比。
   // 只搬「當天那個時間沒有打卡對到、加一天後落在這天班表或打卡的範圍內（差 15 分內算接得上）」的單；其他照舊（2026-11-15 考勤驗收 C6-6）
   const dayEnd = Math.max(...Wraw.concat(S).map((x) => x[1]));
-  const OT = merge(otRaw.map((x) => (x && dayEnd > 1440 && x[1] <= 1440 && x[0] + 1440 <= dayEnd + TOL && !total(intersect([x], Wraw)) ? [x[0] + 1440, x[1] + 1440] : x)));
+  const otDay = otRaw.map((x) => (x && dayEnd > 1440 && x[1] <= 1440 && x[0] + 1440 <= dayEnd + TOL && !total(intersect([x], Wraw)) ? [x[0] + 1440, x[1] + 1440] : x));
+  const OT = merge(otDay);
+  const otTie = otDay.filter((x, i) => x && (otReqs[i].status == null || otReqs[i].status === 'approved'));      // 緊貼班表的加班單（見 tieOut）：只認已核准；呼叫端本來就只給已核准的，有帶 status 的再擋一次
   // 已核准、有填起訖的假單／出差單時段（2026-11-18 Eason 第 1、2 題，docs/decisions/0005-開頭請假與待審單核定-20261118.md）：
   //   假單時段一律不算上班（核定扣掉，請假時段裡有打卡也一樣；要算上班就作廢假單）；班表開頭請假 → 遲到從假單結束算。
   //   跨夜班凌晨的假單（班表 22:00–06:00、事假 05:00–06:00）同加班單：當天那個時間對不到班表／打卡、加一天落在這天範圍內 → 換到隔天。
@@ -618,7 +628,7 @@ function corePass(o, pin) {
   // 已核准、有時段假單的起訖也當對齊點（2026-11-18 Eason 選 A：假 16–18、15:50 下班 → 算到 16:00；假 17–19、19:10 回 → 從 19:00 起）
   // 2026-11-21 A'：分成上班卡用的開始類（st）、下班卡用的結束類（en），見 snapIn／snapOut
   const head = (g) => g.map((x) => x[0]), tail = (g) => g.map((x) => x[1]);
-  const bounds = { st: [head(S), head(OT), tail(BRK), tail(LV)], en: [tail(S), tail(OT), head(BRK), head(LV)], pin, fb: { i: new Map(), o: new Map() } };      // 休息帶、假單：結束＝該回來上班（開始類），開始＝該下班（結束類）
+  const bounds = { st: [head(S), head(OT), tail(BRK), tail(LV)], en: [tail(S), tail(OT), head(BRK), head(LV)], tie: { st: head(S), en: tail(S), ot: otTie }, pin, fb: { i: new Map(), o: new Map() } };      // 休息帶、假單：結束＝該回來上班（開始類），開始＝該下班（結束類）
   W = merge(W.map(([a, b]) => [snapIn(a, bounds), snapOut(b, bounds)]));
 
   // 2. 班表＋已核准加班單裡的打卡照算；都沒有（排休、沒排班又沒加班單）就照打卡（打卡端回要加班單）
