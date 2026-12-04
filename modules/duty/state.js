@@ -126,7 +126,7 @@ function syncBanner(on) {
   syncN = Math.max(0, syncN + (on ? 1 : -1));
   if (typeof document === 'undefined') return;
   let el = document.getElementById('du-syncwait');
-  if (syncN && !el) { el = h('div', 'du-syncwait', SYNC_WAIT_MSG, { id: 'du-syncwait', role: 'status', 'aria-live': 'polite' }); el.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;text-align:center;z-index:9999;background:#1f2937;color:#fff;padding:8px 14px;border-radius:8px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.2)'; document.body.append(el); }
+  if (syncN && !el) { el = h('div', 'du-syncwait', SYNC_WAIT_MSG, { id: 'du-syncwait', role: 'status', 'aria-live': 'polite' }); el.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;text-align:center;z-index:9999;background:#1f2937;color:#fff;padding:8px 14px;border-radius:8px;font-size:calc(14px * var(--fz));box-shadow:0 2px 8px rgba(0,0,0,.2)'; document.body.append(el); }
   if (!syncN && el) el.remove();
 }
 const mockMax = () => (typeof window !== 'undefined' && window.__dutySyncMaxMs && typeof location !== 'undefined' && /[?&]mode=mock\b/.test(location.search) ? window.__dutySyncMaxMs : undefined);      // e2e 可縮短上限（只有示範模式 ?mode=mock）

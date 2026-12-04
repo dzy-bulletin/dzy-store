@@ -9,3 +9,12 @@
   --sidebar:#1b1917; --sidebar-2:#2a2623; --sidebar-line:#332e2a; --side-txt:#b8afa5; --gold-soft:#fff4d1;
   --font:"Noto Sans TC","PingFang TC","Hiragino Sans GB",sans-serif;
 }
+/* 字體大小（2026-12-04，docs/font-size；管理系統「字體」設定）：每個字級寫成「原本 px × var(--fz)」。
+   --fz＝1（標準）／1.15（大）／1.3（特大）。只有「嵌在管理系統裡」（body.embed）而且網址帶 fz=2／3 或收到管理系統的 {dzy-fz} 才會變（js/fz.js 設 body 的 data-fz）；
+   門市入口、獨立網址開頁永遠是 1，所以標準段與改版前逐像素相同。
+   --fz-tbl＝min(--fz, 1.15)：很密的表格（排班月表、總部月曆、申請單總表、補休帳）用，最多只放到 1.15（特大時表格停在大）；那幾張表的根元素把 --fz 換成它，裡面的字自動跟著。
+   列印一律 1（排班表列印、申請單列印與改版前相同）。 */
+body{--fz:1;--fz-tbl:1}
+body.embed[data-fz="2"]{--fz:1.15;--fz-tbl:1.15}
+body.embed[data-fz="3"]{--fz:1.3;--fz-tbl:1.15}      /* --fz-tbl＝min(--fz,1.15)，逐段明寫（不靠 min()：舊 iPhone 不穩，跟管理系統同一個做法） */
+@media print{body,body.embed[data-fz]{--fz:1!important;--fz-tbl:1!important}}

@@ -162,7 +162,7 @@ async function openPhotos(box, slip) {
       const url = URL.createObjectURL(blob); thumbUrls.push(url);
       t.innerHTML = `<img src="${url}" alt="第${i}張" role="button" tabindex="0">`;
       t.querySelector('img').onclick = () => showBig(url);
-    } catch (e) { t.innerHTML = `<span class="err" style="font-size:11px;margin:0">${esc(e.message)}</span>`; }
+    } catch (e) { t.innerHTML = `<span class="err" style="font-size:calc(11px * var(--fz));margin:0">${esc(e.message)}</span>`; }
   }
 }
 

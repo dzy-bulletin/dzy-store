@@ -13,7 +13,7 @@ body.embed.ui-new .card, body.embed.ui-new .du-card, body.embed.ui-new .dq-card{
 body.embed.ui-new .btn{border-radius:10px;font-weight:500}
 body.embed.ui-new .btn.sm{border-radius:8px}
 /* 表格：表頭淡灰小字、列與列細線（微軟） */
-body.embed.ui-new th{background:#fafafa;color:var(--dzy-muted);font-weight:600;font-size:12.5px}
+body.embed.ui-new th{background:#fafafa;color:var(--dzy-muted);font-weight:600;font-size:calc(12.5px * var(--fz))}
 body.embed.ui-new td{border-color:#e5e5ea}
 body.embed.ui-new .du-chip{border-color:#b9d4f5}
 body.embed.ui-new .du-pa{border-color:#f3d9b0}

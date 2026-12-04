@@ -1,14 +1,14 @@
 /* 自動排班。色票沿用 tokens.css；班表格子配色見下方 .sc-grid 變數 */
 .sc-head .sc-period{display:flex;align-items:center;gap:12px}
-.sc-head .sc-period b{font-size:20px;margin-right:8px}
-.sc-range{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.sc-head .sc-period b{font-size:calc(20px * var(--fz));margin-right:8px}
+.sc-range{color:var(--muted);font-size:calc(14px * var(--fz));font-variant-numeric:tabular-nums}
 .sc-state{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
 .tag.on{background:#e6f3ea;color:var(--ok)}
 .sc-acts{flex-wrap:wrap;gap:8px;align-items:center}
 /* 排班前檢查清單（Eason 2026-10-27）：未完成＝黃框；全部完成收成一行綠框 */
-.sc-check{display:grid;gap:6px;border:2px solid #e8a33d;border-radius:10px;padding:10px 12px;margin:4px 0 10px;font-size:14px}
+.sc-check{display:grid;gap:6px;border:2px solid #e8a33d;border-radius:10px;padding:10px 12px;margin:4px 0 10px;font-size:calc(14px * var(--fz))}
 .sc-check.done{display:flex;flex-wrap:wrap;align-items:center;gap:10px;border-color:#2e7a4f}
-.sc-cktitle{font-size:15px}
+.sc-cktitle{font-size:calc(15px * var(--fz))}
 .sc-ck{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}
 .sc-ckmark{width:1.2em;flex:none;text-align:center;font-weight:700}
 .sc-cktext{flex:1;min-width:0}
@@ -19,22 +19,22 @@ button.sc-ckgo{background:none;border:0;padding:0;font:inherit;font-weight:700;c
 .sc-ckfoot{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:2px}
 .sc-ckguide{white-space:nowrap;font-weight:700}
 .sc-acts .grow{flex:1}
-.sc-chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin-right:10px}
+.sc-chk{display:inline-flex;align-items:center;gap:6px;font-size:calc(13px * var(--fz));color:var(--muted);margin-right:10px}
 .sc-chk.sc-off{color:#a8a29a;text-decoration:line-through;text-decoration-color:#d8d2c8}
 .sc-seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.sc-seg button{border:0;background:#fff;padding:6px 14px;font:inherit;font-size:13px;cursor:pointer;color:var(--muted)}
+.sc-seg button{border:0;background:#fff;padding:6px 14px;font:inherit;font-size:calc(13px * var(--fz));cursor:pointer;color:var(--muted)}
 .sc-seg button.on{background:var(--black);color:#fff}
 .sc-sum summary{cursor:pointer;display:flex;gap:8px;flex-wrap:wrap;align-items:center;list-style:none}
 .sc-sum summary::-webkit-details-marker{display:none}
-.lv{font-size:12px;font-weight:700;padding:2px 10px;border-radius:20px}
+.lv{font-size:calc(12px * var(--fz));font-weight:700;padding:2px 10px;border-radius:20px}
 .lv.block{background:#fdf0ee;color:var(--bad)} .lv.warn{background:#fff3e0;color:#b26a00} .lv.info{background:#eef1f4;color:#556} .lv.ok{background:#e6f3ea;color:var(--ok)}
-.sc-list{margin:10px 0 0;padding-left:18px;font-size:13px;line-height:1.7;max-height:260px;overflow:auto}
+.sc-list{margin:10px 0 0;padding-left:18px;font-size:calc(13px * var(--fz));line-height:1.7;max-height:260px;overflow:auto}
 .sc-list .lv-block{color:var(--bad)} .sc-list .lv-warn{color:#b26a00} .sc-list .lv-info{color:var(--muted)}
 .sc-gridcard{padding:10px}
-.sc-grid{border-collapse:separate;border-spacing:0;font-size:12px;font-variant-numeric:tabular-nums}
-.sc-grid th,.sc-grid td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:0;text-align:center;min-width:44px;height:34px}
+.sc-grid{--fz:var(--fz-tbl);border-collapse:separate;border-spacing:0;font-size:calc(12px * var(--fz));font-variant-numeric:tabular-nums}
+.sc-grid th,.sc-grid td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:0;text-align:center;min-width:calc(44px * var(--fz-tbl));height:calc(34px * var(--fz-tbl))}
 /* 日期欄一律同寬（2026-10-31 Eason：不要因為有沒有備註、站名長短變成大小格）；姓名、休假天數、排班時數欄另外設寬度 */
-.sc-grid tr > :not(.sc-name):not([scope=row]):not(.sc-off):not(.sc-offh):not(.sc-hr):not(.sc-hrh){width:58px;min-width:58px;max-width:58px;box-sizing:border-box}
+.sc-grid tr > :not(.sc-name):not([scope=row]):not(.sc-off):not(.sc-offh):not(.sc-hr):not(.sc-hrh){width:calc(58px * var(--fz-tbl));min-width:calc(58px * var(--fz-tbl));max-width:calc(58px * var(--fz-tbl));box-sizing:border-box}
 .sc-grid .sc-sn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px}
 .sc-grid thead th{position:sticky;top:0;background:var(--card);font-weight:700;padding:4px 2px;z-index:1}
 .sc-grid thead th small{display:block;font-weight:400;color:var(--muted)}
@@ -43,14 +43,14 @@ button.sc-ckgo{background:none;border:0;padding:0;font:inherit;font-weight:700;c
 .sc-grid{--sc-we:#fbeeec;--sc-we-head:#f6dcd8;--sc-off-ink:#c0392b;--sc-pin:#f8ecc4;--sc-bd:#e1f1e6;--sc-bd-ink:#2e7a4f;--sc-leave-ink:#3f6aa8}
 .sc-grid thead th.we{background:var(--sc-we-head)} .sc-grid thead th.we small{color:var(--sc-off-ink)}
 .sc-grid thead th.hol small{color:var(--sc-off-ink);font-weight:700}
-.sc-grid .sc-name{position:sticky;left:0;background:var(--card);text-align:left;padding:0 10px;min-width:84px;z-index:2;white-space:nowrap}
+.sc-grid .sc-name{position:sticky;left:0;background:var(--card);text-align:left;padding:0 10px;min-width:calc(84px * var(--fz-tbl));z-index:2;white-space:nowrap}
 .sc-grid tbody th{position:sticky;left:0;background:var(--card);text-align:left;padding:4px 10px;white-space:nowrap;font-weight:700;z-index:1}
-.sc-al{display:block;font-size:10px;font-weight:400;color:var(--muted);line-height:1.3}
+.sc-al{display:block;font-size:calc(10px * var(--fz));font-weight:400;color:var(--muted);line-height:1.3}
 .sc-c{cursor:pointer;position:relative;background:#fff;--sh-ot:inset 0 0 0 transparent;box-shadow:var(--sh-ot)}
 .sc-c.work{color:var(--black);font-weight:600}
 .sc-c.ot{--sh-ot:inset 0 -3px 0 #c98a2b;background:#fdf1dc}
 .sc-c.ot.we,.sc-c.ot.bd{background:#fdf1dc}
-.sc-ot{display:block;font-style:normal;font-size:9px;font-weight:700;line-height:1.2;color:#fff;background:#c98a2b;border-radius:3px;padding:0 3px;margin:1px auto 0;width:max-content}
+.sc-ot{display:block;font-style:normal;font-size:calc(9px * var(--fz));font-weight:700;line-height:1.2;color:#fff;background:#c98a2b;border-radius:3px;padding:0 3px;margin:1px auto 0;width:max-content}
 .sc-c.rest,.sc-c.off{color:var(--sc-off-ink);font-weight:600}
 .sc-c.leave{color:var(--sc-leave-ink);font-weight:600}
 .sc-c.we{background:var(--sc-we)}
@@ -60,43 +60,43 @@ button.sc-ckgo{background:none;border:0;padding:0;font:inherit;font-weight:700;c
 .sc-c.pin::after{content:"";position:absolute;top:3px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--black)}
 .sc-c.i-block{outline:2px solid var(--bad);outline-offset:-2px} .sc-c.i-warn{outline:2px solid #e8a33d;outline-offset:-2px}
 .sc-c.sel{outline:3px solid var(--black);outline-offset:-3px}
-.sc-bd{display:block;font-style:normal;font-size:9px;color:var(--sc-bd-ink,#2e7a4f);font-weight:700;line-height:1}
-.sc-grid .sc-offh{position:sticky;right:52px;z-index:2;border-left:1px solid var(--line);min-width:58px}
-.sc-grid .sc-off{position:sticky;right:52px;background:#faf8f6;border-left:1px solid var(--line);font-variant-numeric:tabular-nums;padding:2px 4px}
-.sc-grid .sc-hrh{position:sticky;right:0;z-index:2;width:52px;min-width:52px;max-width:52px;box-sizing:border-box}
-.sc-grid .sc-hr{position:sticky;right:0;width:52px;min-width:52px;max-width:52px;box-sizing:border-box;background:#faf8f6;font-variant-numeric:tabular-nums;padding:2px 4px;text-align:center}
-.sc-hr b{display:block;font-size:13px}
-.sc-legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:12px;color:var(--muted)} .sc-legend b{color:var(--ink,inherit)}
-.sc-off b{display:block;font-size:13px} .sc-off small{display:block;font-size:10px;color:var(--muted);white-space:nowrap}
-.sc-rev{width:64px;border:1px solid var(--line);border-radius:4px;padding:3px;font:inherit;font-size:11px;text-align:right}
+.sc-bd{display:block;font-style:normal;font-size:calc(9px * var(--fz));color:var(--sc-bd-ink,#2e7a4f);font-weight:700;line-height:1}
+.sc-grid .sc-offh{position:sticky;right:calc(52px * var(--fz-tbl));z-index:2;border-left:1px solid var(--line);min-width:calc(58px * var(--fz-tbl))}
+.sc-grid .sc-off{position:sticky;right:calc(52px * var(--fz-tbl));background:#faf8f6;border-left:1px solid var(--line);font-variant-numeric:tabular-nums;padding:2px 4px}
+.sc-grid .sc-hrh{position:sticky;right:0;z-index:2;width:calc(52px * var(--fz-tbl));min-width:calc(52px * var(--fz-tbl));max-width:calc(52px * var(--fz-tbl));box-sizing:border-box}
+.sc-grid .sc-hr{position:sticky;right:0;width:calc(52px * var(--fz-tbl));min-width:calc(52px * var(--fz-tbl));max-width:calc(52px * var(--fz-tbl));box-sizing:border-box;background:#faf8f6;font-variant-numeric:tabular-nums;padding:2px 4px;text-align:center}
+.sc-hr b{display:block;font-size:calc(13px * var(--fz))}
+.sc-legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:calc(12px * var(--fz));color:var(--muted)} .sc-legend b{color:var(--ink,inherit)}
+.sc-off b{display:block;font-size:calc(13px * var(--fz))} .sc-off small{display:block;font-size:calc(10px * var(--fz));color:var(--muted);white-space:nowrap}
+.sc-rev{width:64px;border:1px solid var(--line);border-radius:4px;padding:3px;font:inherit;font-size:calc(11px * var(--fz));text-align:right}
 .sc-ratio.low,.low{color:#b26a00;font-weight:700} .sc-ratio.good,.good{color:var(--ok)}
-.sc-dhr td{font-size:11px;color:var(--muted)} .sc-dhr td.we{background:var(--sc-we)}
-.sc-cnt td{font-size:11px;color:var(--muted)} .sc-cnt td.we{background:var(--sc-we)} .sc-cnt td.short{color:var(--bad);font-weight:700;background:#fdf0ee}
-.sc-stcnt td{font-size:11px;color:var(--muted)} .sc-stcnt td.we{background:var(--sc-we)} .sc-stcnt td.short{color:var(--bad);font-weight:700;background:#fdf0ee}
-.sc-sn{display:block;font-size:10px;font-weight:600;line-height:1.2;color:var(--muted)} .sc-sn.off{opacity:.55} .sc-sn.none{display:block;color:#8a6100;background:#fff0b3;border-radius:3px;margin:0 3px;font-weight:700}
+.sc-dhr td{font-size:calc(11px * var(--fz));color:var(--muted)} .sc-dhr td.we{background:var(--sc-we)}
+.sc-cnt td{font-size:calc(11px * var(--fz));color:var(--muted)} .sc-cnt td.we{background:var(--sc-we)} .sc-cnt td.short{color:var(--bad);font-weight:700;background:#fdf0ee}
+.sc-stcnt td{font-size:calc(11px * var(--fz));color:var(--muted)} .sc-stcnt td.we{background:var(--sc-we)} .sc-stcnt td.short{color:var(--bad);font-weight:700;background:#fdf0ee}
+.sc-sn{display:block;font-size:calc(10px * var(--fz));font-weight:600;line-height:1.2;color:var(--muted)} .sc-sn.off{opacity:.55} .sc-sn.none{display:block;color:#8a6100;background:#fff0b3;border-radius:3px;margin:0 3px;font-weight:700}
 .sc-dst{margin-left:6px}
 .sc-dv .sc-sn{font-weight:600}
 .sc-total{margin:10px 4px 0}
 /* 每天的午餐／晚餐備註（Eason 2026-10-26）：兩列放在日期下方、同仁上方，文字小、最多三行，滑過看全文 */
-.sc-noterow th{font-size:11px;color:var(--muted)} .sc-noterow:nth-child(2)>*{border-bottom:2px solid #d8d2cc}
-.sc-nt{cursor:pointer;font-size:10px;line-height:1.25;color:var(--black);vertical-align:top;padding:2px 2px!important;text-align:left!important;background:#fff}
+.sc-noterow th{font-size:calc(11px * var(--fz));color:var(--muted)} .sc-noterow:nth-child(2)>*{border-bottom:2px solid #d8d2cc}
+.sc-nt{cursor:pointer;font-size:calc(10px * var(--fz));line-height:1.25;color:var(--black);vertical-align:top;padding:2px 2px!important;text-align:left!important;background:#fff}
 .sc-nt.has{background:#fffaf0} .sc-nt.we{background:var(--sc-we)} .sc-nt.sel{outline:3px solid var(--black);outline-offset:-3px}
 
-.sc-ntx{width:52px;margin:0 auto;max-height:3.75em;overflow:hidden;word-break:break-all;white-space:normal}
-.sc-ntadd{display:block;text-align:center;color:#c9c2bb;font-size:13px}
+.sc-ntx{width:calc(52px * var(--fz-tbl));margin:0 auto;max-height:3.75em;overflow:hidden;word-break:break-all;white-space:normal}
+.sc-ntadd{display:block;text-align:center;color:#c9c2bb;font-size:calc(13px * var(--fz))}
 .sc-nt:hover .sc-ntadd{color:var(--black)}
-.sc-dnotes{display:grid;gap:4px;font-size:14px} .sc-dnote{display:flex;gap:8px} .sc-dnote b{flex:none;color:var(--muted);font-weight:600} .sc-dnote:not(.has) span{color:var(--muted)}
+.sc-dnotes{display:grid;gap:4px;font-size:calc(14px * var(--fz))} .sc-dnote{display:flex;gap:8px} .sc-dnote b{flex:none;color:var(--muted);font-weight:600} .sc-dnote:not(.has) span{color:var(--muted)}
 .sc-dnotes .btn{justify-self:start}
-.sc-nlabel{display:block;font-size:13px;color:var(--muted);margin-top:8px}
+.sc-nlabel{display:block;font-size:calc(13px * var(--fz));color:var(--muted);margin-top:8px}
 .sc-ncol{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-.sc-ncsw{min-width:44px;min-height:32px;padding:2px 10px;border:1px solid var(--line);border-radius:16px;background:var(--card);font-weight:700;font-size:13px;cursor:pointer}
+.sc-ncsw{min-width:44px;min-height:32px;padding:2px 10px;border:1px solid var(--line);border-radius:16px;background:var(--card);font-weight:700;font-size:calc(13px * var(--fz));cursor:pointer}
 .sc-ncsw.on{border-width:2px;border-color:currentColor;box-shadow:0 0 0 2px rgba(0,0,0,.06)}
 .sc-ncsw[data-c=""]{color:inherit}
 .sc-ntx{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 #scNoteEditor input{width:100%;max-width:420px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px}
 .sc-days{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
-.sc-daychip{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 8px;font:inherit;font-size:13px;min-width:52px;cursor:pointer}
-.sc-daychip small{display:block;color:var(--muted);font-size:11px}
+.sc-daychip{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 8px;font:inherit;font-size:calc(13px * var(--fz));min-width:52px;cursor:pointer}
+.sc-daychip small{display:block;color:var(--muted);font-size:calc(11px * var(--fz))}
 .sc-daychip.on{background:var(--black);color:#fff;border-color:var(--black)} .sc-daychip.on small{color:#ddd}
 .sc-daychip.warn{border-color:#e8a33d} .sc-daychip.we:not(.on){background:#fbeeec} .sc-daychip.we:not(.on) small{color:#c0392b}
 .sc-dlist{display:grid;gap:6px}
@@ -105,52 +105,52 @@ button.sc-ckgo{background:none;border:0;padding:0;font:inherit;font-weight:700;c
 .sc-drow.ot{background:#fdf1dc} .sc-drow .sc-ot{display:inline-block;margin:0 0 0 4px;vertical-align:1px} .sc-drow.bd{background:#e1f1e6} .sc-drow.pin-off{background:#f8ecc4} .sc-drow .sc-al{margin-top:2px}
 .sc-drow.i-block{border-color:var(--bad)} .sc-drow.i-warn{border-color:#e8a33d}
 .sc-dn{font-weight:700} .sc-dv{text-align:right;font-weight:700} .sc-dv small{display:block;font-weight:400;color:var(--muted)}
-.sc-dmsg{grid-column:1/-1;font-size:12px;color:var(--bad)}
+.sc-dmsg{grid-column:1/-1;font-size:calc(12px * var(--fz));color:var(--bad)}
 .sc-editor{position:sticky;bottom:12px;z-index:5;box-shadow:0 6px 24px rgba(0,0,0,.15);border:2px solid var(--black)}
 .sc-editor select{min-width:220px;max-width:100%}
-.sc-tbl{border-collapse:collapse;font-size:13px} .sc-tbl th,.sc-tbl td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:center}
+.sc-tbl{border-collapse:collapse;font-size:calc(13px * var(--fz))} .sc-tbl th,.sc-tbl td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:center}
 .sc-tbl input{width:56px}
 .sc-lbl{min-width:64px;font-weight:700}
 .sc-pins{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
-.sc-pin{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 2px;font:inherit;font-size:12px;cursor:pointer;min-height:58px}
+.sc-pin{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 2px;font:inherit;font-size:calc(12px * var(--fz));cursor:pointer;min-height:58px}
 .sc-pin small{display:block;color:var(--muted)} .sc-pin b{display:block;min-height:16px}
-@media (max-width:360px){.sc-pins{gap:4px}.sc-pin{padding:6px 0;white-space:nowrap}.sc-pin .m{display:block;font-size:10px;line-height:1.1}.sc-pin.no-m .m{display:none}}      /* 2026-10-26 手機巡檢：286 寬（管理系統嵌入框）四位數日期塞不下 */
+@media (max-width:360px){.sc-pins{gap:4px}.sc-pin{padding:6px 0;white-space:nowrap}.sc-pin .m{display:block;font-size:calc(10px * var(--fz));line-height:1.1}.sc-pin.no-m .m{display:none}}      /* 2026-10-26 手機巡檢：286 寬（管理系統嵌入框）四位數日期塞不下 */
 .sc-pin.on.k-off{background:#f1eeeb} .sc-pin.on.k-leave{background:#e8eef7;color:#3f6aa8} .sc-pin.on.k-work,.sc-pin.on.k-shift{background:#fff4d1}
-.sc-staff h3{margin:0 8px 0 0;font-size:16px}
+.sc-staff h3{margin:0 8px 0 0;font-size:calc(16px * var(--fz))}
 .sc-left{margin:12px 0}
-.sc-left>summary{cursor:pointer;font-weight:700;font-size:14px;color:var(--muted);padding:10px 12px;border:1px dashed var(--line);border-radius:10px;background:#fff}
+.sc-left>summary{cursor:pointer;font-weight:700;font-size:calc(14px * var(--fz));color:var(--muted);padding:10px 12px;border:1px dashed var(--line);border-radius:10px;background:#fff}
 .sc-left[open]>summary{margin-bottom:12px}
 .sc-segs{display:flex;flex-direction:column;gap:6px;margin-top:8px} .sc-seg{flex-wrap:wrap;gap:8px;align-items:center} .sc-seg label{display:flex;align-items:center;gap:4px;font-size:.9em} .sc-seg .g-break{width:72px} .sc-segn{min-width:3.5em}
 .sc-station .row{flex-wrap:wrap;gap:8px;align-items:center} .sc-station.off .st-name{color:var(--muted)} .sc-station .st-name{width:160px}
 @media (max-width:760px){
-  .sc-head .sc-period b{font-size:18px}
+  .sc-head .sc-period b{font-size:calc(18px * var(--fz))}
   .sc-editor{bottom:8px}
   .sc-editor select{min-width:0;flex:1}
 }
 .sc-printtitle,.sc-printrev{display:none}
 /* 央廚班表一期跨兩個月：每月 1 號那欄左邊粗線＋「12月」小標（2026-10-27 Eason 選 3A） */
 .sc-grid th.mb,.sc-grid td.mb{border-left:3px solid #1F4E8C}
-.sc-grid .sc-mlab{display:block;font-size:10px;font-weight:900;color:#1F4E8C;line-height:1.1}
-.sc-printtitle small{font-weight:400;font-size:12px;color:#555}
+.sc-grid .sc-mlab{display:block;font-size:calc(10px * var(--fz));font-weight:900;color:#1F4E8C;line-height:1.1}
+.sc-printtitle small{font-weight:400;font-size:calc(12px * var(--fz));color:#555}
 .sc-months{display:grid;gap:8px}
-.sc-month{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:14px}
+.sc-month{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:calc(14px * var(--fz))}
 .sc-month input{width:120px}
 .sc-sumlabel{font-weight:700;margin-right:4px}
 /* 總部自填排班（self.js）：月曆；央廚固定排班（fixed.js）：手改的格子加點 */
 .hq-calcard{padding:8px}
-.hq-cal{width:100%;border-collapse:separate;border-spacing:4px;table-layout:fixed}
-.hq-cal th{font-size:12px;color:var(--muted);font-weight:700;padding:2px 0} .hq-cal th.we{color:#c0392b}
+.hq-cal{--fz:var(--fz-tbl);width:100%;border-collapse:separate;border-spacing:4px;table-layout:fixed}
+.hq-cal th{font-size:calc(12px * var(--fz));color:var(--muted);font-weight:700;padding:2px 0} .hq-cal th.we{color:#c0392b}
 .hq-cal td{padding:0;vertical-align:top}
-.hq-day{display:flex;flex-direction:column;align-items:stretch;width:100%;min-height:58px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:3px 2px;font:inherit;font-size:11px;text-align:center;color:var(--black);box-sizing:border-box;overflow:hidden}
+.hq-day{display:flex;flex-direction:column;align-items:stretch;width:100%;min-height:58px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:3px 2px;font:inherit;font-size:calc(11px * var(--fz));text-align:center;color:var(--black);box-sizing:border-box;overflow:hidden}
 button.hq-day{cursor:pointer}
-.hq-day b{font-size:12px;font-variant-numeric:tabular-nums;text-align:left;padding-left:3px;color:var(--muted)}
-.hq-day .hq-v{font-weight:700;font-size:12px;word-break:break-all}
-.hq-day small{display:block;font-size:9px;color:#c0392b;line-height:1.2;white-space:normal;overflow-wrap:anywhere;word-break:break-all}      /* 假日名稱換行，不要被切成「開國紀」 */
+.hq-day b{font-size:calc(12px * var(--fz));font-variant-numeric:tabular-nums;text-align:left;padding-left:3px;color:var(--muted)}
+.hq-day .hq-v{font-weight:700;font-size:calc(12px * var(--fz));word-break:break-all}
+.hq-day small{display:block;font-size:calc(9px * var(--fz));color:#c0392b;line-height:1.2;white-space:normal;overflow-wrap:anywhere;word-break:break-all}      /* 假日名稱換行，不要被切成「開國紀」 */
 .hq-day.empty{background:#fdf6e8;border-style:dashed}
 .hq-day.rest .hq-v,.hq-day.off .hq-v{color:var(--sc-off-ink,#c0392b)} .hq-day.leave .hq-v{color:#3f6aa8}
 .hq-day.hol{background:#fbeeec} .hq-day.ot{background:#fdf1dc}
 .hq-day.pend{border-color:#e8a33d;box-shadow:inset 0 0 0 1px #e8a33d}
-.hq-day .hq-pend{display:block;font-style:normal;font-size:9px;color:#b26a00;line-height:1.2}
+.hq-day .hq-pend{display:block;font-style:normal;font-size:calc(9px * var(--fz));color:#b26a00;line-height:1.2}
 .hq-day.i-block{outline:2px solid var(--bad);outline-offset:-2px} .hq-day.i-warn{outline:2px solid #e8a33d;outline-offset:-2px}
 .hq-day.sel{outline:3px solid var(--black);outline-offset:-3px}
 .hq-na{background:transparent}
@@ -158,7 +158,7 @@ button.hq-day{cursor:pointer}
 .sc-drow.fx-row{cursor:default;grid-template-columns:1fr auto;align-items:center}
 .sc-drow.hq-stoff .sc-dn{color:var(--muted,#7a746b)}
 .sc-c.man::after{content:"・";position:absolute;top:0;right:2px;color:#c98a2b;font-weight:700}
-@media (max-width:520px){.hq-cal{border-spacing:2px}.hq-day{min-height:50px;font-size:10px}.hq-day .hq-v{font-size:11px}}
+@media (max-width:520px){.hq-cal{border-spacing:2px}.hq-day{min-height:50px;font-size:calc(10px * var(--fz))}.hq-day .hq-v{font-size:calc(11px * var(--fz))}}
 
 /* 匯出 PDF（瀏覽器列印）：只留標題與班表格子，橫式 A4 */
 @media print{
@@ -213,17 +213,17 @@ button.hq-day{cursor:pointer}
 
 /* 鎖定紀錄（2026-11-05） */
 .sc-ll-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 8px 0 12px; }
-.sc-ll-bar label { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.sc-ll-bar label { display: flex; align-items: center; gap: 6px; font-size: calc(14px * var(--fz)); }
 .sc-ll-bar select, .sc-ll-bar input { max-width: 100%; }
 .sc-ll-wrap { overflow-x: auto; }
-.sc-ll { width: 100%; border-collapse: collapse; font-size: 14px; }
+.sc-ll { width: 100%; border-collapse: collapse; font-size: calc(14px * var(--fz)); }
 .sc-ll th, .sc-ll td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e5e5e5; white-space: nowrap; }
 .sc-ll td:last-child { white-space: normal; }
 .sc-ll th { font-weight: 600; color: #555; }
-.sc-ll-act { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 13px; }
+.sc-ll-act { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: calc(13px * var(--fz)); }
 .sc-ll-act.lock { background: #e3f1e6; color: #1e6b33; }
 .sc-ll-act.unlock { background: #fdecd9; color: #9a4b00; }
-@media (max-width: 480px) { .sc-ll { font-size: 13px; } .sc-ll th, .sc-ll td { padding: 4px 6px; line-height: 1.35; } }
+@media (max-width: 480px) { .sc-ll { font-size: calc(13px * var(--fz)); } .sc-ll th, .sc-ll td { padding: 4px 6px; line-height: 1.35; } }
 
 /* 一天兩個班別（2026-11-07）：格子「A＋C」字小一點、編輯框的「＋第二班」 */
 .sc-c.two, .hq-day.two .hq-v { font-size: .82em; letter-spacing: -.02em; white-space: nowrap; }
@@ -254,19 +254,19 @@ button.hq-day{cursor:pointer}
 /* 排班匯入 Excel（2026-11-10）：預覽視窗。表格可以左右捲，第一欄姓名固定；顏色：新寫入淡綠、改掉現有淡黃、不會匯入淡紅 */
 .modal.sc-imp { max-width: min(1100px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; display: grid; gap: 10px; }
 .sc-imphead { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
-.sc-impfile { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.sc-impsheet { font-size: 13px; }
+.sc-impfile { color: var(--muted); font-size: calc(13px * var(--fz)); overflow-wrap: anywhere; }
+.sc-impsheet { font-size: calc(13px * var(--fz)); }
 .sc-impsum { display: flex; flex-wrap: wrap; gap: 6px; }
-.sc-impchip { border-radius: 999px; padding: 2px 10px; font-size: 12.5px; background: #eef0ef; }
+.sc-impchip { border-radius: 999px; padding: 2px 10px; font-size: calc(12.5px * var(--fz)); background: #eef0ef; }
 .sc-impchip.ok { background: #e1f1e6; color: #1f6b3a; }
 .sc-impchip.chg { background: #fbf1d2; color: #8a6400; }
 .sc-impchip.bad { background: #fbe5e2; color: #b3362b; }
 .sc-imptbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; max-height: 50vh; }
-.sc-imptbl table { border-collapse: collapse; font-size: 12px; min-width: max-content; }
+.sc-imptbl table { border-collapse: collapse; font-size: calc(12px * var(--fz)); min-width: max-content; }
 .sc-imptbl th, .sc-imptbl td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; min-width: 34px; }
 .sc-imptbl thead th { position: sticky; top: 0; background: var(--card, #fff); z-index: 1; font-weight: 500; }
-.sc-imptbl th small { display: block; color: var(--muted); font-size: 10.5px; }
-.sc-imptbl td small { display: block; font-size: 10px; color: var(--muted); }
+.sc-imptbl th small { display: block; color: var(--muted); font-size: calc(10.5px * var(--fz)); }
+.sc-imptbl td small { display: block; font-size: calc(10px * var(--fz)); color: var(--muted); }
 .sc-imptbl .nm { position: sticky; left: 0; background: var(--card, #fff); text-align: left; z-index: 2; }
 .sc-imptbl td.new { background: #e9f5ec; }
 .sc-imptbl td.chg { background: #fbf1d2; }
@@ -274,16 +274,16 @@ button.hq-day{cursor:pointer}
 .sc-imptbl td.skip, .sc-imptbl td.keep { color: var(--muted); }
 .sc-imptbl td.past{color:#a8a29a;background:#f4f2ee}      /* 匯入預覽：今天和之前不套用（排班 2026-12-03） */
 .sc-impfixes { display: grid; gap: 6px; }
-.sc-impfix { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; border-top: 1px dashed var(--line); padding-top: 6px; font-size: 13.5px; }
+.sc-impfix { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; border-top: 1px dashed var(--line); padding-top: 6px; font-size: calc(13.5px * var(--fz)); }
 .sc-impfix select { max-width: 220px; }
-.sc-impnotes { margin: 0; padding-left: 18px; font-size: 13px; display: grid; gap: 2px; max-height: 160px; overflow-y: auto; }
+.sc-impnotes { margin: 0; padding-left: 18px; font-size: calc(13px * var(--fz)); display: grid; gap: 2px; max-height: 160px; overflow-y: auto; }
 .sc-impnotes .warn { color: #8a6400; }
 .sc-impnotes .bad { color: #b3362b; }
 .sc-impacts { gap: 8px; }
 @media (max-width: 520px) { .sc-impfix { grid-template-columns: minmax(0, 1fr); } .sc-impfix select { max-width: 100%; } }
 /* 正職／計時勾選（2026-11-13，央廚固定班別、總部部屬班表） */
 .sc-kinds { display: inline-flex; gap: 10px; align-items: center; white-space: nowrap; }
-.sc-kind { display: inline-flex; gap: 4px; align-items: center; font-size: 14px; cursor: pointer; }
+.sc-kind { display: inline-flex; gap: 4px; align-items: center; font-size: calc(14px * var(--fz)); cursor: pointer; }
 .sc-kind input { width: 18px; height: 18px; margin: 0; }
 .save-fail{outline:2px solid #c0392b;outline-offset:-2px}
 /* 樂觀更新：格子先畫好、還沒存回來（排班批次 2・B1）——淡一點＋虛線框，回來就恢復 */

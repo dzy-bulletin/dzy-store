@@ -12,7 +12,7 @@ body.embed{
   --bg:var(--dzy-bg); --card:var(--dzy-card); --line:var(--dzy-line); --muted:var(--dzy-muted); --head:var(--dzy-bg);
   --ok:var(--dzy-ok); --bad:var(--dzy-danger); --gold:var(--dzy-warn); --brand:var(--dzy-brand); --brand-ink:#fff;
   --font:var(--dzy-font);
-  font-size:15px; color:var(--dzy-ink); background:var(--dzy-bg);
+  font-size:calc(15px * var(--fz)); color:var(--dzy-ink); background:var(--dzy-bg);
 }
 body.embed main{padding-top:16px}
 /* 卡片：管理系統 .card＝白底、1px 框、圓角 10px、淡陰影 */
@@ -23,7 +23,7 @@ body.embed .btn.sm{min-height:34px;padding:6px 12px;border-radius:8px}
 body.embed .btn.ghost{background:var(--dzy-card);color:var(--dzy-ink);border:1px solid var(--dzy-line)}
 body.embed .btn.ghost:hover{background:var(--dzy-bg)}
 /* 輸入框：高 44px、圓角 6px、選到時紅框＋淡紅光暈 */
-body.embed input:not([type=checkbox]):not([type=radio]):not([type=color]), body.embed select, body.embed textarea{min-height:44px;border-color:var(--dzy-line);border-radius:var(--dzy-radius-sm);font-size:15px}
+body.embed input:not([type=checkbox]):not([type=radio]):not([type=color]), body.embed select, body.embed textarea{min-height:44px;border-color:var(--dzy-line);border-radius:var(--dzy-radius-sm);font-size:calc(15px * var(--fz))}
 body.embed input:focus, body.embed select:focus, body.embed textarea:focus{outline:0;border-color:var(--dzy-brand);box-shadow:0 0 0 3px var(--dzy-brand-light)}
 /* 表格表頭：管理系統底色＋次要字 */
 body.embed th{background:var(--dzy-bg);color:var(--dzy-muted)}

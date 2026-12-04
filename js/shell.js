@@ -1,4 +1,5 @@
 import { MOCK, EMBED, EMBED_ORIGIN, DZY_ORIGIN, DZY_LOGIN_URL, ONLY } from './config.js';
+import { parseFz, fzFromSearch, applyFz, syncFzToUrl } from './fz.js';
 // 管理系統考勤管理（出勤核定統一後的去處，2026-10-24 總審：網址改用 config 常數，不寫死）
 const ATT_URL = DZY_ORIGIN + '/#/attendance';
 // 已搬到管理系統的功能（舊網址與一般模式的側邊欄用；2026-10-24，duty＝spec §17.3、schedule＝hr-move-spec §3）
@@ -422,10 +423,14 @@ function installEmbed() {
   document.body.classList.add('embed');
   if (ONLY) document.body.classList.add('embed-only', `embed-${ONLY}`);   // 考勤管理／排班管理：不顯示功能列
   if (/(?:^|[?&])ui=new(?:&|#|$)/.test(location.search)) document.body.classList.add('ui-new');   // 管理系統新外觀（2026-11-16，css/ui-new-dzy.css）
+  applyFz(document.body, fzFromSearch(location.search));   // 字體大小（2026-12-04，js/fz.js）：開頁時網址帶 fz=1／2／3，沒帶或不合法＝1；只有嵌入時才會走到這裡
   window.addEventListener('message', e => {
     if (e.origin !== EMBED_ORIGIN || e.source !== window.parent) return;
     const m = e.data;
-    if (!m || typeof m !== 'object' || m.v !== 1) return;
+    if (!m || typeof m !== 'object') return;
+    // 管理系統改了字體大小：{type:'dzy-fz', fz:1|2|3}（約定不帶 v；帶 v:1 也收）。即時換、不重新整理；網址的 fz= 跟著改，之後整頁重載不會跳回舊的
+    if (m.type === 'dzy-fz' && (m.v === undefined || m.v === 1)) { syncFzToUrl(location, history, applyFz(document.body, parseFz(m.fz))); return; }
+    if (m.v !== 1) return;
     if (m.type === 'dzy-store-sso' && typeof m.ticket === 'string' && TICKET_RE.test(m.ticket)) runTicket(m.ticket, true);
     else if (m.type === 'dzy-store-logout') embedLogout();
     else if (m.type === 'dzy-store-tabs') document.body.classList.add('embed-tabs');
