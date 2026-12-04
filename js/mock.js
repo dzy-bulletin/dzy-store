@@ -222,6 +222,10 @@ function route(method, p, q, b, token) {
       (w.__dutyStuckSeen = w.__dutyStuckSeen || []).push({ a: m[2], emp: (b && b.emp_id) || '', at: Date.now() });
       return new Promise((res) => setTimeout(() => res(Object.assign(fail('CONFLICT', '這位同仁上一筆還在送往打卡系統，暫時不能動這位同仁，可先處理其他人'), { reason: 'duty_stuck' })), 100));
     }
+    if (m[1] === 'duty' && m[2] === 'mgr_approve_check' && Array.isArray(window.__dutyRecent)) {      // e2e（2026-12-04 核定前檢查不等副本，mod_duty_nowait）：window.__dutyRecent＝[員編]：這幾位的檢查結果標 recent_change（同伺服器 DUTY_CHECK_NOWAIT）；記每次檢查問了誰
+      const w = window; (w.__dutyCheckSeen = w.__dutyCheckSeen || []).push(((b && b.items) || []).map((x) => String(x && x.emp_id)));
+      return Promise.resolve(duty(m[2], mx, s, b)).then((x) => { if (x && x.ok && x.data && Array.isArray(x.data.results)) x.data.results.forEach((r) => { if (r && w.__dutyRecent.includes(String(r.emp_id))) r.recent_change = true; }); return x; });
+    }
     if (m[1] === 'duty' && m[2] === 'mgr_approve' && window.__dutyDelay) {      // e2e：核定拖慢，並記同時進行的最大請求數（驗一鍵核定循序、不併發）
       const w = window; w.__dutyInflight = (w.__dutyInflight || 0) + 1; w.__dutyMax = Math.max(w.__dutyMax || 0, w.__dutyInflight);
       return new Promise(res => setTimeout(() => { try { res(duty(m[2], mx, s, b)); } finally { w.__dutyInflight--; } }, w.__dutyDelay));

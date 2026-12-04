@@ -6,6 +6,7 @@ import { getSession } from '../../js/auth.js';
 import { reqDecidable } from './quick-calc.js';
 import { viewCanWrite } from './calc.js';
 import { makeSyncGate, SYNC_WAIT_MSG } from './sync-wait.js';      // 核定「資料更新中」自動等待（2026-11-21）
+import { isRecent } from './check-nowait.js';      // 核定前檢查不等副本（2026-12-04）：標「剛有異動」的結果不記住
 
 const FLAG = 'dzystore_dutyok';
 // 管理者（2026-10-11 Eason：看得到所有門市、也能代核）：asStore＝正在看的門市代號，每次呼叫自動帶上；stores＝各店總覽讀到的門市清單。
@@ -213,6 +214,7 @@ export function checkOnce(date, store, items) {
   }
   return Promise.all(keys.map(k => checkMemo.get(k).p)).then(list => {
     if (list.some(x => x === undefined)) { keys.forEach(k => { const v = checkMemo.get(k); if (v) v.p.then(x => { if (x === undefined) checkMemo.delete(k); }); }); return null; }      // 讀不到：不記住，下次再問
+    keys.forEach((k, i) => { if (isRecent(list[i])) checkMemo.delete(k); });      // 伺服器說「剛有異動、用現有資料先判」的人不記住：下一次一定重問（伺服器開關關著不會有）
     return list.filter(Boolean);
   });
 }

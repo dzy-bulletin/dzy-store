@@ -14,6 +14,7 @@ import { canBg, watchJob, refreshJobs, rejectBar } from './bg.js';
 import { mirrorLine, mirrorFlags } from './mirror-line.js';      // 「資料更新於」那一行＋只讀 mini 的過期黃條（第 1 階段）
 import { corePeriods, OVER_BLOCK_MIN, otSuggestText, cardDiffs, cardLabel, cardReasonText } from './core-calc.js';
 import { MOCK } from '../../js/config.js';
+import { isRecent, RECENT_TEXT } from './check-nowait.js';      // 核定前檢查不等副本（2026-12-04）：剛有異動的人卡片多一行提示
 import { capLockMark } from './cap-note.js';      // 系統鎖卡標示（2026-11-23）
 import { otBoxEl } from './ot-text.js';
 import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz
@@ -559,6 +560,7 @@ export function renderQuick(ctx) {
         pairs.forEach(([p, it, core]) => {
           const r = rs.find((x) => x.emp_id === String(it.emp_id));
           if (!r) return;
+          if (isRecent(r)) U(p.key).recent = true; else if (U(p.key).recent) U(p.key).recent = false;      // 剛有異動（伺服器沒等資料更新就先判）：卡片標一行；伺服器開關關著＝永遠不會設
           if (r.error === 'pay_locked') { U(p.key).locked = String(r.message || '這個月薪資已鎖定，請先到薪資頁解鎖這個月'); return; }      // 薪資鎖月：不是缺單，不列「要補齊」
           const pay = Object.assign({}, it); delete pay.emp_id;
           // 打卡超出班表＋加班單合計達 30 分鐘（2026-11-14 Eason 選 B）：不放進核定通過，到完整頁補加班單或主管自己調確認
@@ -603,6 +605,7 @@ export function renderQuick(ctx) {
     if (it.date !== st.date) return;
     st.fineEls.delete(key);      // 細調卡片照新的單重建
     const u = U(key); u.pass = null; u.cards = null; u.need = ''; u.needMgr = ''; u.ft8 = null; u.needRest = ''; u.mismatch = '';
+    if (u.recent) u.recent = false;      // 剛有異動的提示跟著這次重新檢查的結果
     recompute();
     if (st.checking) { (st.ckAgain || (st.ckAgain = new Set())).add(key); return; }
     if (Q.checkTargets(st.people).some((p) => p.key === key)) startCheck(st.tok, new Set([key]));
@@ -1073,6 +1076,7 @@ export function renderQuick(ctx) {
     if (!text) return null;
     return [h('span', 'dq-lb', label), h('span', cls || '', text)];
   }
+  const recentShown = (p) => !!U(p.key).recent && (p.status === 'ok' || p.status === 'abnormal');      // 已核定、只能看的人不標
   function cardEl(p) {
     const u = U(p.key);
     const c = h('div', 'dq-card' + (p.status === 'blocked' ? ' blocked' : ''), null, { 'data-key': p.key });
@@ -1090,6 +1094,7 @@ export function renderQuick(ctx) {
     [line(adv ? '建議' : waitLb || /^(打卡跟核定差|班表 [\d.]+ 小時，超過)/.test(p.note || '') ? '提醒' : '申請', noteTxt), line('比對', p.chk, 'dq-chk')].forEach((x) => { if (x) grid.append(...x); });
     if (adv && grid.firstChild) { grid.classList.add('adv'); timeChips(grid.childNodes[1]); }      // 建議補單：底色框＋時段做成小標籤，一眼看得出要補哪幾段（2026-11-16 Eason：更有質感、好辨識）
     if (grid.childNodes.length) c.append(grid);
+    if (recentShown(p)) c.append(h('div', 'dq-recent', RECENT_TEXT, { role: 'note' }));
     if (Q.overText(p)) c.append(h('div', 'du-total-over dq-over', Q.overText(p)));      // 超過單日 10 小時：紅字、不擋（2026-11-15）
     // 還沒核定、有待審單（2026-11-18 第 7、8 題）：標「有待審單：先審單再核定」，卡片直接列待審單給核准／退回（同「其他申請」那列），審完自動重新分類。
     //   按鈕已經有那張單的退回（申請和打卡對不上＝只給退回）就不重複列
@@ -1257,6 +1262,7 @@ export function renderQuick(ctx) {
     c.append(top);
     const tl = tlFor(p); if (tl) c.append(tl);
     if (manual) return manualBody(c, p);
+    if (recentShown(p)) c.append(h('div', 'dq-recent', RECENT_TEXT, { role: 'note' }));
     if (p.status === 'ok' && p.ft8Pass) c.append(h('div', 'dq-ft8pass', p.ft8Pass));
     if (p.kzMarked && p.note) c.append(h('div', 'dq-kznote', p.note));      // 已認定曠職（句 14）      // 這家自己不滿 8、打卡系統檢查通過（2026-11-25 第 4 題）；其他人這張卡照舊、不多這一行
     const row = h('div', 'dq-acts two');

@@ -23,6 +23,7 @@ import { ssoSwitch, setSession, toSession } from '../../js/auth.js';
 import { renderQuick, backBar, e2eNoCore, isMock } from './quick.js';
 import { canBg, watchJob, refreshJobs, rejectBar } from './bg.js';
 import { mirrorLine, mirrorFlags } from './mirror-line.js';      // 「資料更新於」那一行＋只讀 mini 的過期黃條（第 1 階段）
+import { isRecent, RECENT_TEXT } from './check-nowait.js';      // 核定前檢查不等副本（2026-12-04）：剛有異動的人卡片多一行提示
 
 // 2026-11-15 考勤核定合成一頁時間軸（docs/duty-timeline/）：所有人都用新頁（quick.js）；舊的完整頁只留系統管理員從新頁最下面切回，
 // 到 FULL_UNTIL 為止當緊急備用（Eason 定 14 天），之後連程式一起刪。卡片的編輯（buildCard）搬進新頁的「細調」，所以這支檔留著。
@@ -1237,8 +1238,11 @@ function buildCard(emp, date, bopt) {
     }
     card.dispatchEvent(new CustomEvent('emp-checked', { bubbles: true }));
   };
-  card.__setCheck = res => { setCheckInner(res); syncLabel(); };      // single：結果畫完再把送出鈕文字照目前時數、狀態校正一次（完整頁 syncLabel 是空的）
+  let recentEl = null;      // 剛有異動的提示（伺服器標了才建；開關關著永遠不建）
+  const recentMark = res => { if (isRecent(res)) { if (!recentEl) { recentEl = h('div', 'du-recent', RECENT_TEXT, { role: 'note' }); preBox.after(recentEl); } recentEl.hidden = false; } else if (recentEl) recentEl.hidden = true; };
+  card.__setCheck = res => { setCheckInner(res); syncLabel(); recentMark(res); };      // single：結果畫完再把送出鈕文字照目前時數、狀態校正一次（完整頁 syncLabel 是空的）
   diffIn.addEventListener('input', () => queueCheck());
+  card.addEventListener('emp-approved', () => { if (recentEl) recentEl.hidden = true; });      // 送出成功：剛有異動的提示收掉
   card.addEventListener('emp-approved', () => { preBox.hidden = true; submit.classList.remove('du-submit-warn'); verdict.hidden = true; setEdit(true); });
   /* 超過幾天同仁自己補不了單、才給代開（同打卡端 Requests.gs reqPastLimit_，2026-11-14 Eason）：
      請假／加班／出差／忘打卡都是 4 天（忘打卡 2026-11-14 由 7 改 4）；11/28 以前 11 月的日子同仁都能自己補，不出現代開（打卡端會再判，沒到期限回「請同仁自己申請」）。 */
