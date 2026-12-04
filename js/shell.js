@@ -556,7 +556,7 @@ async function refreshMe() {
   try {
     const d = await api('GET', '/me');
     const cur = getSession();
-    if (cur && cur.token === s.token) setSession({ ...cur, name: d.name || cur.name, brand: d.brand || cur.brand, features: d.features || [], canVoid: !!d.canVoid, isManager: !!d.isManager, scheduleAdmin: !!d.scheduleAdmin, dutyUnlocked: !!d.dutyUnlocked, dutyManager: d.dutyManager !== false, dutyHours: d.dutyHours !== false, stores: d.stores || cur.stores, attStores: d.attStores || [], dutyView: d.dutyView || null, ...schedPart(d), dutyDirector: d.dutyDirector === true ? true : undefined });      // dutyDirector：總監代開（2026-12-01），不是總監＝undefined（存進 sessionStorage 時自然掉）
+    if (cur && cur.token === s.token) setSession({ ...cur, name: d.name || cur.name, brand: d.brand || cur.brand, features: d.features || [], canVoid: !!d.canVoid, isManager: !!d.isManager, scheduleAdmin: !!d.scheduleAdmin, dutyUnlocked: !!d.dutyUnlocked, dutyManager: d.dutyManager !== false, dutyHours: d.dutyHours !== false, stores: d.stores || cur.stores, attStores: d.attStores || [], dutyView: d.dutyView || null, ...schedPart(d), dutyDirector: d.dutyDirector === true ? true : undefined, dutyUx4: d.dutyUx4 && typeof d.dutyUx4 === 'object' ? d.dutyUx4 : undefined });      // dutyUx4：考勤第 4 批前端開關（2026-12-02，modules/duty/ux4.js），沒有＝undefined＝照現行      // dutyDirector：總監代開（2026-12-01），不是總監＝undefined（存進 sessionStorage 時自然掉）
   } catch (e) { /* 登入失效 api 已處理；連不上就先沿用舊的 */ }
 }
 

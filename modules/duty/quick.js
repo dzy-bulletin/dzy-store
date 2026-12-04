@@ -17,6 +17,7 @@ import { MOCK } from '../../js/config.js';
 import { capLockMark } from './cap-note.js';      // 系統鎖卡標示（2026-11-23）
 import { otBoxEl } from './ot-text.js';
 import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz
+import { reasonDefault, relaxNote, fillReasonDefault } from './ux4.js';      // 考勤第 4 批（2026-12-02）：A03 原因預設、A01 先放行的那句
 import { confirmBox } from '../../js/ui.js';      // 審單出勤試算（2026-11-25，伺服器開關開著才有 ot_check）
 
 // 總開關：改成 false、重新發布網站，手機也回到舊畫面（不必動別的）
@@ -566,11 +567,12 @@ export function renderQuick(ctx) {
             if (p.status === 'ok') Object.assign(U(p.key), { failed: '還不能核定：' + t, failedDiff: false, pre: true }); else Object.assign(U(p.key), { need: t });
             return;
           }
-          if (r.ok) { Object.assign(U(p.key), { pass: { payload: pay, hours: r.approved_hours, notes: core ? core.notes : [] }, cards: null }); return; }
+          const rn = relaxNote(r);      // 考勤第 4 批 A01：打卡系統說單據不符先放行的，卡片寫一句（沒有＝空字串、不加）
+          if (r.ok) { Object.assign(U(p.key), { pass: { payload: pay, hours: r.approved_hours, notes: (core ? core.notes : []).concat(rn ? [rn] : []) }, cards: null }); return; }
           // 每張卡跟核定差超過 30 分（2026-11-16 Eason）：單都齊了，只差每張卡選原因 → 列「要選原因」，選完就核定
           if (r.error === 'need_diff_reason') {
             const cards = Array.isArray(r.cards) && r.cards.length ? r.cards : cardDiffs(emp0(p).segments, it.periods);
-            Object.assign(U(p.key), { pass: { payload: pay, hours: core ? core.hours : p.hours, notes: core ? core.notes : [] }, cards });
+            Object.assign(U(p.key), { pass: { payload: pay, hours: core ? core.hours : p.hours, notes: (core ? core.notes : []).concat(rn ? [rn] : []) }, cards });
             return;
           }
           const probs = Array.isArray(r.probs) ? r.probs : [];
@@ -1109,6 +1111,7 @@ export function renderQuick(ctx) {
       const box = h('div', 'dq-cardask');
       box.append(h('div', 'dq-ask', '打卡跟核定差超過 30 分鐘，每張卡選一個原因（會留在核定紀錄）'));
       const picks = u.picks || (u.picks = {});
+      fillReasonDefault(picks, askCards.length, reasonDefault(), (i) => !!u['other' + i]);      // 考勤第 4 批 A03：原因先帶最常用的那個（還沒選、也不是「其他」的卡才帶；主管可以改）
       askCards.forEach((cd, i) => {
         const row = h('div', 'dq-cardrow');
         row.append(h('div', 'dq-cardlab', cardLabel(cd)));

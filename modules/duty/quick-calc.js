@@ -10,7 +10,7 @@ import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺�
 export const OK_MAX_H = 8;           // 一鍵核定的班表時數上限（Eason 定案）
 export const DIFF_MIN = 30;          // 核定和打卡差達這個分鐘數，伺服器要原因（規則 4）
 export const PROXY_AFTER_DAYS = 4;   // 超過 4 天同仁自己補不了單，才給主管代開（同 approve.js；2026-11-14 忘打卡由 7 改 4，11/28 以前 11 月的日子不限）
-export const REASONS = ['臨時調班', '主管同意', '打卡機問題'];
+export const REASONS = ['配合營運調整上下班時間', '臨時調班', '主管同意', '打卡機問題'];
 // 總監層級代開不受 4 天限制（2026-12-01 Eason「都照推薦」）：classify 的 inp.director＝true（quick.js 依 session.dutyDirector）才用這兩句
 export const DIR_TEXT = {
   miss: '你是總監層級，可以幫同仁開單（不受 ' + PROXY_AFTER_DAYS + ' 天限制）；開的單要由另一位總監層級主管或系統管理員核准',

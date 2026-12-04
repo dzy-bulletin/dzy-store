@@ -17,6 +17,7 @@ import { planFlags, REASONS, pendSplit, planOtText } from './quick-calc.js';
 import { leaveIncrements, leaveShort } from './leave-batch.js';
 import * as UX from './ux-b1.js';      // 考勤第 1 批（2026-12-02）：額度看副本、確認框改頁內提示、版本被退的重新載入（另起一行）
 import { pendingFor } from './pend-gate.js';
+import { reasonDefault, fillReasonDefault } from './ux4.js';      // 考勤第 4 批 A03（2026-12-02）
 import { capLockMark, capUnmatched } from './cap-note.js';      // 系統鎖卡標示（2026-11-23）
 import { ssoSwitch, setSession, toSession } from '../../js/auth.js';
 import { renderQuick, backBar, e2eNoCore, isMock } from './quick.js';
@@ -925,7 +926,7 @@ function buildCard(emp, date, bopt) {
     sn.rows.forEach(x => periodRows.append(periodRow(x, refresh)));
     setLeaveLines(sn.leaves);      // 內部會 refresh（重算時數、重新檢查）
     lateIn.value = sn.late; diffIn.value = sn.diff; diffBox.hidden = !sn.diff;
-    card.__cardPicks = {}; card.__notCount = ''; card.__ncWrote = '';
+    card.__cardPicks = {}; card.__cardOther = {}; card.__rdPre = null; card.__notCount = ''; card.__ncWrote = '';
     dupInit.forEach((v, i) => { dupPicks[i] = v; }); dupPaints.forEach(f => f());
     result.hidden = true; result.textContent = '';
     refresh();
@@ -1055,6 +1056,23 @@ function buildCard(emp, date, bopt) {
     return p.text;
   };
   const DOC_RULES = p => (p.rule === 'ot_hours' && /要有加班單/.test(p.text)) || p.rule === 'miss' || /^ft8/.test(p.rule) || p.rule === 'over_credit';
+  // 每張卡的「差超過 30 分」原因：寫進原因欄（diff_reason）。always＝沒選全也重新檢查（通過畫面上改原因用：清空／選「其他」要立刻退回「要選原因」，不能留著綠燈）
+  const reasonPut = (cards, picks, always) => () => { const all = cards.every((x, j) => picks[j]); diffIn.value = all ? cardReasonText(cards, cards.map((x, j) => picks[j])) : ''; if (all || always) diffIn.dispatchEvent(new Event('input')); };
+  const reasonRow = (cd, i, picks, touched, put) => {
+    const row = h('div', 'du-cardrow');
+    const sel = h('select', 'du-card-sel', null, { 'aria-label': cardLabel(cd) + ' 的原因' });
+    ['', ...REASONS, '其他'].forEach(t => sel.append(h('option', null, t || '選原因', { value: t })));
+    const other = h('input', 'du-card-other', null, { type: 'text', maxlength: '40', placeholder: '原因（必填）', 'aria-label': cardLabel(cd) + ' 的其他原因' });
+    const cur = picks[i] || '', oth = card.__cardOther || (card.__cardOther = {});
+    if (REASONS.includes(cur)) sel.value = cur; else if (cur) { sel.value = '其他'; other.value = cur; }
+    else if (oth[i] && reasonDefault()) sel.value = '其他';      // 預設原因開著：選了「其他」還沒打字，重畫不能退回「選原因」（通過畫面上改原因會走到這裡）
+    other.hidden = sel.value !== '其他';
+    sel.onchange = () => { touched[i] = true; oth[i] = sel.value === '其他'; other.hidden = sel.value !== '其他'; picks[i] = sel.value === '其他' ? other.value.trim() : sel.value; put(); };
+    other.oninput = () => { touched[i] = true; };      // 考勤第 4 批 A03：開始打字就算動過
+    other.onchange = () => { touched[i] = true; picks[i] = other.value.trim(); put(); };
+    row.append(h('span', 'du-cardlab', cardLabel(cd)), sel, other);
+    return row;
+  };
   const setCheckInner = res => {
     card.__check = res && typeof res === 'object' && typeof res.ok === 'boolean' && res.error !== 'unknown_action' ? res : null;
     ft8Ck = card.__pending ? card.__check : null; ft8Draw(C.sumPeriods(readRows()).total);      // 「正職上班日」那一行跟著這次的結果換（2026-11-25）
@@ -1128,6 +1146,16 @@ function buildCard(emp, date, bopt) {
       verdict.className = 'du-verdict ok';
       verdict.append(h('div', 'du-verdict-t', (single ? '✓ 檢查通過：' : '✓ 核定通過：') + (ps || '整天請假') + '＝' + ck.approved_hours + ' 小時'));      // single：這一行不再是按鈕，改叫「檢查通過」
       C.crossNotes(emp, pr && !editOpen ? pr.notes : [], ck.approved_hours).forEach(n => verdict.append(h('div', 'du-verdict-n', n)));   // 跨店加班歸屬提醒（2026-11-18）
+      // 考勤第 4 批 A03（2026-12-03 主管：「預設帶最常用的原因，主管確認一下即可」）：這張卡的原因是系統預填過的，通過畫面上就看得到、一步能改；不改就照舊一按核定送出。
+      //   主管改選別的之後這一行還在（顯示他選的值、可再改，提示句換成「差超過 30 分鐘的原因：」）；清空或選「其他」沒打字＝原因欄空了，照舊退回「要選原因」
+      const rdp = card.__rdPre, rdPicks = card.__cardPicks || {};
+      if (rdp && diffIn.value && rdp.cards.every((x, j) => rdPicks[j]) && diffIn.value === cardReasonText(rdp.cards, rdp.cards.map((x, j) => rdPicks[j]))) {
+        const rdTouched = card.__cardTouched || (card.__cardTouched = {}), rdBox = h('div', 'du-cardask du-rdpre');
+        rdBox.append(h('div', 'du-verdict-n', rdp.cards.every((x, j) => !rdTouched[j]) ? '差超過 30 分鐘的原因已先填好，不用改就直接核定；要改請直接選。' : '差超過 30 分鐘的原因：'));
+        const rdPut = reasonPut(rdp.cards, rdPicks, true);
+        rdp.cards.forEach((cd, i) => rdBox.append(reasonRow(cd, i, rdPicks, rdTouched, rdPut)));
+        verdict.append(rdBox);
+      }
       // 上午整段沒到改算遲到（2026-11-26 第 10 題逐句表第 1 句，只有主管看得到）：沒填遲到分鐘、打卡系統回的狀態真的記了遲到（沒有「第一段上班無打卡」）才寫
       const llNote = String(lateIn.value || '').trim() === '' && (typeof ck.status_text !== 'string' || (/遲到\d+分/.test(ck.status_text) && !/第一段上班無打卡/.test(ck.status_text)))
         ? lateLeadNote(rowsNow, C.segsWithDupPicks(emp.segments, dupGroups, dupPicks), br, card.__dayReqs || [], date) : '';
@@ -1151,21 +1179,15 @@ function buildCard(emp, date, bopt) {
       verdict.append(h('div', 'du-verdict-t', '打卡跟核定差超過 30 分鐘，每張卡選一個原因' + (ps ? '（核定 ' + ps + '）' : '')));
       const box = h('div', 'du-cardask');
       const picks = card.__cardPicks || (card.__cardPicks = {});
-      const put = () => { const all = cards.every((x, j) => picks[j]); diffIn.value = all ? cardReasonText(cards, cards.map((x, j) => picks[j])) : ''; if (all) diffIn.dispatchEvent(new Event('input')); };
-      cards.forEach((cd, i) => {
-        const row = h('div', 'du-cardrow');
-        const sel = h('select', 'du-card-sel', null, { 'aria-label': cardLabel(cd) + ' 的原因' });
-        ['', ...REASONS, '其他'].forEach(t => sel.append(h('option', null, t || '選原因', { value: t })));
-        const other = h('input', 'du-card-other', null, { type: 'text', maxlength: '40', placeholder: '原因（必填）', 'aria-label': cardLabel(cd) + ' 的其他原因' });
-        const cur = picks[i] || '';
-        if (REASONS.includes(cur)) sel.value = cur; else if (cur) { sel.value = '其他'; other.value = cur; }
-        other.hidden = sel.value !== '其他';
-        sel.onchange = () => { other.hidden = sel.value !== '其他'; picks[i] = sel.value === '其他' ? other.value.trim() : sel.value; put(); };
-        other.onchange = () => { picks[i] = other.value.trim(); put(); };
-        row.append(h('span', 'du-cardlab', cardLabel(cd)), sel, other);
-        box.append(row);
-      });
+      // 考勤第 4 批 A03：原因先帶最常用的那個（還沒選、主管也還沒動過那張卡的原因欄才帶；選單照樣可以改）。
+      //   動過就不再套（2026-12-03 Codex：選了「其他」還沒打字時 picks 是空的，重畫會被覆回「臨時調班」）
+      const touched = card.__cardTouched || (card.__cardTouched = {});
+      const rdAdded = fillReasonDefault(picks, cards.length, reasonDefault(), (j) => !!touched[j]);
+      const put = reasonPut(cards, picks);
+      cards.forEach((cd, i) => box.append(reasonRow(cd, i, picks, touched, put)));
       verdict.append(box);
+      if (rdAdded) put();      // 帶好了＝算選好：寫進原因欄、重新檢查（只在這次有新帶的卡才觸發，不會一直重查）。記下「系統帶的」，通過畫面要讓主管看到（2026-12-03）
+      if (rdAdded) card.__rdPre = diffIn.value.trim() ? { cards, written: diffIn.value } : null;      // 記下「系統帶的」：通過畫面要讓主管看得到（2026-12-03）
       if (!single) {
       const acts = h('div', 'du-pre-acts');
       const go = h('button', 'btn du-verdict-go', '核定（每張卡選好原因後）', { type: 'button' }); go.disabled = true;
