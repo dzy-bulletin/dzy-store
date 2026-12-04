@@ -296,7 +296,9 @@ export function buildPlan(D, parsed, picks) {
   const empOfRow = (pr) => { const a = autoEmp(pr.name); return a === AMB ? null : (Object.prototype.hasOwnProperty.call(P.names, pr.name) ? P.names[pr.name] : a); };
   const rowsPer = {};
   for (const pr of parsed.rows) { const e = empOfRow(pr); if (e && e !== 'SKIP') rowsPer[e] = (rowsPer[e] || 0) + 1; }
-  const counts = { write: 0, change: 0, same: 0, skip: 0 };
+  const counts = { write: 0, change: 0, same: 0, skip: 0, past: 0 };
+  // 今天和之前不套用（主管 2026-12-03「5 甲」）：D.editFrom＝伺服器給的「從哪天起可以動」；那之前的格子不寫、不報錯，檔案跟現在不同的算進 counts.past（只提示）。沒給（舊伺服器）＝照舊
+  const from = D.editFrom || '';
   for (const pr of parsed.rows) {
     if (autoEmp(pr.name) === AMB) { if (!ambNames.includes(pr.name)) ambNames.push(pr.name); counts.skip += dates.filter((d) => norm(pr.cells[d])).length; continue; }
     let emp = Object.prototype.hasOwnProperty.call(P.names, pr.name) ? P.names[pr.name] : autoEmp(pr.name);
@@ -320,6 +322,7 @@ export function buildPlan(D, parsed, picks) {
       if (old && tok && tok === norm(tokenOfCell(old, shiftMap))) v = 'KEEP';
       const put = (status, extra) => { row.cells[d] = Object.assign({ status, tok: String(raw === undefined ? '' : raw), oldText }, extra); };
       if (!haveDates.has(d)) { counts.same++; put('same', { text: oldText }); continue; }
+      if (from && d < from) { if (tok !== norm(tokenOfCell(old, shiftMap))) counts.past++; put('past', { text: oldText }); continue; }
       if (v === null) {
         (unknownTokens[tok] = unknownTokens[tok] || { tok: String(raw).trim(), n: 0, chosen: '' }).n++;
         counts.skip++; put('unknown', { text: String(raw).trim() }); continue;
@@ -353,7 +356,7 @@ export function buildPlan(D, parsed, picks) {
     rows.push(row);
   }
   const missing = staff.filter((st) => !used.has(st.emp_id)).map((st) => st.name);
-  return { rows, writes, counts, unknownTokens: Object.values(unknownTokens), unknownNames, missing, missingDates, rejects, keeps, dupNames, ambNames, outside: parsed.outside || 0, dayOnly: !!parsed.dayOnly };
+  return { from, pastAll: !!from && dates.length > 0 && dates[dates.length - 1] < from, rows, writes, counts, unknownTokens: Object.values(unknownTokens), unknownNames, missing, missingDates, rejects, keeps, dupNames, ambNames, outside: parsed.outside || 0, dayOnly: !!parsed.dayOnly };
 }
 
 /** 下載範本的表格（二維陣列）：姓名＋這一期每天；第二列星期；照班表順序列出每位在職同仁現在的班 */

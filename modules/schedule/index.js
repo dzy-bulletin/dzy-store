@@ -1,7 +1,7 @@
 // 自動排班（docs/autoschedule/spec.md 第 9 節）。四個分頁：班表／指定與需求／同仁／班別與設定。
 // 計算與檢查規則跟伺服器共用同一份（rules.js、auto.js、calc.js）；畫面只負責顯示與送出。
 import { esc } from '../../js/ui.js';
-import { S, reset, load, canEdit } from './state.js';
+import { S, reset, load, canEdit, writesIdle } from './state.js';
 import { getSession } from '../../js/auth.js';
 import { renderBoard } from './board.js';
 import { renderNeeds } from './needs.js';
@@ -51,7 +51,8 @@ function goCross(ctx) {
   const target = pickSchedStore(ctx.session, GO[ctx.tab][0]);
   if (!target) { ctx.el.innerHTML = '<div class="card"><p class="hint" style="margin:0" id="goNo">你沒有那邊的排班權限。</p></div>'; return; }
   ctx.el.innerHTML = '<div class="card"><p class="hint" style="margin:0" id="goWait">切換中…</p></div>';
-  ssoSwitch(target.code).then((d) => { setSession(toSession(d)); location.hash = '#/schedule/'; location.reload(); },
+  // 換店會整頁重載：先等這一頁還在存檔的格子都送完（第 1 輪補修，排隊中還沒送出的格子重載就沒了）
+  writesIdle().then(() => ssoSwitch(target.code)).then((d) => { setSession(toSession(d)); location.hash = '#/schedule/'; location.reload(); },
     (e) => { if (ctx.el.isConnected) ctx.el.innerHTML = `<div class="card"><div class="err" id="goErr" role="alert">${esc(e.message)}</div></div>`; });
 }
 

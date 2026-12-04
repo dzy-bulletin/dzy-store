@@ -65,8 +65,8 @@ function draw(D) {
   const th = D.dates.map((d) => `<th>${md(d)}<small>${WD[weekday(d)]}</small></th>`).join('');
   const cellTd = (x) => {
     if (!x) return '<td></td>';
-    const cls = { change: 'chg', new: 'new', reject: 'bad', unknown: 'bad', skip: 'skip', keep: 'keep' }[x.status] || '';
-    const sub = x.status === 'change' ? `<small>原 ${esc(x.oldText || '空白')}</small>` : x.status === 'unknown' ? '<small>？</small>' : x.status === 'reject' ? '<small>不匯入</small>' : x.status === 'keep' ? '<small>支援</small>' : '';
+    const cls = { change: 'chg', new: 'new', reject: 'bad', unknown: 'bad', skip: 'skip', keep: 'keep', past: 'past' }[x.status] || '';
+    const sub = x.status === 'change' ? `<small>原 ${esc(x.oldText || '空白')}</small>` : x.status === 'unknown' ? '<small>？</small>' : x.status === 'reject' ? '<small>不匯入</small>' : x.status === 'keep' ? '<small>支援</small>' : x.status === 'past' ? '<small>不套用</small>' : '';
     return `<td class="${cls}" title="${esc(x.reason || '')}">${esc(x.text || '')}${sub}</td>`;
   };
   const table = pl.rows.length ? `<div class="sc-imptbl"><table id="impTable"><thead><tr><th class="nm">同仁</th>${th}</tr></thead><tbody>${pl.rows.map((r) => `<tr data-emp="${esc(r.emp_id)}"><th class="nm">${esc(r.name)}</th>${D.dates.map((d) => cellTd(r.cells[d])).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="note warn">檔案裡沒有對得到的同仁，請在下面選他們是誰。</div>';
@@ -94,6 +94,9 @@ function draw(D) {
   if (pl.keeps.length) notes.push(`<li>支援別家門市的班不會被匯入改掉（${pl.keeps.length} 格）</li>`);
   if (pl.dayOnly) notes.push(`<li class="warn" id="impDayOnly">檔案的日期只寫幾號、沒寫月份，已照這一期（${md(D.dates[0])}–${md(D.dates[D.dates.length - 1])}）對日期，請確認是這一期的班表</li>`);
   if (pl.outside) notes.push(`<li>檔案裡有 ${pl.outside} 天不在這一期，已略過</li>`);
+  // 今天和之前不套用（主管 2026-12-03「5 甲」，伺服器同樣過濾）：檔案跟現在不同也不報錯，只提示
+  if (pl.pastAll) notes.unshift('<li class="warn" id="impPast">這一期的日子都已經到了，匯入不會更動今天和之前的格子；要改請一格一格改</li>');
+  else if (pl.from && pl.from > D.dates[0]) notes.unshift(`<li class="warn" id="impPast">只匯入 ${md(pl.from)} 起的部分，今天和之前的格子不會動${c.past ? `（檔案裡有 ${c.past} 格跟現在的班表不同，沒有套用）` : ''}</li>`);
   for (const r of pl.rejects) notes.push(`<li class="bad">${esc(r.name)} ${md(r.date)}：${esc(r.reason)} → 這格不會匯入</li>`);
   box.innerHTML = `${head}${chips}${table}
     ${fixes.length ? `<div class="sc-impfixes" id="impFixes"><b class="hint">要你選一下（選過的這台裝置會記住）</b>${fixes.join('')}</div>` : ''}
@@ -119,7 +122,7 @@ function bind(D) {
       // 一次最多 2000 格（伺服器上限）；一般一期 28 天 × 幾十人用不到第二批
       for (let i = 0; i < pl.writes.length; i += 2000) await mutate('saveDays', { cells: pl.writes.slice(i, i + 2000), reason: 'import' });
       close();
-      IMP.done(`已匯入 ${pl.writes.length} 格` + (pl.counts.skip ? `，${pl.counts.skip} 格沒匯入（看預覽裡的紅字）` : ''), false);
+      IMP.done(`已匯入 ${pl.writes.length} 格` + (pl.counts.past ? `，今天和之前有 ${pl.counts.past} 格沒有套用` : '') + (pl.counts.skip ? `，${pl.counts.skip} 格沒匯入（看預覽裡的紅字）` : ''), false);
     } catch (e) { const m = q('#impMsg'); if (m) m.textContent = '匯入沒有成功：' + e.message + '（班表沒有改）'; }
   });
 }

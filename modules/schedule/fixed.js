@@ -145,7 +145,7 @@ function drawFixed(ctx) {
   if (D.canEdit) el.querySelectorAll('td.sc-c[data-emp]').forEach((td) => { td.onclick = () => { F.sel = { emp: td.dataset.emp, date: td.dataset.date }; say(''); ctx.rerender(); }; });
   if (q('#fxCellX')) q('#fxCellX').onclick = () => { F.sel = null; ctx.rerender(); };
   // 存檔（S11 存完同一趟附回整包、不再另外讀；S12/S13 排隊依序送，輪到才取最新版本）。early＝選了就存：編輯框先收起來，馬上可以點下一格
-  const saveFixed = (cellsIn, okMsg, early) => {
+  const saveFixed = (cellsIn, okMsg, early, reason) => {
     const period = F.period, sel0 = F.sel, stop = startTiming('save:fixed');
     const pairs = Object.keys(cellsIn).flatMap((e) => Object.keys(cellsIn[e]).map((d) => [e, d]));
     const lab = pairs.length === 1 ? ((D.staff.find((x) => x.emp_id === pairs[0][0]) || {}).name || pairs[0][0]) + ' ' + md(pairs[0][1]) : pairs.length + ' 格';
@@ -155,7 +155,7 @@ function drawFixed(ctx) {
       let ok = true;
       try {
         const ver = F.data && F.data.period === period ? F.data.version : D.version;      // 前一筆剛存完的新版本
-        const pr = call('fixedSave', { period, version: ver, cells: cellsIn, withLoad: true }); const g = FC.gen;
+        const pr = call('fixedSave', Object.assign({ period, version: ver, cells: cellsIn, withLoad: true }, reason ? { reason } : {})); const g = FC.gen;
         await takeLoad(await pr, period, g);
         if (F.sel === sel0) F.sel = null;
         say(NOTICE.has() ? NOTICE.text() : okMsg, NOTICE.has());      // 前面有失敗的就一直顯示失敗（那格畫面維持原值、標紅框）
@@ -187,7 +187,7 @@ function drawFixed(ctx) {
     }
     if (!n) { say('這一期明天起已經是空白的'); return ctx.rerender(); }
     if (!(await confirmBox(`把 ${F.period} 這一期 ${md(from)} 起所有同仁的班表清空（共 ${n} 格）？請假、手改的也會一起清掉，清完按「重新產生這一期」重排。`, '全部清空'))) return;
-    await saveFixed(out, `已清空 ${n} 格，按「重新產生這一期」可以重排；約 1 分鐘內送到 LINE`);
+    await saveFixed(out, `已清空 ${n} 格，按「重新產生這一期」可以重排；約 1 分鐘內送到 LINE`, false, 'fixedClear');      // reason：伺服器也只動明天起（主管 2026-12-03）
   });
   if (q('#fxGen')) q('#fxGen').onclick = () => busy(q('#fxGen'), async () => {
     try { const r = await call('fixedGenerate', { period: F.period }); await after(`產生了 ${r.generated} 格，保留 ${r.kept} 格${r.generated ? '，正在送到 LINE' : '（沒有需要改的）'}`); }

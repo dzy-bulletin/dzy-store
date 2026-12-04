@@ -271,15 +271,24 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
     const e0 = edit(); if (e0) return e0;
     if (action === 'fixedSave') {
       if (Number(b.version) !== st.fixedVersion) return fail('CONFLICT', '別人剛改過央廚班表，請重新整理後再改');
+      // 央廚「清空這一期」只動明天起（同 server fixedSave reason=fixedClear，主管 2026-12-03）；單格修改沒有 reason、不受影響
+      let cellsIn = b.cells || {}, bulk = null;
+      if (b.reason === 'fixedClear') {
+        const from = addDays(todayTaipei(), 1), kept = {}; let nAll = 0, nKept = 0;
+        if (span.length && span[span.length - 1] < from) return ok({ version: st.fixedVersion, past: true, message: '這一期的日子都已經到了，清空不會更動今天和之前的格子；要改請一格一格改' });
+        for (const emp of Object.keys(cellsIn)) for (const d of Object.keys(cellsIn[emp] || {})) { nAll++; if (d >= from) { (kept[emp] = kept[emp] || {})[d] = cellsIn[emp][d]; nKept++; } }
+        cellsIn = kept; bulk = { from: span.length && from > span[0] ? from : null, skipped: nAll - nKept };
+        if (!nKept) return ok(Object.assign({ version: st.fixedVersion }, bulk));
+      }
       let n = 0; const touched = [];
-      for (const emp of Object.keys(b.cells || {})) {
+      for (const emp of Object.keys(cellsIn)) {
         if (!st.staff.some((s) => s.emp_id === emp)) return fail('BAD_INPUT', '找不到這位同仁');
-        for (const d of Object.keys(b.cells[emp] || {})) {
+        for (const d of Object.keys(cellsIn[emp] || {})) {
           if (!inSpan(d)) return fail('BAD_INPUT', `格子的日期不在${spanUnit}`);
           if (d < st.modeFrom) return fail('BAD_INPUT', `${st.modeFrom} 以前的日子不在固定排班`);
           const sf = st.staff.find((x) => x.emp_id === emp);
           if (!employed(sf, d)) return fail('BAD_INPUT', `${sf.name} ${d.slice(5)} 不在職，不能排班`);
-          const c = b.cells[emp][d];
+          const c = cellsIn[emp][d];
           if (c && c.t === '') { delete (st.days[emp] || {})[d]; touched.push(d); n++; continue; }
           const cell = { day_type: c.t, shift_id: c.s || null, leave: c.l || null };
           const err = comboError(cell, hol, d); if (err) return fail('BAD_INPUT', err);
@@ -289,7 +298,7 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
       if (!n) return fail('BAD_INPUT', '沒有要存的格子');
       st.fixedVersion++;
       publishDates(st, touched);
-      return ok({ version: st.fixedVersion, results: fixedResults() });
+      return ok(Object.assign({ version: st.fixedVersion, results: fixedResults() }, bulk || {}));
     }
     if (action === 'fixedStation') {
       if (Number(b.version) !== st.fixedVersion) return fail('CONFLICT', '別人剛改過央廚班表，請重新整理後再改');
@@ -439,7 +448,7 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
     const dirStaff = dirRes.map((x) => (st.modeFrom && !(x.s.hire_date && x.s.hire_date > st.modeFrom) ? Object.assign({}, x.s, { hire_date: st.modeFrom }) : x.s));
     const resAll = results(st, rows.filter((s) => !dirHere.has(s.emp_id)).map((s) => s.emp_id), month, hol)
       .concat(dirRes.length ? checkSelfPeriod({ period: month, staff: dirStaff, shifts: Object.assign({}, st.shifts, st.__ext || {}), days: Object.fromEntries(dirRes.map((x) => [x.s.emp_id, x.days])), holidays: hol }) : []);
-    return ok({ period: month, from: dates[0], to: dates[dates.length - 1], curPeriod: label(Math.max(1, periodNo(today) || 0)), mode: 'self', me: mine, off: mine.filter((e) => offIds.has(e)), canView, canSetKind: !!pa.approveAll, ...(dirRes.length ? { canDirEdit: !!pa.approveAll } : {}), shifts: Object.values(st.shifts).filter((s) => s.active).map((s) => ({ id: s.id, name: s.name, start: s.start, end: s.end, break_min: s.break_min, color: s.color || '', sort: s.sort || 0, ...(s.segs ? { segs: s.segs } : {}) })), allShifts: Object.values(st.shifts).map((s) => ({ id: s.id, name: s.name, start: s.start, end: s.end, break_min: s.break_min, color: s.color || '', sort: s.sort || 0, active: !!s.active, ...(s.segs ? { segs: s.segs } : {}) })), holidays: Object.fromEntries(Object.entries(Object.assign({}, (hol.gov && hol.gov.off) || {}, hol.days)).filter(([k]) => k >= dates[0] && k <= dates[dates.length - 1])),
+    return ok({ period: month, from: dates[0], to: dates[dates.length - 1], editFrom: addDays(todayTaipei(), 1), curPeriod: label(Math.max(1, periodNo(today) || 0)), mode: 'self', me: mine, off: mine.filter((e) => offIds.has(e)), canView, canSetKind: !!pa.approveAll, ...(dirRes.length ? { canDirEdit: !!pa.approveAll } : {}), shifts: Object.values(st.shifts).filter((s) => s.active).map((s) => ({ id: s.id, name: s.name, start: s.start, end: s.end, break_min: s.break_min, color: s.color || '', sort: s.sort || 0, ...(s.segs ? { segs: s.segs } : {}) })), allShifts: Object.values(st.shifts).map((s) => ({ id: s.id, name: s.name, start: s.start, end: s.end, break_min: s.break_min, color: s.color || '', sort: s.sort || 0, active: !!s.active, ...(s.segs ? { segs: s.segs } : {}) })), holidays: Object.fromEntries(Object.entries(Object.assign({}, (hol.gov && hol.gov.off) || {}, hol.days)).filter(([k]) => k >= dates[0] && k <= dates[dates.length - 1])),
       staff, cells, results: resAll, mode_from: st.modeFrom,
       extShifts: Object.values(st.__ext || {}).map((x) => ({ id: x.id, name: x.name, start: x.start, end: x.end, break_min: x.break_min, ...(x.segs ? { segs: x.segs } : {}) })),
       stores: mockStores(db).map((x) => ({ code: x.code, name: x.name, shifts: x.shifts.map((y) => ({ id: y.id, name: y.name, start: y.start, end: y.end, break_min: y.break_min, ...(y.segs ? { segs: y.segs } : {}) })), stations: x.stations })) });
@@ -510,11 +519,20 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
     const w = window_(); if (w) return w;
     const e = b.emp_id, row = mrow(st, e, month);
     if (row.version !== Number(b.version)) return fail('CONFLICT', '別人剛改過這一期的班表，請重新整理後再改');
+    // 總部「填入空白的天」「清空這一期」只動明天起（同 server selfSave，主管 2026-12-03「5 甲」）；單格修改沒有 reason、不受影響
+    let cellsIn = b.cells || {}, bulk = null;
+    if (b.reason === 'hqFill' || b.reason === 'hqClear') {
+      const from = addDays(todayTaipei(), 1), sp = spanD(month), keys = Object.keys(cellsIn), kept = {};
+      if (sp[sp.length - 1] < from) return ok({ version: row.version, past: true, message: b.reason === 'hqFill' ? '這一期的日子都已經到了，填入不會更動今天和之前的格子' : '這一期的日子都已經到了，清空不會更動今天和之前的格子；要改請一格一格改' });
+      for (const d of keys) if (d >= from) kept[d] = cellsIn[d];
+      cellsIn = kept; bulk = { from: from > sp[0] ? from : null, skipped: keys.length - Object.keys(kept).length };
+      if (!Object.keys(kept).length) return ok(Object.assign({ version: row.version }, bulk));
+    }
     const items = [];
-    for (const d of Object.keys(b.cells || {})) {
+    for (const d of Object.keys(cellsIn)) {
       if (!spanD(month).includes(d)) return fail('BAD_INPUT', '格子的日期不在這一期');
       if (d < st.modeFrom) return fail('BAD_INPUT', `${st.modeFrom} 以前的日子不在這套排班`);
-      const c = b.cells[d];
+      const c = cellsIn[d];
       if (c && c.t === '') { if (dirMe) return fail('BAD_INPUT', DIR_CLEAR); items.push([d, null]); continue; }
       const r = cellOf(d, c); if (r.err) return r.err;
       items.push([d, r.cell]);
@@ -524,7 +542,7 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
     for (const [d, c] of items) { if (!c) delete st.days[e][d]; else putDay(st, e, d, c, 'self'); }
     const n = putMonth(st, e, month, { status: 'approved' });
     publish(st, month);      // 真伺服器是 1 分鐘合併重送；示範模式立刻送
-    return ok({ version: n.version, results: results(st, [e], month, hol) });
+    return ok(Object.assign({ version: n.version, results: results(st, [e], month, hol) }, bulk || {}));
   }
   if (action === 'selfSubmit' || action === 'selfWithdraw' || action === 'selfApprove' || action === 'selfReject') return fail('BAD_INPUT', '總部班表存檔就生效，不用送出或核准，請重新整理');
   return fail('NOT_FOUND', '找不到這個功能');

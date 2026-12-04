@@ -112,8 +112,16 @@ function ctxOf(st, period, hol) {
 }
 
 /** 示範模式也留一份呼叫紀錄（window.__schCalls，只給 e2e 數「按一下送了幾個請求、有沒有衝突」；不寫進 localStorage） */
+// 自動排班、清空這一期「從哪一天起可以動」（同 server/schedule.js editFrom：明天起）。
+//  e2e 用：localStorage「dzystore_e2e_autotoday」有值時把它當今天（mod_schedule 的「今天」隨種子落在 T00～T08，它驗的是排法不是今天的邊界；邊界由 mod_sch_ux2 與伺服器單元測試驗）
+const editFrom = () => addDays((() => { try { return localStorage.getItem('dzystore_e2e_autotoday') || ''; } catch (e) { return ''; } })() || todayTaipei(), 1);
 export async function schedule(action, me, b, db, s, hooks) {
+  if (action === 'saveDays' && window.__schSaveMs) await new Promise((res) => setTimeout(res, window.__schSaveMs));      // e2e：模擬存格很慢、還沒寫（排班批次 2・B1 驗「格子先畫、伺服器還沒回」）。注意：等待期間有別的請求時示範後端會丟掉這筆寫入（mock.js 的 db 是共用的），要驗並行請用 __schSaveAfterMs
   const r = await scheduleRun(action, me, b, db, s, hooks);
+  if (action === 'saveDays' && window.__schSaveAfterMs) {      // e2e：已經寫進去、回應才慢（同真伺服器：請求送到就寫，頁面關掉、期間有別的請求也一樣）——先把這次寫入存進 localStorage 再等
+    try { if (r && r.ok) localStorage.setItem('dzystore_mockdb', JSON.stringify(db)); } catch (e) { /* 示範 */ }
+    await new Promise((res) => setTimeout(res, window.__schSaveAfterMs));
+  }
   // 存完同一趟附整包（同 server/schedule.js mod() 的 withLoad，2026-11-02）：只附給存檔類動作、有帶期別、存成功的；讀取動作不附
   if (r && r.ok && b && b.withLoad === true && typeof b.period === 'string' && !['load', 'dayPlan', 'annual', 'lockLog'].includes(action) && !/^(self|fixed)[A-Z]/.test(action)) {
     const l = await scheduleRun('load', me, { period: b.period }, db, s, hooks);
@@ -199,7 +207,7 @@ async function scheduleRun(action, me, b, db, s, hooks) {
       const extAll = mockExtShifts(db, me.code), extCodes = new Set(mockExtStores(db, me.code));      // 這家店能選的支援門市＋格子裡已經用到的
       for (const m of Object.values(days)) for (const c of Object.values(m)) for (const id of [c.shift_id, c.shift2_id]) if (isExtId(id)) extCodes.add(id.slice(0, id.indexOf('.')));
       const pickX = (y) => Object.assign({ id: y.id, name: y.name, start: y.start, end: y.end, break_min: y.break_min, color: y.color, active: y.active, store: y.store, local: y.local }, y.segs ? { segs: y.segs } : {});
-      return ok({ period, dates, today: todayTaipei(), store: me.code,
+      return ok({ period, dates, today: todayTaipei(), editFrom: editFrom(), store: me.code,
         meta: { version: r.version, locked: !!r.locked, locked_at: r.locked_at, locked_by: r.locked_by, needs_recheck: !!r.needs_recheck, publication: pubs.length ? pubs[pubs.length - 1] : null, clockAlias, lineFrom: '2026-11-01' },
         shifts: Object.values(st.shifts).sort((a, x) => a.sort - x.sort), staff: supStaff, terms: st.terms, days, support, actuals: st.actuals, demand: ctx.demand, demandTpl: tpl, demandOverrides: ov,
         pins: ctx.pins, pairs: st.pairs, months, cfg: st.cfg, holidays: hol, monthOtMin: {}, results: checkPeriod(Object.assign(ctx, { days: chkDays, awayDays, support, staff: supStaff, shifts: Object.assign({}, st.shifts, extAll) })), awayDays, roster: { synced: clockAlias !== null },
@@ -210,7 +218,14 @@ async function scheduleRun(action, me, b, db, s, hooks) {
     }
     case 'saveDays': {
       const g = guard(false); if (g) return g;
-      const cells = b.cells || [];
+      let cells = b.cells || [], clr = null;
+      if ((b.reason === 'clearPeriod' || b.reason === 'import') && cells.length) {      // 清空這一期、匯入 Excel 只動明天起（同 server saveDays，主管 12/03 定案甲、「5 甲」；跟自動排班共用 editFrom）
+        const from = editFrom(), n0 = cells.length;
+        if (dates[27] < from) return ok({ version: prow(st, period).version, past: true, message: b.reason === 'import' ? '這一期的日子都已經到了，匯入不會更動今天和之前的格子；要改請一格一格改' : '這一期的日子都已經到了，清空不會更動今天和之前的格子；要改請一格一格改' });
+        cells = cells.filter((c) => c && typeof c.date === 'string' && c.date >= from);
+        clr = { from: from > dates[0] ? from : null, cleared: cells.length, skipped: n0 - cells.length };
+        if (!cells.length) return ok(Object.assign({ version: prow(st, period).version }, clr));
+      }
       if (!cells.length) return fail('BAD_INPUT', '沒有要存的格子');
       if (cells.length > 2000) return fail('BAD_INPUT', '一次最多改 2000 格');
       // 門市互相支援排班（同 server/schedule.js saveDays）：支援別家門市的班由伺服器自己驗；別家門市排來支援的人，被排的日子這邊不能改（清空可以）
@@ -252,7 +267,7 @@ async function scheduleRun(action, me, b, db, s, hooks) {
       }
       const allClear = cells.every((c) => c.clear);
       st.log.push({ period, who: me.code, action: 'save', detail: (b.reason === 'import' ? '匯入 Excel ' : allClear && b.reason === 'clearPeriod' ? '整期清空 ' : allClear ? '清空 ' : '') + cells.length + ' 格' });
-      const v = bump(); recheckNext(); return ok({ version: v });
+      const v = bump(); recheckNext(); return ok(Object.assign({ version: v }, clr || {}));
     }
     case 'auto': {
       const g = guard(false); if (g) return g;
@@ -263,9 +278,13 @@ async function scheduleRun(action, me, b, db, s, hooks) {
       const extEmp = new Set(actx.support.map((x) => x.emp).filter(Boolean));
       actx.staff = st.staff.filter((x) => !extEmp.has(x.emp_id) && !mockAwayIn(x, dates));      // 班表在別家的支援帳號列也不排（sched-primary.js）
       const res = autoSchedule(actx, { keepManual: b.keepManual !== false });
-      if (!res.ok) return ok({ ok: false, problems: res.problems, version: prow(st, period).version });
-      for (const x of actx.staff) { st.days[x.emp_id] = st.days[x.emp_id] || {}; for (const d of dates) { const c = (res.days[x.emp_id] || {})[d]; if (c) putDay(st, x.emp_id, d, c, c.source || 'auto'); else delete st.days[x.emp_id][d]; } }
-      const v = bump(); recheckNext(); return ok({ ok: true, problems: res.problems, version: v });
+      if (!res.ok && !(res.draft && res.days)) return ok({ ok: false, problems: res.problems, version: prow(st, period).version });
+      // 只寫明天起（同 server auto：主管 12/03 定案、今天和之前都不動）
+      const from = editFrom();
+      if (dates[27] < from) return ok({ ok: false, past: true, problems: ['這一期的日子都已經到了，自動排班不會更動今天和之前的格子'], version: prow(st, period).version });      // 只有輸入問題不存；有「擋」的草稿照存（排班批次 2・B11，同 server auto）
+      for (const x of actx.staff) { st.days[x.emp_id] = st.days[x.emp_id] || {}; for (const d of dates) { if (d < from) continue; const c = (res.days[x.emp_id] || {})[d]; if (c) putDay(st, x.emp_id, d, c, c.source || 'auto'); else delete st.days[x.emp_id][d]; } }
+      const nBlock = checkPeriod(Object.assign(ctxOf(st, period, hol), { shifts: Object.assign({}, st.shifts, mockExtShifts(db, me.code)) })).filter((r) => r.level === 'block').length;      // 以存進去的整期重新檢查（同 lock）
+      const v = bump(); recheckNext(); return ok({ ok: true, problems: res.draft ? res.notes : res.problems, blocks: nBlock, from: from > dates[0] ? from : null, version: v });
     }
     case 'saveRevenue': {
       for (const ym of Object.keys(b.values || {})) {

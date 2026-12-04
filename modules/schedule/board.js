@@ -2,16 +2,17 @@
 import { esc, busy, confirmBox } from '../../js/ui.js';
 import { timeText, segsOf, shiftMinutes, shiftCode, cellShift, cellShiftIds, isExtId, localCell } from './hours.js';
 import { api } from '../../js/api.js';
-import { S, canEdit, loadAnnual, load, mutate, movePeriod, WD, md, hm, DAY_LABEL, LEAVE_LABEL, call } from './state.js';
-import { weekday, periodEnd, todayTaipei } from './period.js';
+import { S, canEdit, loadAnnual, load, mutate, saveCellOpt, savesPending, writesIdle, movePeriod, WD, md, hm, DAY_LABEL, LEAVE_LABEL, call } from './state.js';
+import { weekday, periodEnd, todayTaipei, addDays } from './period.js';
 import { termAt, ptHolMove, LEAVES, NOTE_COLORS } from './rules.js';
 import { stHidden, setStHidden, stToggleHtml } from './stview.js';
-import { setupChecklist } from './checklist.js';
+import { setupChecklist, inputGoTabs, GO_LABEL } from './checklist.js';
 import { getSession } from '../../js/auth.js';
 import { importButtons, bindImport } from './importui.js';
 import { onPick, saveNotice, markFails } from './autosave.js';
 import { startTiming } from './timing.js';
 
+const PEND_TITLE = '存檔中，提醒清單稍後更新';      // 樂觀更新：格子先畫好、還沒存回來（排班批次 2・B1）
 const NOTICE = saveNotice();      // 存檔失敗提示（連點時不被下一格的「已存」蓋掉，autosave.js）
 const PUB_TEXT = { pending: '等待送到 LINE', sent: '已發布到 LINE', failed: '送 LINE 失敗', stale: '已被較新版本取代' };
 
@@ -31,6 +32,12 @@ function cellText(c, shifts) {
   return { t: DAY_LABEL[c.day_type] || '', cls: c.day_type === 'R' ? 'rest' : 'off' };
 }
 const LV_RANK = { block: 0, warn: 1, info: 2 };
+// 「排不出來」訊息旁的去設定連結（checklist.js inputGoTabs）：只有一種問題＝「去設定 ›」；同仁與指定都有＝各一個「去設定同仁 ›」「去設定指定休假 ›」
+const goLinks = (ts) => (ts.length === 1 ? ` <a class="sc-ckgo" id="scMsgGo" href="#/schedule/${ts[0]}">去設定 ›</a>`
+  : ts.map((t) => ` <a class="sc-ckgo" id="scMsgGo-${t}" href="#/schedule/${t}">去設定${GO_LABEL[t]} ›</a>`).join(''));
+const WAIT_TXT = '等存檔完成…';
+const CLEAR_PAST_MSG = '這一期的日子都已經到了，清空不會更動今天和之前的格子；要改請一格一格改';      // 同 server/schedule.js PAST_CLEAR_MSG
+const waitAttr = (act) => (S.waitAct === act ? ' disabled' : '');      // 鎖定／自動排班／清空按下去時還有格子在存檔中：按鈕顯示 WAIT_TXT，等存完才做；期間重畫出來的那顆也停用，不會連按兩次（第 1 輪補修）
 // 休息日加班特別標示（Eason 2026-10-27：正職連上 12 天裡含的休息日加班、計時第 6 天都要一眼看得出來）
 const otTag = (x) => (x.ot ? '<i class="sc-ot">休加</i>' : '');
 
@@ -159,6 +166,9 @@ export function renderBoard(ctx) {
   // 班表在別家的同仁（支援帳號）：白話說明為什麼這裡不能排他
   const awayList = D.staff.filter((st) => st.ext === 'away' && D.dates.some((d) => (!st.hire_date || st.hire_date <= d) && (!st.leave_date || d <= st.leave_date)));
   const awayNote = awayList.length ? `<div class="note mt sc-awaynote" id="scAwayNote">${awayList.map((st) => `<div>${esc(st.name)} 的班表在〈${esc((st.away && st.away.name) || '主要單位')}〉，請到那邊排；要來這家上班請在那邊選這家的班別。</div>`).join('')}</div>` : '';
+  // 自動排班只排明天起（主管 2026-12-03 定案丙；今天先整格不動）：這一期碰到今天或已過去的日子時，在按鈕旁說明
+  const autoFrom = D.editFrom || addDays(todayTaipei(), 1);      // 伺服器給的（自動排班、清空共用同一個 editFrom）；舊伺服器沒給就自己算明天
+  const autoFromHint = autoFrom <= D.dates[0] ? '' : `<span class="hint sc-autofrom" id="scAutoFrom">${autoFrom > D.dates[D.dates.length - 1] ? '這一期的日子都已經到了，自動排班不會更動今天和之前的格子' : `自動排班只排 ${md(autoFrom)} 起，今天和之前的格子不會被更動`}</span>`;
   const head = `<div class="card sc-head">
     <div class="sc-printtitle">${esc((ctx.session && ctx.session.name) || '')} 班表　${esc(D.period)}　${md(D.dates[0])}–${md(periodEnd(D.period))}</div>${printRev}
     <div class="sc-period"><button type="button" class="btn ghost sm" id="scPrev" aria-label="上一期">‹</button>
@@ -172,11 +182,11 @@ export function renderBoard(ctx) {
     </div>
     ${checkHtml}
     <div class="row sc-acts">
-      ${locked || !canLock ? '' : `<button type="button" class="btn" id="scAuto"${ck.blockers.length ? ' disabled' : ''}>${ck.blockers.length ? `自動排班（先完成：${esc(ck.blockers.join('、'))}）` : '自動排班'}</button><label class="sc-chk"><input type="checkbox" id="scAll"> 連手動改過的也重排</label><button type="button" class="btn ghost" id="scClear">清空這一期</button>`}
+      ${locked || !canLock ? '' : `<button type="button" class="btn" id="scAuto"${ck.blockers.length ? ' disabled' : waitAttr('auto')}>${ck.blockers.length ? `自動排班（先完成：${esc(ck.blockers.join('、'))}）` : S.waitAct === 'auto' ? WAIT_TXT : '自動排班'}</button><label class="sc-chk"><input type="checkbox" id="scAll"> 連手動改過的也重排</label><button type="button" class="btn ghost" id="scClear"${waitAttr('clear')}>${S.waitAct === 'clear' ? WAIT_TXT : '清空這一期'}</button>${autoFromHint}`}
       ${importButtons(locked, canLock)}
-      ${canLock ? `<button type="button" class="btn ${locked ? 'ghost' : ''}" id="scLock" title="${locked ? '解除後同仁在 LINE 會暫時看不到這一期班表，改好要再確定一次' : '確定後同仁在 LINE 看得到這一期班表；要再改得先解除鎖定'}">${locked ? '解除鎖定' : '確定班表並傳給同仁'}</button>` : ''}
+      ${canLock ? `<button type="button" class="btn ${locked ? 'ghost' : ''}" id="scLock" title="${locked ? '解除後同仁在 LINE 會暫時看不到這一期班表，改好要再確定一次' : '確定後同仁在 LINE 看得到這一期班表；要再改得先解除鎖定'}"${waitAttr('lock')}>${locked ? '解除鎖定' : S.waitAct === 'lock' ? WAIT_TXT : '確定班表並傳給同仁'}</button>` : ''}
       ${canLock && pub && (pub.status === 'failed' || pub.status === 'pending') ? '<button type="button" class="btn ghost" id="scResend">立即重送</button>' : ''}
-      <button type="button" class="btn ghost" id="scPdf">匯出 PDF</button>
+      <button type="button" class="btn ghost" id="scPdf"${waitAttr('pdf')}>${S.waitAct === 'pdf' ? WAIT_TXT : '匯出 PDF'}</button>
       ${stList.length ? stToggleHtml('scStToggle') : ''}
       <span class="grow"></span>
       <div class="sc-seg" role="group" aria-label="檢視方式"><button type="button" id="scViewGrid" class="${view === 'grid' ? 'on' : ''}">整期</button><button type="button" id="scViewDay" class="${view === 'day' ? 'on' : ''}">單日</button></div>
@@ -184,7 +194,7 @@ export function renderBoard(ctx) {
     ${awayNote}
     ${D.meta.needs_recheck ? '<div class="note warn mt" role="alert">這一期已鎖定，但之後的變動（上一期改班、同仁到職或離職日、別家門市排了同一個人）讓它出現不合規定的地方，請看提醒清單的紅字。請解除鎖定、修正後再鎖定。</div>' : ''}
     <div class="sc-months mt">${monthsHtml}</div>
-    <div id="scMsg" class="${S.err ? 'err' : 'okmsg'}" role="status">${esc(S.err || S.msg || '')}</div>
+    <div id="scMsg" class="${S.err ? 'err' : 'okmsg'}" role="status">${esc(S.err || S.msg || '')}${S.err && (S.goTabs || []).length ? goLinks(S.goTabs) : ''}</div>
   </div>`;
 
   const sum = D.results.length ? `<details class="card sc-sum"><summary class="sc-sumtoggle"><span class="sc-sumlabel">提醒</span>
@@ -205,7 +215,7 @@ export function renderBoard(ctx) {
         const pin = (D.pins[st.emp_id] || {})[d];
         const sel = S.sel && S.sel.emp === st.emp_id && S.sel.date === d;
         const pinCls = !pin ? '' : pin.kind === 'off' ? ' pin-off' : ' pin';   // 指定休假：黃底；指定上班／班別：右上小黑點
-        return `<td class="sc-c ${x.cls}${x.color ? ' shc' : ''}${isWe(d) ? ' we' : ''}${bday(st, d) ? ' bd' : ''}${lv ? ' i-' + lv : ''}${sel ? ' sel' : ''}${pinCls}"${x.color ? ` style="--shc:${x.color}"` : ''} data-emp="${esc(st.emp_id)}" data-date="${d}" title="${esc(iss.map((r) => r.msg).concat(pin && pin.kind === 'off' ? ['指定休假'] : [], x.ot ? ['休息日加班'] : []).join('\n'))}">${esc(x.t)}${otTag(x)}${stTag(c)}${bday(st, d) ? '<i class="sc-bd" title="生日">生日</i>' : ''}</td>`;
+        return `<td class="sc-c ${x.cls}${x.color ? ' shc' : ''}${isWe(d) ? ' we' : ''}${bday(st, d) ? ' bd' : ''}${lv ? ' i-' + lv : ''}${sel ? ' sel' : ''}${pinCls}${c && c.pending ? ' pend' : ''}"${x.color ? ` style="--shc:${x.color}"` : ''} data-emp="${esc(st.emp_id)}" data-date="${d}" title="${esc((c && c.pending ? [PEND_TITLE] : []).concat(iss.map((r) => r.msg), pin && pin.kind === 'off' ? ['指定休假'] : [], x.ot ? ['休息日加班'] : []).join('\n'))}">${esc(x.t)}${otTag(x)}${stTag(c)}${bday(st, d) ? '<i class="sc-bd" title="生日">生日</i>' : ''}</td>`;
       }).join('');
       const o = offOf(st), lvs = Object.entries(o.lv).map(([k, v]) => k + ' ' + v).join('・');
       return `<tr><th class="sc-name" scope="row">${esc(st.name)}${extTag(st, 'small')}${annualTxt(st)}</th>${tds}<td class="sc-off"><b>${o.n}</b>${lvs ? `<small>${esc(lvs)}</small>` : ''}</td><td class="sc-hr"><b>${+(hoursOf(st) / 60).toFixed(2)}</b></td></tr>`;
@@ -245,7 +255,7 @@ export function renderBoard(ctx) {
       const c = cellsOf(st)[d], x = cellText(c, allSh), iss = byCell[st.emp_id + '|' + d] || [];
       const s = cellShift(allSh, c);
       const pin = (D.pins[st.emp_id] || {})[d];
-      return `<button type="button" class="sc-drow ${x.cls}${bday(st, d) ? ' bd' : ''}${pin && pin.kind === 'off' ? ' pin-off' : ''}${iss.length ? ' i-' + iss.sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level])[0].level : ''}" data-emp="${esc(st.emp_id)}" data-date="${d}">
+      return `<button type="button" class="sc-drow ${x.cls}${bday(st, d) ? ' bd' : ''}${pin && pin.kind === 'off' ? ' pin-off' : ''}${iss.length ? ' i-' + iss.sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level])[0].level : ''}${c && c.pending ? ' pend' : ''}" data-emp="${esc(st.emp_id)}" data-date="${d}"${c && c.pending ? ` title="${PEND_TITLE}"` : ''}>
         <span class="sc-dn">${esc(st.name)}${st.ext ? ' ' + extTag(st, 'i') : ''}${bday(st, d) ? ' <i class="sc-bd">生日</i>' : ''}${annualTxt(st)}</span><span class="sc-dv">${esc(x.t)}${otTag(x)}${s ? `<small>${esc(timeText(s))}</small>` : ''}${stTag(c)}</span>
         ${iss.length ? `<span class="sc-dmsg">${esc(iss.map((i) => i.msg).join('；'))}</span>` : ''}</button>`;
     }).join('') + sup.filter((x) => x.days[d]).map((x) => {
@@ -338,7 +348,16 @@ export function renderBoard(ctx) {
   markFails(el, NOTICE, (k) => { const [e, d] = k.split('|'); return `[data-emp="${e}"][data-date="${d}"]`; });      // 沒存成的格子標紅框
   const q = (s) => el.querySelector(s);
   const rerender = () => ctx.rerender();
-  const say = (m, isErr) => { S.msg = isErr ? '' : m; S.err = isErr ? m : ''; };
+  const say = (m, isErr, goTabs) => { S.msg = isErr ? '' : m; S.err = isErr ? m : ''; S.goTabs = goTabs || null; };
+  // 鎖定、自動排班、清空這一期之前（第 1 輪補修，2026-12-03 大腦驗收擋項）：不變式「畫面上有格子還在存檔中、或最近的存檔失敗主管還沒看過時，不做；做的時候畫面＝伺服器」。
+  //  1. 還有寫入在排隊／送出中 → 按鈕顯示「等存檔完成…」，等全部回來（期間重畫的按鈕也維持停用）；
+  //  2. 這一輪有格子沒存成、主管還沒在這裡看過 → 不做，把「沒存成」的原因留在畫面（不被後面的訊息蓋掉），再按一次才做（那幾格已退回伺服器上的原值）；
+  //  3. 回傳 true 才繼續；呼叫端一律改用 S.data（等完之後的伺服器版本）判斷，不用按下去當時畫面上的數字
+  const settle = async (btn, act, label) => {
+    if (savesPending()) { S.waitAct = act; if (btn) btn.textContent = WAIT_TXT; try { await writesIdle(); await new Promise((r) => setTimeout(r, 0)); } finally { S.waitAct = null; } }      // 多等一輪：讓存格那邊的失敗紀錄（NOTICE.fail）先記進來
+    if (NOTICE.has() && !NOTICE.acked()) { NOTICE.ack(); say(NOTICE.text() + `。那${NOTICE.keys().length > 1 ? '幾' : ''}格還是原本的值；確認沒問題請再按一次「${label}」`, true); rerender(); return false; }
+    return true;
+  };
 
   const onChip = el.querySelector('.sc-daychip.on'); if (onChip && onChip.scrollIntoView) onChip.scrollIntoView({ block: 'nearest', inline: 'center' });
   q('#scPrev').onclick = () => { movePeriod(-1); say(''); rerender(); };
@@ -367,10 +386,11 @@ export function renderBoard(ctx) {
     };
   });
   // 匯出 PDF：切到整期格子、用瀏覽器列印（選「儲存為 PDF」）；列印樣式只留班表本身（schedule.css 的 @media print）
-  q('#scPdf').onclick = () => {
+  q('#scPdf').onclick = () => busy(q('#scPdf'), async () => {
+    if (!(await settle(q('#scPdf'), 'pdf', '匯出 PDF'))) return;      // 印出來的要跟伺服器上的一樣：有格子在存檔中先等、沒存成先看過（第 1 輪補修）
     const go = () => { try { window.print(); } catch (e) { say('這個瀏覽器不能列印，請改用電腦的 Chrome 或 Safari', true); rerender(); } };
-    if (view !== 'grid') { S.view = 'grid'; rerender(); setTimeout(go, 400); } else go();
-  };
+    if ((S.view || view) !== 'grid') { S.view = 'grid'; rerender(); setTimeout(go, 400); } else go();
+  });
   const openNote = (d) => { if (!canLock) { say('你只能查看班表，備註請找本店店長', true); return rerender(); } S.noteSel = d; S.sel = null; rerender(); const f = q('#scNote-lunch'); if (f) f.focus(); };
   el.querySelectorAll('.sc-nt[data-note], #scDayNoteEdit').forEach((b) => { b.onclick = () => openNote(b.dataset.note); });
   if (q('#scNoteX')) q('#scNoteX').onclick = () => { S.noteSel = null; rerender(); };
@@ -404,10 +424,11 @@ export function renderBoard(ctx) {
     } catch (e) { say(e.message, true); }
     rerender();
   });
-  // 存這一格（「套用」鈕與下拉選了就存共用）。計時：從按下去到畫面更新完（timing.js）
-  const saveCell = async (early) => {
-    const stop = startTiming('save:store');
-    const sel0 = S.sel;
+  // 存這一格（「套用」鈕與下拉選了就存共用）。計時：save:store＝按下去到伺服器回來、畫面換成伺服器版本；draw:store＝按下去到格子先畫好（使用者實際等的，timing.js）
+  // 排班批次 2・B1（2026-12-02）樂觀更新：兩條路都一樣——編輯框先收起、格子先畫成新的值（標「存檔中」）、馬上可以點下一格；
+  //  寫入在 state.js 排隊依序送，回來換成伺服器版本與規則結果；沒存成那格退回原值、標紅框、顯示原因
+  const saveCell = async () => {
+    const stop = startTiming('save:store', { opt: 1 }), draw = startTiming('draw:store');
     const v = q('#scCellSel').value, cell = { emp_id: S.sel.emp, date: S.sel.date };
     if (v === 'CLEAR') cell.clear = true;
     else if (v.startsWith('S:')) {
@@ -419,14 +440,16 @@ export function renderBoard(ctx) {
     else if (v.startsWith('L:')) Object.assign(cell, { day_type: 'L', leave: v.slice(2) });
     else Object.assign(cell, { day_type: v });
     NOTICE.begin();
-    if (early) { S.sel = null; say('存檔中…'); rerender(); }      // 選了就存：編輯框先收起來，馬上可以點下一格（寫入在 state.js mutate 排隊依序送）
+    S.sel = null; say('存檔中…');
+    const pr = saveCellOpt(cell);      // 本機先改格子（state.js），寫入排隊在背景送
+    rerender(); draw();
     let ok = true;
     const nm = ((D.staff.find((x) => x.emp_id === cell.emp_id) || {}).name || cell.emp_id) + ' ' + md(cell.date);
-    try { await mutate('saveDays', { cells: [cell] }); if (S.sel === sel0) S.sel = null; say(NOTICE.has() ? NOTICE.text() : '已存', NOTICE.has()); } catch (e) { ok = false; NOTICE.fail(cell.emp_id + '|' + cell.date, nm, e.message); say(NOTICE.text(), true); }      // 存的時候使用者已經點開別格就不要把那格的編輯框關掉；前面有失敗的就一直顯示失敗（那格畫面維持原值、標紅框）
+    try { await pr; say(NOTICE.has() ? NOTICE.text() : '已存', NOTICE.has()); } catch (e) { ok = false; NOTICE.fail(cell.emp_id + '|' + cell.date, nm, e.message); say(NOTICE.text(), true); }      // 存的時候使用者已經點開別格不動那格的編輯框；前面有失敗的就一直顯示失敗（那格已退回原值、標紅框）
     NOTICE.end();
     rerender(); stop(ok);
   };
-  if (q('#scCellOk')) q('#scCellOk').onclick = () => busy(q('#scCellOk'), () => saveCell(false));
+  if (q('#scCellOk')) q('#scCellOk').onclick = () => busy(q('#scCellOk'), () => saveCell());
   // 支援別家門市的班：旁邊的工作站下拉列出那家店的站（沒有選支援別店的班就藏起來）
   const syncX = () => {
     if (!q('#scCellSel') || !q('#scXSt')) return;
@@ -450,16 +473,22 @@ export function renderBoard(ctx) {
   if (q('#scCellSel') && q('#scCellOk')) onPick(q('#scCellSel'), () => {
     const two = q('#scCellSel2'), x1 = q('#scXSt'), x2 = q('#scXSt2');
     if ((two && two.value) || (x1 && !x1.hidden) || (x2 && !x2.hidden)) return;
-    busy(q('#scCellOk'), () => saveCell(true));
+    busy(q('#scCellOk'), () => saveCell());
   });
   if (q('#scAuto')) q('#scAuto').onclick = () => busy(q('#scAuto'), async () => {
-    const all = q('#scAll').checked;      // 排班批次 1・S15（2026-12-02）：拿掉「手動改過的格子也會被重新排，確定嗎？」二次確認——要先勾「連手動改過的也重排」才會走到（近 30 天使用 0 次）
+    const all = q('#scAll').checked;
+    if (!(await settle(q('#scAuto'), 'auto', '自動排班'))) return;      // 排班批次 1・S15（2026-12-02）：拿掉「手動改過的格子也會被重新排，確定嗎？」二次確認——要先勾「連手動改過的也重排」才會走到（近 30 天使用 0 次）
     const stop = startTiming('auto:store');
     let ok = true;
     try {
       const r = await mutate('auto', { keepManual: !all });
-      if (r.ok) say(r.problems && r.problems.length ? '排好了，有幾個地方要注意：' + r.problems.join('；') : '排好了');
-      else say('排不出來：' + r.problems.slice(0, 5).join('；'), true);
+      const notes = r.problems && r.problems.length ? r.problems.join('；') : '';
+      // 排班批次 2・B11（2026-12-02）：排完還有「擋」也照存（草稿），紅字照列在提醒清單、鎖定時才擋；只有輸入問題（沒設身分、指定不合理）才排不出來，附「去設定」連結
+      const fromTxt = r.ok && r.from ? `（只排 ${md(r.from)} 起，今天和之前的格子沒有動）` : '';      // 主管 12/03 定案丙
+      if (r.ok && r.blocks) say(`排好了${fromTxt}，還有 ${r.blocks} 個地方不合規定（看提醒清單的紅字），修正後才能鎖定` + (notes ? '；另外要注意：' + notes : ''), true);
+      else if (r.ok) say((notes ? '排好了' + fromTxt + '，有幾個地方要注意：' + notes : '排好了' + fromTxt));
+      else if (r.past) say(r.problems[0], true);
+      else say('排不出來：' + r.problems.slice(0, 5).join('；'), true, inputGoTabs(r.problems));
     } catch (e) { ok = false; say(e.message, true); }
     rerender(); stop(ok);
   });
@@ -467,26 +496,31 @@ export function renderBoard(ctx) {
   // 清空這一期（2026-11-04 Eason：門市排班跟總部一樣要能整期清空）：每一格清成空白（請假也清）；指定休假（pins）保留，下次自動排班照用。
   // 休息日加班伺服器不准直接清空，先改回休息日再清（只留著「休」的話是手動格，自動排班會當成指定休、排不到他；2026-11-05 Fable 審查）
   if (q('#scClear')) q('#scClear').onclick = () => busy(q('#scClear'), async () => {
+    if (!(await settle(q('#scClear'), 'clear', '清空這一期'))) return;
+    const D = S.data;      // 等完存檔之後的伺服器版本
+    // 只清明天起（主管 2026-12-03 定案甲，比照自動排班）：今天和之前的格子不動。伺服器另外照同一個日子過濾（前端送什麼都一樣），這裡只是讓訊息講清楚
+    const from = D.editFrom || addDays(todayTaipei(), 1), part = from > D.dates[0];
+    if (from > D.dates[D.dates.length - 1]) { say(CLEAR_PAST_MSG, true); return rerender(); }
     const cells = [], ot = [];
     for (const st of D.staff) for (const d of D.dates) {
       const c = (D.days[st.emp_id] || {})[d];
-      if (!c) continue;
+      if (!c || d < from) continue;
       if (c.day_type === 'H' && c.shift_id) ot.push({ emp_id: st.emp_id, date: d });
       cells.push({ emp_id: st.emp_id, date: d });
     }
-    if (!cells.length) { say('這一期已經是空白的'); return rerender(); }
-    if (!(await confirmBox(`把 ${S.period} 這一期全部清空？請假（包含在「指定休假和人力需求」頁點的特休、事假）和休息日加班也會一起清掉，指定休假會保留；清完再按「自動排班」或自己排。`, '全部清空'))) return;
+    if (!cells.length) { say(part ? `這一期 ${md(from)} 起已經是空白的（今天和之前的格子不會清）` : '這一期已經是空白的'); return rerender(); }
+    if (!(await confirmBox(`把 ${S.period} 這一期${part ? ` ${md(from)} 起的格子清空？今天和之前的格子不會動。` : '全部清空？'}請假（包含在「指定休假和人力需求」頁點的特休、事假）和休息日加班也會一起清掉，指定休假會保留；清完再按「自動排班」或自己排。`, part ? `清空 ${md(from)} 起` : '全部清空'))) return;
     try {
-      if (ot.length) await mutate('saveDays', { cells: ot.map((c) => Object.assign({ day_type: 'H' }, c)) });
-      await mutate('saveDays', { cells: cells.map((c) => Object.assign({ clear: true }, c)), reason: 'clearPeriod' });
-      say('已清空這一期');
+      if (ot.length) await mutate('saveDays', { cells: ot.map((c) => Object.assign({ day_type: 'H' }, c)), reason: 'clearPeriod' });      // 休息日加班先改回休息日（同樣只動明天起）
+      const r = await mutate('saveDays', { cells: cells.map((c) => Object.assign({ clear: true }, c)), reason: 'clearPeriod' });
+      if (r && r.past) say(r.message, true);
+      else say(r && r.from ? `已清空 ${md(r.from)} 起的格子（今天和之前的沒有動）` : '已清空這一期');
     } catch (e) { say(e.message, true); }
     rerender();
   });
 
   // 鎖定／解鎖：只有管理系統個人帳號（scheduleAdmin）能做，不需要出勤核定密碼；門市帳號（共用店號）不能排班（hr-move-spec §10.1-2），畫面走不到這裡
-  const review = D.results.filter((x) => x.code === 'F9');   // 1-12：正職連上 7～12 天
-  const doLock = async () => {
+  const doLock = async (locked, review) => {
     try {
       if (locked) { await mutate('unlock'); say(pub && pub.kind === 'publish' ? '已解除鎖定，LINE 上的這一期班表會撤下' : '已解除鎖定'); }
       else {
@@ -497,10 +531,14 @@ export function renderBoard(ctx) {
     rerender();
   };
   if (q('#scLock')) q('#scLock').onclick = () => busy(q('#scLock'), async () => {
-    if (!locked && counts.block) { say(`還有 ${counts.block} 個地方不合規定，修正後才能鎖定`, true); return rerender(); }
+    if (!locked && !(await settle(q('#scLock'), 'lock', '確定班表並傳給同仁'))) return;
+    const D = S.data, locked2 = D.meta.locked, nBlock = D.results.filter((x) => x.level === 'block').length;      // 等完存檔之後的伺服器版本（不是按下去當時畫面上的數字）
+    const review = D.results.filter((x) => x.code === 'F9');   // 1-12：正職連上 7～12 天
+    if (locked2 !== locked) return rerender();      // 等的時候狀態變了（例：別的分頁已鎖）：重畫讓主管再看一次
+    if (!locked && nBlock) { say(`還有 ${nBlock} 個地方不合規定，修正後才能鎖定`, true); return rerender(); }
     if (locked && !(await confirmBox('解除鎖定後，同仁在 LINE 上會暫時看不到這一期的班表，改好要再鎖定。確定嗎？', '解除鎖定'))) return;
     if (!locked && review.length && !(await confirmBox(`這些同仁連續上班 7 天以上，要有部門主管同意：${review.map((x) => x.msg.split(' 到 ')[0]).join('、')}。確定已取得同意？會記進鎖定紀錄。`, '已取得同意，鎖定'))) return rerender();
-    await doLock();
+    await doLock(locked, review);
   });
   if (q('#scResend')) q('#scResend').onclick = () => busy(q('#scResend'), async () => {
     try { const r = await call('resend', { period: S.period }); await load(); say(r.publication && r.publication.status === 'sent' ? '已送到 LINE' : '還是送不出去，系統會每 5 分鐘自動再試'); }

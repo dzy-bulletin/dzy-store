@@ -3,7 +3,7 @@
 import { esc, busy, confirmBox } from '../../js/ui.js';
 import { timeText, shiftCode } from './hours.js';
 import { call, serial, calHtml, resultsHtml, issueMap, cellOptions, cellOfValue, valueOfCell, secondHtml, isExt, md, defaultSelfPeriod, WD } from './hq.js';
-import { weekday, periodOf, periodNo, periodStart, periodEnd, periodDates, shiftPeriod, parseLabel, diffDays, todayTaipei } from './period.js';
+import { weekday, periodOf, periodNo, periodStart, periodEnd, periodDates, shiftPeriod, parseLabel, diffDays, todayTaipei, addDays } from './period.js';
 import { canEdit } from './state.js';
 import { kindBox, bindKind } from './fixed.js';
 import { moduleResetKey } from '../../js/auth.js';
@@ -194,7 +194,7 @@ function drawSelf(ctx) {
   const off = (d) => (row.hire_date && d < row.hire_date) || (row.leave_date && d > row.leave_date) || (D.mode_from && d < D.mode_from);
   const openDay = (d) => !off(d) && !(row.lockBefore && d < row.lockBefore);
   const fillTag = `<span class="tag ${row.filled >= row.days ? 'on' : ''}" id="hqStatus">${row.filled >= row.days ? '這一期填完了' : `已填 ${row.filled}／${row.days} 天`}</span>`;
-  const acts = editable && shifts.length ? `<div class="row sc-acts"><label class="sc-chk" for="hqFillShift">平日上</label><select id="hqFillShift" aria-label="平日上哪個班">${shifts.map((s) => `<option value="${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('')}</select><button type="button" class="btn ghost" id="hqFill">填入空白的天</button>${dirMe ? '' : '<button type="button" class="btn ghost" id="hqRedo">清空這一期</button>'}</div><p class="hint">填入：週六休息日、週日例假、平日國定假日放假。${dirMe ? '' : '「清空這一期」會把這一期全部清成空白（請假也清），再用「填入空白的天」重填。'}</p>` : '';
+  const acts = editable && shifts.length ? `<div class="row sc-acts"><label class="sc-chk" for="hqFillShift">平日上</label><select id="hqFillShift" aria-label="平日上哪個班">${shifts.map((s) => `<option value="${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('')}</select><button type="button" class="btn ghost" id="hqFill">填入空白的天</button>${dirMe ? '' : '<button type="button" class="btn ghost" id="hqRedo">清空這一期</button>'}</div><p class="hint">填入：週六休息日、週日例假、平日國定假日放假。${dirMe ? '' : '「清空這一期」會把這一期清成空白（請假也清），再用「填入空白的天」重填。'}填入、清空都只動明天起，今天和之前的格子不會動。</p>` : '';
   const hint = (dirMe ? `<p class="hint mt" id="hqDirSelf">${esc(DIR_NOTE)}你可以點日期改自己的某一天，改過的不會被系統蓋回；不能清空。</p>` : '') + (editable
     ? '<p class="hint mt">點日期選班別或休假，存了就生效，約 1 分鐘內送到 LINE。四週變形：這一期（28 天）要有 4 天例假、4 天休息日，每兩週至少 2 天例假、最多連上 12 天；不合規定的地方會在上面紅字提醒。</p>'
     : `<p class="hint mt" id="hqLocked">${parseLabel(H.period) < parseLabel(D.curPeriod || 'T01') ? '這一期已經過了，只能看不能改。' : '這一期現在還不能改。'}</p>`);
@@ -216,7 +216,8 @@ function drawSelf(ctx) {
   bindShiftCard(ctx, el, D);
   if (q('#hqEmpSel')) q('#hqEmpSel').onchange = () => { H.emp = q('#hqEmpSel').value; H.sel = null; say(''); ctx.rerender(); };
   // 存檔（S11 存完同一趟附回整包、不再另外讀；S12/S13 排隊依序送，輪到才取最新版本）。early＝選了就存：編輯框先收起來，馬上可以點下一格
-  const save = (cellsIn, okMsg, early) => {
+  // reason：'hqFill'／'hqClear'＝整批（伺服器只動明天起，主管 2026-12-03「5 甲」）；okMsg 可以是函式（拿伺服器回應組訊息）
+  const save = (cellsIn, okMsg, early, reason) => {
     const period = H.period, sel0 = H.sel, stop = startTiming('save:hq'), ds = Object.keys(cellsIn), lab = ds.length === 1 ? md(ds[0]) : ds.length + ' 格';
     NOTICE.begin();
     if (early) { H.sel = null; say('存檔中…'); ctx.rerender(); }
@@ -224,10 +225,11 @@ function drawSelf(ctx) {
       let ok = true;
       try {
         const cur = (H.data && H.data.period === period ? H.data.staff.find((x) => x.emp_id === emp) : null) || row;      // 前一筆剛存完的新版本
-        const pr = call('selfSave', { period, emp_id: emp, version: cur.dirVer !== undefined ? cur.dirVer : cur.version, cells: cellsIn, withLoad: true }); const g = HC.gen;      // dirVer：總監的人工格存小表時用（伺服器 sched-dir manualSink）
-        await takeLoad(await pr, period, g);
+        const pr = call('selfSave', Object.assign({ period, emp_id: emp, version: cur.dirVer !== undefined ? cur.dirVer : cur.version, cells: cellsIn, withLoad: true }, reason ? { reason } : {})); const g = HC.gen;      // dirVer：總監的人工格存小表時用（伺服器 sched-dir manualSink）
+        const res = await pr;
+        await takeLoad(res, period, g);
         if (H.sel === sel0) H.sel = null;
-        if (NOTICE.has()) say(NOTICE.text(), true); else if (okMsg) say(okMsg);      // 前面有失敗的就一直顯示失敗（那格畫面維持原值、標紅框）
+        if (NOTICE.has()) say(NOTICE.text(), true); else if (res && res.past) say(res.message, true); else if (okMsg) say(typeof okMsg === 'function' ? okMsg(res || {}) : okMsg);      // 前面有失敗的就一直顯示失敗（那格畫面維持原值、標紅框）
       } catch (e) { ok = false; ds.forEach((d) => NOTICE.fail(emp + '|' + d, lab, e.message)); say(NOTICE.text(), true); if (e.code === 'CONFLICT') { try { await reload(); } catch (e2) { /* 留原畫面 */ } } }
       NOTICE.end();
       ctx.rerender(); stop(ok);
@@ -247,22 +249,28 @@ function drawSelf(ctx) {
   if (q('#hqFill')) q('#hqFill').onclick = () => busy(q('#hqFill'), async () => {
     const sid = q('#hqFillShift').value, out = {};
     if (!sid) { say('還沒有總部班別，請先請主管新增班別', true); return ctx.rerender(); }
+    // 只填明天起（主管 2026-12-03「5 甲」；伺服器同樣過濾）：今天和之前的空白不補
+    const from = D.editFrom || addDays(todayTaipei(), 1), part = from > periodDates(H.period)[0];
+    if (from > periodDates(H.period).slice(-1)[0]) { say('這一期的日子都已經到了，填入不會更動今天和之前的格子', true); return ctx.rerender(); }
     for (const d of periodDates(H.period)) {
-      if (!openDay(d)) continue;
+      if (!openDay(d) || d < from) continue;
       const c = cells[d] || {};
       if (c.t && !(c.t === 'W' && !c.s)) continue;      // 上班但沒選班別（2026-11-02 張淳：總部還沒建班別時按填入，平日全是沒班別的「班」）也當空白補上
       out[d] = patternCell(d, sid);
     }
-    if (!Object.keys(out).length) { say('沒有空白的天'); return ctx.rerender(); }
-    await save(out, '已填入空白的天，約 1 分鐘內送到 LINE；檢查一下上面的提醒');
+    if (!Object.keys(out).length) { say(part ? `${md(from)} 起沒有空白的天（今天和之前的格子不會填）` : '沒有空白的天'); return ctx.rerender(); }
+    await save(out, (r) => (r.from ? `已填入 ${md(r.from)} 起空白的天（今天和之前的沒有動），約 1 分鐘內送到 LINE；檢查一下上面的提醒` : '已填入空白的天，約 1 分鐘內送到 LINE；檢查一下上面的提醒'), false, 'hqFill');
   });
   // 清空這一期（2026-11-03 Eason：重排要能整個清空）：能改的日子全部清成空白（含請假），再用「填入空白的天」重填；平日國定假日畫面照樣預填國定假日假
   if (q('#hqRedo')) q('#hqRedo').onclick = () => busy(q('#hqRedo'), async () => {
+    // 只清明天起（主管 2026-12-03「5 甲」；伺服器同樣過濾）：今天和之前的格子不動
+    const from = D.editFrom || addDays(todayTaipei(), 1), part = from > periodDates(H.period)[0];
+    if (from > periodDates(H.period).slice(-1)[0]) { say('這一期的日子都已經到了，清空不會更動今天和之前的格子；要改請一格一格改', true); return ctx.rerender(); }
     const out = {};
-    for (const d of periodDates(H.period)) if (openDay(d) && cells[d] && cells[d].t) out[d] = { t: '' };
-    if (!Object.keys(out).length) { say('這一期已經是空白的'); return ctx.rerender(); }
-    if (!(await confirmBox(`把 ${H.period} 這一期全部清空？請假也會一起清掉，清完再用「填入空白的天」重新填。`, '全部清空'))) return;   // 跟門市同一種確認框（2026-11-05 Fable 審查）
-    await save(out, '已清空這一期，用「填入空白的天」重新填；約 1 分鐘內送到 LINE');
+    for (const d of periodDates(H.period)) if (d >= from && openDay(d) && cells[d] && cells[d].t) out[d] = { t: '' };
+    if (!Object.keys(out).length) { say(part ? `這一期 ${md(from)} 起已經是空白的（今天和之前的格子不會清）` : '這一期已經是空白的'); return ctx.rerender(); }
+    if (!(await confirmBox(`把 ${H.period} 這一期${part ? ` ${md(from)} 起的格子清空？今天和之前的格子不會動。` : '全部清空？'}請假也會一起清掉，清完再用「填入空白的天」重新填。`, part ? `清空 ${md(from)} 起` : '全部清空'))) return;   // 跟門市同一種確認框（2026-11-05 Fable 審查）
+    await save(out, (r) => (r.from ? `已清空 ${md(r.from)} 起的格子（今天和之前的沒有動），用「填入空白的天」重新填；約 1 分鐘內送到 LINE` : '已清空這一期，用「填入空白的天」重新填；約 1 分鐘內送到 LINE'), false, 'hqClear');
   });
 }
 

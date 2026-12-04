@@ -1,6 +1,7 @@
 // 排班前端計時（排班批次 1，2026-12-02）：量「使用者實際等多久」——存一格、切期別、自動排班，從按下去到畫面更新完。
 // 只存在這台瀏覽器的 localStorage（最近 MAX 筆）＋ window.schTiming（看法：schTiming.summary() 每種動作筆數、中位數、90 百分位；schTiming.dump() 逐筆；schTiming.clear()）。
-// 不送到任何伺服器、不新增任何對外服務。用途：批次 1 上線前後各量一輪對照（kind 一覽：save:store／save:hq／save:fixed／period:store／period:hq／period:fixed／auto:store；hit＝快取命中）。
+// 不送到任何伺服器、不新增任何對外服務。用途：批次 1 上線前後各量一輪對照（kind 一覽：save:store／save:hq／save:fixed／period:store／period:hq／period:fixed／auto:store；hit＝快取命中；
+//  批次 2・B1 起門市存格多一種 draw:store＝按下去到格子先畫好（使用者實際等的），save:store 帶 opt:1＝樂觀更新後的伺服器來回）。
 const KEY = 'dzystore_schtiming';
 export const MAX = 300;
 const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());

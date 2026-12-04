@@ -57,3 +57,12 @@ export function setupChecklist(D) {
     allDone: items.every((i) => i.level === 'opt' || i.ok),
   };
 }
+
+// 自動排班「排不出來」（只剩輸入問題，auto.js inputProblems）要去哪幾頁修（排班批次 2・B11；第 1 輪補修改成依每一條的類型）：
+//  沒設正職或計時 → 同仁（staff）；其餘都是指定休假／上班的問題（不在職不能指定、指定的班別不存在或不在他能上的班裡、一週指定上班超過 5 天）→ 指定休假和人力需求（needs）
+export const GO_LABEL = { staff: '同仁', needs: '指定休假' };
+export function inputGoTabs(problems) {
+  const out = [];
+  for (const p of problems || []) { const t = /還沒設定正職或計時/.test(p) ? 'staff' : 'needs'; if (!out.includes(t)) out.push(t); }
+  return out;
+}

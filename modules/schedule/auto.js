@@ -794,6 +794,8 @@ function scheduleCore(ctx, opts, guoSkip, keepManual) {
   }
 
   const blocks = res.filter(r => r.level === 'block');
-  if (blocks.length) return { ok: false, days: null, problems: problems.concat(blocks.map(b => b.msg)), results: res };
+  // 排班體驗批次 2・B11（2026-12-02 主管「全部照建議」）：排完還有「擋」也回傳這份草稿（draft），由伺服器照存、紅字照列，鎖定時才總檢。
+  //  ok 仍＝零「擋」（autoSchedule 挑哪一份的邏輯、排出來的格子都跟以前逐位元組相同，只是以前這裡丟掉 days）；notes＝不含「擋」的提醒；輸入問題（inputProblems）照舊 days:null 不排
+  if (blocks.length) return { ok: false, draft: true, days: out, notes: problems, problems: problems.concat(blocks.map(b => b.msg)), results: res };
   return { ok: true, days: out, problems, results: res };
 }

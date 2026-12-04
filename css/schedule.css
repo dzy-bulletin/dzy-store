@@ -272,6 +272,7 @@ button.hq-day{cursor:pointer}
 .sc-imptbl td.chg { background: #fbf1d2; }
 .sc-imptbl td.bad { background: #fbe5e2; color: #b3362b; }
 .sc-imptbl td.skip, .sc-imptbl td.keep { color: var(--muted); }
+.sc-imptbl td.past{color:#a8a29a;background:#f4f2ee}      /* 匯入預覽：今天和之前不套用（排班 2026-12-03） */
 .sc-impfixes { display: grid; gap: 6px; }
 .sc-impfix { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; border-top: 1px dashed var(--line); padding-top: 6px; font-size: 13.5px; }
 .sc-impfix select { max-width: 220px; }
@@ -285,3 +286,5 @@ button.hq-day{cursor:pointer}
 .sc-kind { display: inline-flex; gap: 4px; align-items: center; font-size: 14px; cursor: pointer; }
 .sc-kind input { width: 18px; height: 18px; margin: 0; }
 .save-fail{outline:2px solid #c0392b;outline-offset:-2px}
+/* 樂觀更新：格子先畫好、還沒存回來（排班批次 2・B1）——淡一點＋虛線框，回來就恢復 */
+.sc-c.pend,.sc-drow.pend{opacity:.6;outline:1px dashed #888;outline-offset:-2px}
