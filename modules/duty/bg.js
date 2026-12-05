@@ -24,6 +24,7 @@ export async function refreshJobs() {
   try { r = await call('mirror_jobs', {}); } catch (e) { return lastItems; }
   lastItems = Array.isArray(r && r.items) ? r.items : [];
   S.bgJobs = lastItems;
+  S.mNotices = Array.isArray(r && r.m_notices) ? r.m_notices : [];      // 考勤正本：「需要重新核定」通知（伺服器開關沒開＝沒有這欄＝空）
   for (const it of lastItems) {
     const f = waiting.get(Number(it.id));
     if (f && it.state !== 'pending') { waiting.delete(Number(it.id)); try { f(it); } catch (e) { /* 卡片已經不在畫面上 */ } }
@@ -45,8 +46,23 @@ export function rejectBar(onGo) {
   };
   const draw = () => {
     const list = rejectedJobs();
+    const ns = Array.isArray(S.mNotices) ? S.mNotices : [];
     bar.textContent = '';
-    bar.hidden = !list.length;
+    bar.hidden = !list.length && !ns.length;
+    // 考勤正本（WP3，design.md 4.2 第 3 步）：Google 沒收下、系統已撤回的核定——字由伺服器給（含姓名），這裡只照列；「知道了」收起來
+    for (const n of ns) {
+      const row = h('div', 'du-bgbar-r du-mnotice');
+      row.append(h('span', 'du-bgbar-w', String(n.text || '')));
+      if (onGo && n.date && n.emp_id && /^\d{4}-\d{2}-\d{2}$/.test(n.date)) {
+        const go = h('button', 'btn sm', '去重新核定', { type: 'button' });
+        go.onclick = () => onGo(n.date, n.emp_id);
+        row.append(go);
+      }
+      const ok = h('button', 'btn sm ghost', '知道了', { type: 'button' });
+      ok.onclick = async () => { ok.disabled = true; try { await call('m_notice_ack', { id: n.id }); } catch (e) { /* 下次再收 */ } await refreshJobs(); };
+      row.append(ok);
+      bar.append(row);
+    }
     if (!list.length) return;
     const nm = names();
     bar.append(h('div', 'du-bgbar-t', '被退回 ' + list.length + ' 筆：打卡系統沒有接受，請重新處理'));
