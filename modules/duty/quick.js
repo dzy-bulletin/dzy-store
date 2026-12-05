@@ -24,6 +24,11 @@ import { confirmBox } from '../../js/ui.js';      // 審單出勤試算（2026-1
 // 總開關：改成 false、重新發布網站，手機也回到舊畫面（不必動別的）
 export const QUICK_ON = true;
 
+// 卡片按鈕「請同仁補單」（wait）、「先跳過」（skip）不畫出來（2026-12-06 主管指示）：背後功能全部保留（addWait／duty_wait_add、skipSet／sessionStorage、「等同仁補單」分組、
+//   「已跳過」區與「取消跳過」、同仁補單後自動結案）。要恢復顯示：把下面這個 Set 清空（new Set()）就好，只有這一處。
+//   __DQ_SHOW_ACTS＝測試用開關（e2e 用 add_init_script 設成 true，讓原本測 wait／skip 功能的案例照跑；正式環境不會有這個值）。
+export const HIDE_ACTS = new Set(['wait', 'skip']);
+const actHidden = (a) => HIDE_ACTS.has(a && a.id) && !(typeof window !== 'undefined' && window.__DQ_SHOW_ACTS === true);
 const SKIP_KEY = 'dzystore_dutyquick_skip';     // 「先跳過」只存在這個分頁（sessionStorage），不寫任何資料
 // 完整頁都只進去這一次，不記住（2026-11-09 Eason：切分頁不該跑回舊畫面）。這個值只有示範模式看：其他 e2e 用它預設停在舊畫面，正式網站不讀
 // e2e 舊測試（示範模式）照舊分組：localStorage dzystore_core＝'0' 時不套「打卡＋單」（2026-11-14；正式網站一律套）
@@ -1201,7 +1206,7 @@ export function renderQuick(ctx) {
     const list = acts.slice();
     if (canWait(p) && !list.some((a) => a.id === 'wait')) list.splice(list.findIndex((a) => a.id === 'skip') >= 0 ? list.findIndex((a) => a.id === 'skip') : list.length, 0, { id: 'wait', label: '請同仁補單，先放到「等同仁補單」', primary: false });
     if (!list.some((a) => a.id === 'full')) list.push({ id: 'full', label: '手動修改', primary: false });
-    list.forEach((a) => {
+    list.filter((a) => !actHidden(a)).forEach((a) => {      // 隱藏「請同仁補單」「先跳過」：所有卡片狀態的動作列都從這裡畫（HIDE_ACTS）；只剩手動修改也照常顯示
       let label = a.id === 'full' ? fullLabel(a, p) : a.label;
       if (a.id === 'reject' && u.rejecting) label = '確定退回';
       if (a.id === 'proxy' && u.proxyOpen) label = '送出（幫同仁開單，等總監審核）';
@@ -1334,7 +1339,7 @@ export function renderQuick(ctx) {
     const ws = (st.waits || []).filter((w) => !(w.date === st.date && st.people.some((p) => p.key === Q.keyOf(w) && p.status === 'done')));
     const sec = h('div', 'dq-waits');
     sec.append(h('div', 'dq-sec muted', '等同仁補單 ' + ws.length + ' 筆'));
-    if (!ws.length) { sec.append(h('div', 'dq-done', '沒有在等同仁補的單。按「請同仁補單」的人會放在這裡，同仁補好單、核准後會回到上面讓你核定。')); return sec; }
+    if (!ws.length) { sec.append(h('div', 'dq-done', '沒有在等同仁補的單。在等同仁補單的人會放在這裡，同仁補好單、核准後會回到上面讓你核定。')); return sec; }
     ws.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach((w) => {
       const row = h('div', 'dq-wait', null, { 'data-key': Q.keyOf(w), 'data-date': w.date });
       const ok = arrived(w);
