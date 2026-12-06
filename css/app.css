@@ -1021,3 +1021,119 @@ body.embed .dq-legend{border-color:var(--dzy-line);border-radius:var(--dzy-radiu
 /* 已核定那一行：淡綠底、綠字（2026-11-17 Eason） */
 .dq-toggle.dq-donetg{background:#ecfdf5;border-color:#a7f3d0;color:#047857}
 body.embed .dq-toggle.dq-donetg{border-color:#a7f3d0}
+
+/* ===== 核定工時「只看重點」瘦身版（2026-12-06 Eason 選設計 A；.dq-slim 只在只看重點模式出現，全部展開照舊）=====
+   只改版面與收合，不換色、不換字：顏色與字級全部沿用上面已有的變數與色值（var(--line)、var(--ok)、var(--bad)、calc(N px * var(--fz)) 等）。 */
+/* 頁首壓成一塊：日期列＋還剩 N 人＋「⋯」／三顆膠囊／本月還有 N 天沒核定＋顏色說明 */
+.dq-headslim{gap:8px 10px;padding:10px 12px}
+.dq-hrow1{display:flex;align-items:center;gap:10px;flex-basis:100%;min-width:0}
+.dq-hrow1 .dq-hleft{flex:1;min-width:0}
+.dq-headslim .dq-left{flex:none;font-weight:700}
+.dq-hmore{font:inherit;flex:none;width:44px;min-height:44px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--black);font-weight:900;font-size:calc(18px * var(--fz));line-height:1;cursor:pointer}
+.dq-hmore[aria-expanded=true]{background:var(--black);color:#fff}
+.dq-headslim .dq-nav{flex:1 1 100%;max-width:none;margin-top:0}
+.dq-pills{display:flex;gap:8px;flex-basis:100%;min-width:0}
+.dq-pill{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:40px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:#fff;white-space:nowrap}
+.dq-pk{font-size:calc(13px * var(--fz));color:var(--muted)}
+.dq-pv{font-size:calc(16px * var(--fz));font-weight:900;font-variant-numeric:tabular-nums}
+.dq-pill.bad .dq-pv{color:var(--bad)} .dq-pill.warn .dq-pv{color:#b86a00} .dq-pill.ok .dq-pv{color:var(--ok)}
+.dq-hmeta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;flex-basis:100%;min-width:0}
+.dq-hmeta .dq-pend{min-width:0}
+.dq-hmeta .dq-pend:not(.fold){flex-basis:100%}
+.dq-hmeta .dq-pend.fold .du-pa{margin:0;padding:6px 12px;border-radius:999px}
+.dq-hmeta .dq-pend:not(.fold) .du-pa{margin:0}
+.dq-lgbtn{font:inherit;min-height:40px;padding:0 6px;border:0;background:transparent;color:var(--red);font-weight:700;cursor:pointer;margin-left:auto}
+.dq-lgbtn[aria-expanded=true]{text-decoration:underline}
+.dq-hmenu[hidden]{display:none}
+.dq-hmenu{flex-basis:100%;display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--line);padding-top:8px}
+.dq-hmw{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.dq-hmw .dq-sumv{font-size:calc(15px * var(--fz))}
+/* 核定通過：標題右邊放「展開逐筆看時間軸」 */
+.dq-slim .dq-oktop{align-items:center}
+.dq-slim .dq-oktop .dq-okopen{margin-left:auto}
+/* 矮時間軸：單行，只留打卡起訖時間；不畫刻度數字列、小時格線、班表括號 */
+.tl-slim{gap:0}
+.tl-slim .tl-track{height:calc(38px * var(--fz))}
+.tl-slim .tl-track.tl-two{height:calc(52px * var(--fz))}
+.tl-slim .tl-plan{top:calc(9px * var(--fz));bottom:calc(2px * var(--fz))}
+.tl-slim .tl-punch,.tl-slim .tl-dev,.tl-slim .tl-track .tl-away{top:calc(12px * var(--fz));height:calc(10px * var(--fz))}
+.tl-slim .tl-rest{top:calc(16px * var(--fz))}
+.tl-slim .tl-dot{top:calc(9px * var(--fz));height:calc(16px * var(--fz))}
+.tl-slim .tl-form{top:calc(8px * var(--fz));bottom:calc(12px * var(--fz))}
+.tl-slim .tl-ann{top:calc(0px * var(--fz))}
+/* 要處理的卡：姓名＋班表＋徽章／矮時間軸／結論句（申請＋比對併成一句）和條件式提醒／一顆主按鈕＋「⋯」 */
+.dq-slim .dq-card{gap:6px;padding:10px 12px}
+.dq-cbot{display:flex;flex-direction:column;gap:8px;min-width:0}
+.dq-cleft{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1}
+.dq-concl{font-size:calc(14px * var(--fz));overflow-wrap:anywhere}
+.dq-concl .dq-arrow{color:var(--muted)}
+.dq-cbot>.dq-acts{flex-direction:row;align-items:stretch;gap:8px}
+.dq-cbot>.dq-acts .dq-act{flex:1 1 auto;min-height:48px}
+.dq-cbot>.dq-acts .dq-cancel{flex:none}
+.dq-more{font:inherit;flex:none;width:48px;min-height:48px;border:1.5px solid #d5ccbe;border-radius:10px;background:#fff;color:var(--black);font-weight:900;font-size:calc(18px * var(--fz));line-height:1;cursor:pointer}
+.dq-more[aria-expanded=true]{background:var(--black);color:#fff;border-color:var(--black)}
+.dq-more:disabled{opacity:.55;cursor:default}
+.dq-morelist{display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.dq-morelist .dq-act{justify-content:flex-start;text-align:left;min-height:48px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--black);font-weight:700;padding:0 4px}
+.dq-morelist .dq-act:last-child{border-bottom:0}
+/* 四個收合行（現在不能核定、未出勤、已核定、其他申請）：手機一行一個，點了才展開 */
+.dq-folds{display:flex;flex-direction:column;gap:6px}
+.dq-fold{display:flex;flex-direction:column;gap:8px}
+.dq-fold>.dq-toggle{margin-top:0;min-height:48px}
+.dq-foldbody{display:flex;flex-direction:column;gap:10px}
+.dq-foldwarn{font-weight:900}
+/* 電腦版（含嵌在管理系統裡）：容器放寬、要處理的卡兩欄、按鈕在卡片右下、頁首一排、收合行排成一列、核定通過的一鍵鈕在右側 */
+@media (min-width:861px){
+  .dq.dq-slim{max-width:1200px}
+  .dq-headslim{flex-wrap:wrap}
+  .dq-headslim .dq-hrow1,.dq-headslim .dq-hrow1 .dq-hleft,.dq-headslim .dq-hmeta{display:contents}
+  .dq-headslim .dq-title{order:1}
+  .dq-headslim .dq-nav{order:2;flex:0 0 auto}
+  .dq-headslim .dq-date{flex:0 0 150px}
+  .dq-headslim .dq-navb{flex:none;padding:0 12px}
+  .dq-headslim .dq-navt{display:none}      /* 電腦版頁首一排放不下：前一天／後一天只留箭頭（按鈕本來就有 aria-label） */
+  .dq-headslim .dq-navb{min-width:44px}
+  .dq-headslim .dq-pills{order:3;flex:0 1 auto;margin-left:auto}
+  .dq-headslim .dq-pill{flex:none;padding:4px 14px}
+  .dq-headslim .dq-pend{order:4;flex:0 1 auto}
+  .dq-headslim .dq-pend:not(.fold){order:10;flex-basis:100%}
+  .dq-headslim .dq-lgbtn{order:5;margin-left:0}
+  .dq-headslim .dq-left{order:6}
+  .dq-headslim .dq-hmore{order:7}
+  .dq-headslim .dq-hmenu{order:11}
+  /* 頁首「⋯」要跟日期、膠囊同一列、靠最右（2026-12-06 驗收）：把間距與膠囊內距收緊，一排放得下；本月待核定提醒太長時可縮 */
+  .dq-headslim{gap:8px}
+  .dq-headslim .dq-date{flex:0 0 132px}
+  .dq-headslim .dq-pill{padding:4px 10px}
+  .dq-headslim .dq-pend{min-width:0}
+  .dq-headslim .dq-left,.dq-headslim .dq-lgbtn{white-space:nowrap}
+  /* 不在管理系統裡面開（頁面左邊還有選單、頁首只有約 970 寬）：一排放不下，「⋯」仍留在第一列最右，提醒、顏色說明、還剩幾人排第二列 */
+  body:not(.embed) .dq-headslim::after{content:"";order:5;flex:0 0 100%;height:0}
+  body:not(.embed) .dq-headslim .dq-hmore{order:4}
+  body:not(.embed) .dq-headslim .dq-pend{order:6}
+  body:not(.embed) .dq-headslim .dq-lgbtn{order:7}
+  body:not(.embed) .dq-headslim .dq-left{order:8;margin-left:auto}
+  body:not(.embed) .dq-headslim .dq-pend:not(.fold){order:10}
+  .dq-slim .dq-okbox{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;align-items:center}
+  .dq-slim .dq-okbox>.dq-oktop,.dq-slim .dq-okbox>.dq-names{grid-column:1}
+  .dq-slim .dq-oktop .dq-sub{margin-left:auto}      /* 「打卡＋單對得上…」那句跟線上版一樣靠右；「展開逐筆」接在它右邊 */
+  .dq-slim .dq-oktop .dq-sub+.dq-okopen{margin-left:0}
+  .dq-slim .dq-okbox>.dq-ok-all{grid-column:2;grid-row:1 / span 2;min-width:260px;height:54px}
+  .dq.dq-slim{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
+  .dq.dq-slim>*{grid-column:1 / -1}
+  .dq.dq-slim>.dq-card:not(.dq-wide){grid-column:auto}
+  .dq-cbot{flex-direction:row;align-items:flex-end;justify-content:space-between;gap:12px}
+  .dq-cbot>.dq-acts{flex:none;align-self:flex-end}
+  .dq-cbot>.dq-acts .dq-act{flex:none;min-height:42px;padding:0 18px;white-space:nowrap}
+  .dq-more{width:42px;min-height:42px}
+  .dq-folds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:start}
+  .dq-fold{display:contents}
+  .dq-fold>.dq-toggle{grid-row:1}
+  .dq-folds>.dq-fold:nth-child(1)>.dq-toggle{grid-column:1}
+  .dq-folds>.dq-fold:nth-child(2)>.dq-toggle{grid-column:2}
+  .dq-folds>.dq-fold:nth-child(3)>.dq-toggle{grid-column:3}
+  .dq-folds>.dq-fold:nth-child(4)>.dq-toggle{grid-column:4}
+  .dq-fold>.dq-foldbody{grid-column:1 / -1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .dq-fold>.dq-foldbody>:not(.dq-card){grid-column:1 / -1}
+  .dq-fold>.dq-foldbody>.dq-card.dq-wide{grid-column:1 / -1}
+}

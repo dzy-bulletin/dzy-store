@@ -699,9 +699,7 @@ function buildCard(emp, date, bopt) {
   const offHint = pv.offPunch ? h('div', 'du-offhint', C.OFF_PUNCH_HINT) : null;      // 排休卻有打卡、沒有已核准的加班申請（申請到了由 __applyReq 收掉）
   if (offHint) body.append(offHint);
   const totalBox = h('div', 'du-total'); const breakToggle = h('button', 'du-breaktoggle', '', { type: 'button' }); breakToggle.hidden = true;
-  // single：一行步驟說明（原型 .dq-steps），卡片裡「已核准的申請」「待審的申請」都放在它上面、時段在它下面
-  const stepsEl = single ? h('div', 'dq-steps') : null;
-  if (stepsEl) { ['1. 改上下班時間', '2. 需要時填請假、遲到', '3. 按最下面送出'].forEach((t, i) => { if (i) stepsEl.append('　'); stepsEl.append(h('span', null, t)); }); body.append(stepsEl); }
+  // 手動修改卡的「1. 改上下班時間　2. 需要時填請假、遲到　3. 按最下面送出」三步驟說明已拿掉（2026-12-06 瘦身，Eason 選設計 A）；single：卡片裡「已核准的申請」「待審的申請」放在時段上面
   body.append(periodRows, totalBox);
   // 「更多」（2026-11-14 第 4 項）：今天沒休息、請假註記、遲到分鐘、加一段平常收起來；有假單、出差、遲到、已填過值就自動打開
   const moreBtn = h('button', 'du-morebtn', '更多：請假、遲到分鐘、加一段 ▾', { type: 'button', 'aria-expanded': 'false' });
@@ -989,7 +987,7 @@ function buildCard(emp, date, bopt) {
   const leaveWarn = h('div', 'du-leavewarn', '', { role: 'note' }); leaveWarn.hidden = true;
   if (single) body.insertBefore(verdict, moreBtn);      // single：檢查結果在時數下面（時段 → 時數 → 檢查結果 → 更多 → 送出）
   else body.insertBefore(verdict, badge.nextSibling);
-  const topAnchor = () => (single ? stepsEl : verdict);      // 卡片裡的待審單、提醒放在這個元素上面
+  const topAnchor = () => (single ? periodRows : verdict);      // 卡片裡的待審單、提醒放在這個元素上面
   let editOpen = single;      // single：手動區一直是開的
   const editEls = () => [periodRows, totalBox, moreBtn, actions].concat(moreBox.hidden ? [] : [moreBox]);
   const setEdit = on => { if (single) on = true; editOpen = on; editEls().forEach(x => { x.hidden = !on; }); if (!on) moreBox.hidden = true; else { try { if (localStorage.getItem('dzystore_dutymore') === '1') moreBox.hidden = false; } catch (e) {} } };
@@ -1747,7 +1745,7 @@ function buildCard(emp, date, bopt) {
       b.onclick = () => { fill(fillables); b.remove(); setNote('已依申請填好，確認後按送出核定。'); };
       rbox.insertBefore(b, note);
     } else if (!multi && fillable && !emp.approved) { fill(fillables); markSys(); }
-    periodRows.parentNode.insertBefore(rbox, single ? stepsEl : (tag || periodRows));    // 順序：申請說明 → 來自申請 → 時段（single：申請說明 → 步驟說明 → 來自申請 → 時段）
+    periodRows.parentNode.insertBefore(rbox, single ? periodRows : (tag || periodRows));    // 順序：申請說明 → 來自申請 → 時段（single：申請說明 → 來自申請 → 時段）
     // 已核准的申請收成一行（2026-11-14）：點開才看每張與作廢鈕；有多張同類要主管選、或已核定過要重填的才一開始就打開
     if (card.__rline) card.__rline.remove();
     const KL = { ot: '加班', leave: '請假', trip: '出差', miss: '忘打卡' };
