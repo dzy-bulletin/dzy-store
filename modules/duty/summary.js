@@ -1,10 +1,12 @@
 // 申請單彙整（2026-11-02，docs/req-print/spec.md §4–§5）：一個月的請假、加班、出差、忘打卡申請＋核定結果，篩選、對帳、合計，
-// 印一覽表（A4 橫）、印單張（A4 直，一筆一頁）、匯出 Excel。只讀：這一頁不能核准、退回、作廢任何單據。
+// 印一覽表（A4 橫）、印單張（A4 直，一筆一頁）、匯出 Excel。這一頁不能核准、退回；唯一能動單據的是「作廢」（2026-12-07）：已核准的單（含日期還沒到的）按該列的「作廢」、寫理由，
+// 走跟核定工時同一個動作 mgr_req_void（void-req.js 兩頁共用；誰能作廢、鎖月、上一層主管的規則都在伺服器，這裡只決定要不要畫鈕、把後端訊息原文顯示出來）。
 // 資料：mgr_req_month {ym}（全部門市走 callAll）；換月份才重讀，其他篩選只在前端。對帳與合計的規則在 summary-calc.js（純函式）。
 import { S, call, callAll, h, tipText } from './state.js';
+import { voidReq, canVoidReqRow, VOID_PLACEHOLDER, VOID_NEED_REASON, VOID_DAY_WARN, VOID_DAY_MAYBE, VOID_UPPER_BTN, VOID_UPPER_TIP } from './void-req.js';      // 作廢已核准的單（核定工時同一套，2026-12-07）
 import { xLine, MONTH_TAIL } from './mirror-line.js';      // 資料更新於（整月申請從副本給時，2026-11-20）
 import { taipeiToday, tsLabel, shortDate } from './calc.js';
-import { buildRows, filterRows, totals, empKey, empOptions, empResolve, ALL_EMP, numbered, defaultYm, ymAdd, ymLabel, xlsSafe, CAT_LABEL, CAT_ORDER, SLIP_TITLE, MERGED, OT_NOTE, compBankRows, compSheet, compNoneText, COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText, otReqNote, otReqHoursBy } from './summary-calc.js';
+import { buildRows, filterRows, sortRows, totals, empKey, empOptions, empResolve, ALL_EMP, numbered, defaultYm, ymAdd, ymLabel, xlsSafe, CAT_LABEL, CAT_ORDER, SLIP_TITLE, MERGED, OT_NOTE, compBankRows, compSheet, compNoneText, COMP_HEAD, COMP_CARD_NOTE, compOver, compBalText, otReqNote, otReqHoursBy } from './summary-calc.js';
 // 總部同仁出差單（2026-11-27）：伺服器帶 hq_trip:1 才用得到（開關 HQ_TRIP_ON）；沒帶時下面所有 hq 分支都不走，畫面跟以前一樣
 import * as HQ from './summary-hq.js';
 import { hqFilter, hqCounts, hqEmpOptions, hqEmpResolve, HQ_TEXT } from './summary-hq-calc.js';
@@ -24,7 +26,7 @@ function state() {
   if (!SM || SM.ck !== ctxKey()) {
     SM = { ck: ctxKey(), ym: defaultYm(taipeiToday()), data: null, rows: [], err: null, tok: 0,
       f: { stores: null, kinds: CAT_ORDER.slice(), status: 'approved', empText: '', check: false }, picked: new Set(),
-      hqAvail: false, hq: HQ.init(), hqWant: HQ.savedOn(), hqOk: 'all', hqPrev: null };      // 總部同仁（hq_trip）：hqAvail＝伺服器有帶；hqWant＝使用者打開了
+      hqAvail: false, hq: HQ.init(), hqWant: HQ.savedOn(), hqOk: 'all', hqPrev: null, jv: new Set() };      // 總部同仁（hq_trip）：hqAvail＝伺服器有帶；hqWant＝使用者打開了
   }
   return SM;
 }
@@ -78,7 +80,7 @@ function load(out) {
   out.append(h('div', 'card du-center', '載入中…'));
   (S.all ? callAll('mgr_req_month', { ym: st.ym }) : call('mgr_req_month', { ym: st.ym })).then(r => {
     if (!SM || SM.ck !== ck || tok !== st.tok) return;
-    st.err = null; st.data = r || {};
+    st.err = null; st.data = r || {}; st.jv = new Set();      // 重讀：剛作廢的那幾列不再特別留著
     const prevEmp = empFilter(st).emp;      // 原本選定的那一位（從清單點選的）
     st.rows = buildRows(st.data, { store: '', storeName: storeNameOf() });
     st.hqAvail = HQ.avail(st.data); st.hq.rowsAt = Date.now();
@@ -170,7 +172,7 @@ function drawBar(bar, out) {
   const st = SM;
   bar.innerHTML = '';
   bar.append(h('h2', 'sm-h', '申請單總表'));
-  { const t = h('p', 'hint'); t.append(tipText('一個月的申請與核定結果（只能看、印、匯出）', '包含請假、加班、出差、忘打卡申請，以及核定工時送出的核定結果（薪資讀的是核定結果）。核准或退回請到「申請審核」。')); bar.append(t); }
+  { const t = h('p', 'hint'); t.append(tipText('一個月的申請與核定結果（可看、印、匯出；已核准的單可作廢）', '包含請假、加班、出差、忘打卡申請，以及核定工時送出的核定結果（薪資讀的是核定結果）。核准或退回請到「申請審核」；已核准的單（包括日期還沒到的）要作廢，按該列最右邊的「作廢」。')); bar.append(t); }
   const g = h('div', 'sm-filters');
   // 月份：往前兩年到下個月（伺服器最遠收到下個月）
   const fm = h('div', 'fld sm-f'); fm.append(h('label', null, '月份', { for: 'smYm' }));
@@ -261,6 +263,10 @@ function drawOut(out) {
     HQ.topLines(st, hqCounts(filt(st, { noOk: true }), st.hq.map, HQ.curStore(), st.hq.marks)).forEach(x => out.append(x));
   }
   const rows = filt(st), t = totals(rows);
+  // 剛作廢的列（狀態變已作廢）在「只看已核准」時也先留在畫面上，讓主管看到它變了；合計、列印、匯出照一般篩選（不含它），重讀或換月份才消失
+  if (st.jvKeep) st.jvKeep = false; else st.jv = new Set();      // 剛作廢的列只留到下一次重畫（換篩選、換月份、重讀）；連續作廢時 voidAsk 會先標 jvKeep
+  const kept = st.jv.size ? filt(st, { status: 'all' }).filter(r => st.jv.has(r.key) && !rows.some(x => x.key === r.key)) : [];
+  const shown = kept.length ? sortRows(rows.concat(kept)) : rows;
   const nCheck = filt(st, { check: true }).length;
   const top = h('div', 'sm-top');
   const cb = h('button', 'sm-checkbtn' + (nCheck ? ' warn' : ''), '要確認 ' + nCheck + ' 筆', { type: 'button', id: 'smCheckBtn' });
@@ -291,8 +297,8 @@ function drawOut(out) {
   };
   acts.append(pl, ps, pc, xl);
   out.append(acts, msg);
-  if (!rows.length) { out.append(h('div', 'card du-center sm-empty', st.rows.length ? '目前的篩選沒有符合的資料。' : ymLabel(st.ym) + '沒有申請單或核定結果。')); return; }
-  out.append(table(rows, out));
+  if (!shown.length) { out.append(h('div', 'card du-center sm-empty', st.rows.length ? '目前的篩選沒有符合的資料。' : ymLabel(st.ym) + '沒有申請單或核定結果。')); return; }
+  out.append(table(shown, out));
 }
 
 // ---- 本月補休帳總表（2026-11-14 Eason）：每位正職本月已核准加班、已補休、加班扣掉補休後；數字是薪資系統的補休帳（同申請審核那句「本月補休帳」）----
@@ -428,6 +434,8 @@ function table(rows, out) {
   if (multi) thr.append(h('th', null, '門市'));
   COLS.forEach(([k, label]) => thr.append(h('th', 'sm-c-' + k, label)));
   if (hqOn) thr.append(h('th', 'sm-c-ok', HQ_TEXT.OK_FIELD), h('th', 'sm-c-note', HQ_TEXT.NOTE));
+  const voidOn = rows.some(voidKind);      // 這一頁有哪一列能作廢才多一欄「作廢」（沒有就跟以前完全一樣）
+  if (voidOn) thr.append(h('th', 'sm-c-act', '作廢'));
   tbl.append(h('thead')); tbl.tHead.append(thr);
   const tb = h('tbody');
   for (const { seq, r } of numbered(rows)) {
@@ -452,10 +460,77 @@ function table(rows, out) {
       tr.append(...HQ.cells(st, r, cur, tr, { msg: (x, bad) => { const m = msgEl(); if (m) { m.className = 'sm-msg' + (bad ? ' bad' : ''); m.textContent = x ? (bad ? '✕ ' : '') + x : ''; } }, changed: () => hqTop(out) }));
       if (HQ.hqUnmapped(st, r, cur)) { const e = tr.querySelector('.sm-c-emp'); if (e) e.append(h('span', 'sm-unmapped', HQ_TEXT.UNMAPPED)); }
     }
+    if (voidOn) tr.append(voidCell(r, out));
     tb.append(tr);
   }
   tbl.append(tb); wrap.append(tbl);
   return wrap;
+}
+
+// ---- 作廢已核准的單（2026-12-07，主管要能在總表作廢日期還沒到的單）----
+// 只有「已核准」的申請列（不含核定列、待審、退回、取消、已作廢）、而且這個人有作廢或審核權限才畫鈕；值班主管本人的單畫停用的「交給上一層主管處理」。
+// 沒有日期限制：日期還沒到的單照樣能作廢（打卡端 handleMgrReqVoid_ 與營運系統 mgr_req_void 都沒有擋未來日期，見 PR 說明）。
+const voidKind = r => (r.src === 'req' && r.status === 'approved' && canVoidReqRow(r.emp_id, r.store) ? (r.self ? 'upper' : 'ok') : '');
+const voidWhat = r => shortDate(r.date) + ' ' + r.name + ' ' + (r.catLabel || r.kindLabel);
+function voidCell(r, out) {
+  const td = h('td', 'sm-c-act', null, { 'data-l': '作廢' }), k = voidKind(r);
+  if (!k) return td;      // 沒有鈕的列留空（手機卡片模式整格收掉）
+  const b = h('button', 'btn sm ghost sm-void', '作廢', { type: 'button', title: '作廢＝這張單不算', 'aria-label': '作廢 ' + voidWhat(r) });
+  if (k === 'upper') { b.disabled = true; b.textContent = VOID_UPPER_BTN; b.title = VOID_UPPER_TIP; }
+  else b.onclick = () => voidAsk(r, b, out);
+  td.append(b);
+  return td;
+}
+// 理由框：就地開在那一列下面（同核定工時，不用 prompt）；同時只開一個，再按同一列的作廢＝收起
+function voidAsk(r, btn, out) {
+  const st = SM, tr = btn.closest('tr');
+  const old = document.getElementById('smVoidBox');
+  if (old) { const same = old.dataset.key === r.key; old.remove(); if (same) return; }
+  const row = h('tr', 'sm-voidrow', null, { id: 'smVoidBox', 'data-key': r.key });
+  const td = h('td', null, null, { colspan: String(tr.cells.length) });
+  const box = h('div', 'du-voidbox sm-voidbox');
+  box.append(h('div', 'sm-voidtitle', '作廢：' + voidWhat(r) + (r.time ? '（' + r.time + '）' : '')));
+  box.append(h('div', 'du-voidwarn', r.finalHours != null || r.finalText === MERGED ? VOID_DAY_WARN : VOID_DAY_MAYBE));      // 作廢連動把那天的核定打回待核定（打卡端 2026-11-14）
+  const inp = h('input', 'du-voidreason', null, { type: 'text', maxlength: '100', placeholder: VOID_PLACEHOLDER, 'aria-label': '作廢理由', id: 'smVoidWhy' });
+  const go = h('button', 'btn sm du-voidgo', '確定作廢', { type: 'button', id: 'smVoidGo' });
+  const no = h('button', 'btn sm ghost sm-voidno', '取消', { type: 'button', id: 'smVoidNo' });
+  const msg = h('div', 'sm-voidmsg', null, { role: 'status', id: 'smVoidMsg' });
+  const say = (t, bad) => { msg.className = 'sm-voidmsg' + (bad ? ' bad' : ''); msg.textContent = t; };
+  box.append(inp, go, no, msg); td.append(box); row.append(td); tr.after(row); inp.focus();
+  no.onclick = () => row.remove();
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go.click(); } });
+  go.onclick = async () => {
+    const why = inp.value.trim();
+    if (!why) { say('✕ ' + VOID_NEED_REASON, true); inp.focus(); return; }
+    go.disabled = btn.disabled = no.disabled = true; say('作廢中…');
+    const ck = st.ck;
+    try {
+      const vr = await voidReq({ id: r.id, reason: why, date: r.date, store: r.store, onSlow: () => say('回應太慢，確認作廢結果中…') });
+      voidApplied(st, r, why, vr);
+      if (SM !== st || st.ck !== ck || !out.isConnected) return;      // 這段時間換了登入、門市或離開這一頁：只更新資料，不動畫面
+      st.jvKeep = true; drawOut(out);
+      const m = document.getElementById('smMsg'), rv = vr && vr.revoked, n = rv ? (Number(rv.approved) || 0) + (Number(rv.leave) || 0) : 0;
+      if (m) {
+        m.className = 'sm-msg';
+        m.textContent = '✓ 已作廢：' + voidWhat(r) + '。' + (vr && vr.confirmed ? '（剛才回應太慢，已向打卡系統確認作廢成功。）' : '')
+          + (n ? '這天的核定已打回「待核定」，請到「核定工時」重新核定這天。' : '');
+      }
+    } catch (e) {
+      go.disabled = btn.disabled = no.disabled = false;
+      say('✕ ' + ((e && e.message) || '沒有成功，請再試一次'), true);      // 後端訊息原文（鎖月、沒權限、已經作廢…）
+    }
+  };
+}
+// 作廢成功：照伺服器的樣子改手上這份資料再重算每一列（對帳標示、核定欄跟著變）；那天的核定被打回（revoked.leave）就拿掉那天那位的核定紀錄
+function voidApplied(st, r, why, vr) {
+  const d = st.data || {}, it = (Array.isArray(d.items) ? d.items : []).find(x => x && String(x.id) === r.id && (typeof x.store === 'string' ? x.store : '') === r.store);
+  if (it) { it.status = 'voided'; it.void_reason = why; }
+  const lv = vr && vr.revoked ? Number(vr.revoked.leave) || 0 : 0;
+  if (lv && Array.isArray(d.leaves)) d.leaves = d.leaves.filter(x => !(x && String(x.emp_id || '') === r.emp_id && String(x.date) === r.date && (typeof x.store === 'string' ? x.store : '') === r.store));
+  if (it) st.rows = buildRows(d, { store: '', storeName: storeNameOf() }); else { r.status = 'voided'; r.statusLabel = '已作廢'; }
+  st.jv.add(r.key);
+  st.picked = new Set([...st.picked].filter(k => st.rows.some(x => x.key === k)));
+  delete S.dayCache[r.date];      // 核定工時那邊記著這天的畫面，不能還是作廢前的樣子
 }
 
 // ---- 列印（spec §5 A、B）：把列印內容放在 body 底下的 #smPrint，body 加 class 讓列印時只印它；@page 動態插入，印完（afterprint）全部移掉 ----

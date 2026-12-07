@@ -163,3 +163,23 @@
   .sm-seg{width:100%}.sm-seg button{flex:1}
 }
 @media print{.sm-hqline,.sm-hq-warn{display:none}}
+/* 作廢已核准的單（2026-12-07）：最右邊一欄「作廢」＋就地展開的理由框（沿用核定工時的 .du-voidbox／.du-voidreason／.du-voidgo／.du-voidwarn） */
+.sm-tbl th.sm-c-act,.sm-tbl td.sm-c-act{width:96px;text-align:center}
+.sm-tbl td.sm-c-act .sm-void{min-height:36px;white-space:normal;line-height:1.25}
+.sm-voidrow td{background:#fffaf5;padding:8px 10px}
+.sm-voidbox{margin-top:0;align-items:center}
+.sm-voidtitle{flex-basis:100%;font-weight:900;font-size:calc(13.5px * var(--fz))}
+.sm-voidmsg{flex-basis:100%;font-size:calc(13.5px * var(--fz));color:var(--muted);min-height:1.2em;overflow-wrap:anywhere}
+.sm-voidmsg.bad{color:var(--bad);font-weight:700}
+.sm-voidbox .btn{min-height:40px}
+@media (max-width:760px){
+  .sm-tbl td.sm-c-act:empty{display:none}
+  .sm-tbl td.sm-c-act{width:100%;text-align:left;align-items:center}
+  .sm-tbl td.sm-c-act .sm-void{flex:1 1 auto;min-height:44px}
+  .sm-voidrow{padding:0!important}
+  .sm-voidrow td::before{content:none}
+  .sm-voidrow td{padding:8px 10px}
+  .sm-voidbox .btn{min-height:44px}
+  .sm-voidbox .du-voidreason{flex-basis:100%;min-height:44px}
+}
+@media print{.sm-tbl .sm-c-act,.sm-voidrow{display:none}}

@@ -3,6 +3,7 @@
 import { confirmBox } from '../../js/ui.js';
 import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz；資料上沒有曠職時下面幾處都不做事
 import { S, cancelSyncWaits, dutyManager, call, callAll, readPend, pendTake, pendDrop, brk, brkOf, h, failBar, failedStores, loadLeave, staleLeave, leaveFor, rowKey, canWriteRow, canVoidRow, supportTag, rememberOne, snapLabel, tipText, checkOnce, reqShown, refreshReqBadge, reqCanDecide } from './state.js';
+import { voidReq, VOID_PLACEHOLDER, VOID_NEED_REASON, VOID_DAY_WARN } from './void-req.js';      // 作廢已核准的申請：申請單總表共用（2026-12-07）
 import { dirProxyHere } from './state.js';      // 總監代開不受 4 天限制（2026-12-01，另起一行：上面那行別的分支也常改）
 import { isSyncCancelled } from './sync-wait.js';      // 資料更新中被取消（換頁、換日期）：不顯示結果（2026-11-21）
 import { buildReqItem } from './request.js';
@@ -1638,39 +1639,19 @@ function buildCard(emp, date, bopt) {
       };
       return b;
     }
-    // 作廢回應不確定（逾時、連線中斷、打卡端說找不到這筆已核准的）：可能其實已經作廢
-    const voidUncertain = (e) => !!e && (['TIMEOUT', 'UPSTREAM', 'NETWORK', 'NOT_FOUND'].includes(e.code) || !e.code || /逾時|太久|沒有回應|連線|網路/.test(e.message || ''));
-    // 重讀那天的申請：這張已不在「已核准」裡＝已作廢（讀不到就不知道，回 false 照原本顯示失敗）
-    async function voidDone(id, date, store) {
-      try {
-        const d = await call('mgr_req_day', store ? { date, store } : { date });
-        const by = (d && d.by_emp) || {};
-        for (const list of Object.values(by)) for (const q of (Array.isArray(list) ? list : [])) if (q && String(q.id) === String(id) && q.status !== 'voided') return false;
-        return !!(d && d.by_emp);
-      } catch (e) { return false; }
-    }
     function askVoid(r, vb, row) {                  // 作廢理由（必填，同仁在 LINE「我的申請」看得到）：就地開輸入框，不用 prompt（嵌入頁的 prompt 不一定能跳）
       if (row.querySelector('.du-voidreason')) return;
-      const inp = h('input', 'du-voidreason', null, { type: 'text', maxlength: '100', placeholder: '作廢理由（必填，同仁在 LINE 看得到）', 'aria-label': '作廢理由' });
+      const inp = h('input', 'du-voidreason', null, { type: 'text', maxlength: '100', placeholder: VOID_PLACEHOLDER, 'aria-label': '作廢理由' });
       const go = h('button', 'btn sm du-voidgo', '確定作廢', { type: 'button' });
       const box2 = h('div', 'du-voidbox');
-      if (emp.approved) box2.append(h('div', 'du-voidwarn', '這天已經核定過。作廢後，這天的核定會打回「待核定」，原本核定的工時、假別、出差、加班也會一起拿掉，請重新核定。'));      // 打卡端作廢連動打回核定（2026-11-14 Eason 1A）
+      if (emp.approved) box2.append(h('div', 'du-voidwarn', VOID_DAY_WARN));      // 打卡端作廢連動打回核定（2026-11-14 Eason 1A）
       box2.append(inp, go); row.append(box2); inp.focus();
       go.onclick = async () => {
         const why = inp.value.trim();
-        if (!why) return setNote('✕ 作廢要寫理由');
+        if (!why) return setNote('✕ ' + VOID_NEED_REASON);
         go.disabled = vb.disabled = true; setNote('作廢中…');
         try {
-          let vr;
-          try { vr = await call('mgr_req_void', { id: r.id, reason: why, date, store: emp.store }); }
-          catch (e) {
-            // 逾時、連線中斷、或「找不到這筆已核准的申請」：打卡端可能其實已經作廢了（2026-11-16 墨竹亭光復：打卡端忙，40 秒逾時但已作廢，重按變「找不到」）。
-            // 重讀那天的申請確認：這張已不在已核准裡＝當作作廢成功（那天的核定可能已打回待核定，一律請主管重新載入）
-            if (!voidUncertain(e)) throw e;
-            setNote('回應太慢，確認作廢結果中…');
-            if (!(await voidDone(r.id, date, emp.store))) throw e;
-            vr = { revoked: { approved: 1, leave: 0 }, confirmed: true };
-          }
+          const vr = await voidReq({ id: r.id, reason: why, date, store: emp.store, onSlow: () => setNote('回應太慢，確認作廢結果中…') });      // 逾時等不確定的回應：重讀那天確認（共用 void-req.js，申請單總表同一套）
           const rv = vr && vr.revoked, revokedN = rv ? (Number(rv.approved) || 0) + (Number(rv.leave) || 0) : 0;
           if (revokedN) {                                  // 那天的核定被打回：這張卡片的內容與版本都是舊的，請主管重新載入再核定（照舊卡片送出會被「資料有變動」退回）
             rbox.remove(); delete S.dayCache[date];
