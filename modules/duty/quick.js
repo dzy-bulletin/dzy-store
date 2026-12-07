@@ -983,7 +983,7 @@ export function renderQuick(ctx) {
         recompute(); render(); return;
       }
       if (/薪資已鎖定/.test(msg)) { u.locked = msg; u.msg = ''; }      // 薪資鎖月（核准單或核定被擋）：列在「現在不能核定」，不給「再核定一次」
-      else if (/^核定和打卡差/.test(msg)) { u.ask = a.id; u.msg = msg; u.askCards = cardDiffs(emp0(p).segments, (a.payload || p.payload || {}).periods); u.picks = {}; }
+      else if (/^核定和打卡差/.test(msg)) { u.ask = a.id; u.msg = msg; u.askCards = Array.isArray(e && e.cards) && e.cards.length ? e.cards : cardDiffs(emp0(p).segments, (a.payload || p.payload || {}).periods); u.picks = {}; }      // 打卡端有卡被出差單蓋掉時回剩下的卡（2026-12-07），沒有就照舊本地算
       else if (e && e.stage === 'decide') {
         if (/^申請和打卡對不上/.test(msg)) { u.mismatch = msg; u.msg = ''; }      // 伺服器明說對不上才只剩退回
         else if (/已經?處理過|已被處理/.test(msg)) { try { await refreshReqs(); u.msg = '這張申請已經處理過，已重新讀取，可以直接核定'; } catch (e2) { u.msg = '核准單沒成功：' + msg; } }

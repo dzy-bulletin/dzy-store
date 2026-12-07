@@ -7,6 +7,7 @@ import { lossMock, lossAlias } from './mock-loss.js';
 import { transferMock, transferHome, TRANSFER_NODES, DEFAULT_TRANSFER_ALIAS } from './mock-transfer.js';   // 門市調撥假後端（獨立檔）
 import { LEAVE_TYPES as MOCK_LEAVES, viewCanWrite } from '../modules/duty/calc.js';
 import { isVoteDay } from '../modules/duty/vote-days.js';      // 投票日不檢查滿 8 小時（同打卡端 reqFt8_，2026-11-29）
+import { tripCoverCards } from '../modules/duty/trip-cover.js';      // 出差單蓋住卡差（2026-12-07，同打卡端 tripCoverLeft_；e2e 設 d.tripCover 才開）
 import { cardDiffs } from '../modules/duty/core-calc.js';      // 每張卡跟核定差（同打卡端 reqCardDiffs_）   // 假別名稱沿用內建清單，假後端的「薪酬假別表」預設就是這些
 import { inventory as invMock, homeItems as invHome } from './mock-inventory.js';   // 庫存盤點假後端（另一支檔案）
 import { hqCfg, hqAct } from './mock-hq.js';      // 總部同仁出差單（2026-11-27）
@@ -1221,7 +1222,17 @@ function dutyDo(d, action, b) {
     if (cardFrom && date >= cardFrom && periods.length && !String(b.diff_reason ?? '').trim()) {
       const f = fakeOf(emp.emp_id);
       const cards = f ? cardDiffs(f.segs, periods, String(b.late_min ?? '').trim() === '' ? null : Number(b.late_min)) : [];      // 已記成遲到／早退的不用原因（2026-11-18，同打卡端）
-      if (cards.length) return Object.assign(fail('need_diff_reason', '核定和打卡差超過 30 分鐘：' + cards.map(c => (c.side === 'in' ? '上班卡 ' : '下班卡 ') + c.card + '（核定 ' + c.core + '，差 ' + c.min + ' 分）').join('、') + '，每張卡要選原因才能送出。'), { cards });
+      // 出差單蓋住卡差（2026-12-07，同打卡端 Requests.gs reqTripCoverCards_）：示範後端預設關（跟改之前一樣）；e2e 設 d.tripCover＝true 才開。
+      //   本店＝d.reqs 這人這天的已核准出差單；別家＝d.peerTrips[工號+日期]（[{start,end,status?}]，打卡端從別家讀來的那幾張）。有卡被蓋掉才帶 trip_cover:1（同打卡端）
+      let tripCut = false;
+      if (d.tripCover && cards.length) {
+        const prev = new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);      // 本店前一天的跨夜單也算（同打卡端）
+        const tr = d.reqs.filter(r => r.emp_id === emp.emp_id && (r.date === date || r.date === prev) && r.kind === 'trip').map(r => ({ kind: 'trip', status: r.status, date: r.date, start: r.start, end: r.end }))
+          .concat(((d.peerTrips || {})[emp.emp_id + date] || []).map(r => ({ kind: 'trip', status: r.status || 'approved', date, start: r.start, end: r.end })));
+        const left = tripCoverCards(f.segs, cards, tr, date);
+        tripCut = left.length < cards.length; cards.splice(0, cards.length, ...left);
+      }
+      if (cards.length) return Object.assign(fail('need_diff_reason', '核定和打卡差超過 30 分鐘：' + cards.map(c => (c.side === 'in' ? '上班卡 ' : '下班卡 ') + c.card + '（核定 ' + c.core + '，差 ' + c.min + ' 分）').join('、') + '，每張卡要選原因才能送出。'), { cards }, tripCut ? { trip_cover: 1 } : {});
     }
     const dupIgn = Array.isArray(b.dup_ignore) ? b.dup_ignore.slice() : ((d.approved[date + emp.emp_id] || {}).dup_ignore || []);
     if (periods.length && dupIgn.length) status = (status === '正常' ? '' : status + '、') + '主管認定重複打卡（' + dupIgn.map(t => String(t).slice(11, 16)).sort().join('／') + '）';

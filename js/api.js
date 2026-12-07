@@ -47,6 +47,7 @@ function settle(res, path, token) {
   err.code = (res && res.error) || 'SERVER_ERROR';
   if (res && typeof res.reason === 'string') err.reason = res.reason;      // 核定「資料更新中」（2026-11-21）：前端自動等待用
   if (res && Number(res.retry_ms) > 0) err.retryMs = Number(res.retry_ms);
+  if (res && res.trip_cover === 1 && Array.isArray(res.cards)) err.cards = res.cards;      // 出差單蓋住卡差（2026-12-07）：送出被要原因時，打卡端算好的剩下那幾張卡（quick.js）
   // 這幾支的 AUTH 只是「密碼不對」，不代表登入過期，不能踢人
   const wrongPw = path === '/duty/unlock' || path === '/password' || path === '/login' || path === '/sso' || path === '/sso/select';   // /sso 的 AUTH＝入場券不能用，不是目前的登入過期
   // 只有「現在這個登入」的請求才踢人：登出後還在路上的舊請求回來 AUTH，不能把剛重新登入的人也踢掉
