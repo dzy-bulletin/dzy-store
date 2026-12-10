@@ -1139,3 +1139,12 @@ body.embed .dq-toggle.dq-donetg{border-color:#a7f3d0}
   .dq-fold>.dq-foldbody>:not(.dq-card){grid-column:1 / -1}
   .dq-fold>.dq-foldbody>.dq-card.dq-wide{grid-column:1 / -1}
 }
+/* 電腦寬度兩欄、卡片放不下「說明｜按鈕列」並排時（一般頁約 861–1200 寬、嵌入約 861–1140 寬、按鈕文字長的卡更寬）：按鈕列掉到說明下面靠右、按鈕放不下再換行，
+   不再把說明擠成一字一行或讓按鈕列超出卡片。說明欄最少 120px（1280 寬現行最窄的說明欄約這個寬度，所以 1280 以上版面不變）；放得下時排版跟原來一模一樣 */
+@media (min-width:861px){
+  .dq-cbot{flex-wrap:wrap}
+  .dq-cbot>.dq-cleft{min-width:120px}
+  .dq-cbot>.dq-acts{max-width:100%;flex-wrap:wrap}
+  .dq-cbot:not(.dq-cbot-open)>.dq-acts{margin-left:auto}
+  .dq-cbot>.dq-acts .dq-act{max-width:100%;white-space:normal}
+}
