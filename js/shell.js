@@ -38,7 +38,7 @@ function route() {
 }
 export function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 
-const NAV_ICONS = { staffperm: '👥', home: '🏠', purchase: '🧾', cashbook: '💰', duty: '🕒', transfer: '🔄', loss: '🗑️', inventory: '📦', board: '📋', schedule: '📅', admin: '⚙️' };
+const NAV_ICONS = { staffperm: '👥', home: '🏠', purchase: '🧾', cashbook: '💰', duty: '🕒', transfer: '🔄', loss: '🗑️', inventory: '📦', board: '📋', schedule: '📅', checklist: '✅', admin: '⚙️' };
 // 左側深色側邊欄（外觀正本 ~/mala-clock-in/payroll.html .sidebar）：品牌→首頁→有開的系統→（管理者）後台管理→使用者區
 function sidebarHtml(s, cur) {
   const feats = new Set(s.features || []);
@@ -361,6 +361,52 @@ async function viewAdmin(s, tab, tok) {
 let SSO_ERR = '';        // 個人登入失敗的白話訊息（登入頁／嵌入等待畫面顯示）
 let PENDING = null;      // 多店要選時：{ select_token, stores }（只放記憶體，不進任何儲存）
 let SSO_BUSY = false;
+// ---------- 共用平板換人（開收班巡檢，2026-12-10） ----------
+// 管理系統的登入記在這台裝置的瀏覽器裡、不會自己過期：前一位按了「換人」卻沒到管理系統登出，下一位按「用管理系統帳號登入」會被直接帶成前一位。
+// 營運系統這邊擋得到的做法：換人時記下「剛換掉的是誰」（localStorage，30 分鐘），下一次個人登入（非嵌入）回來的若還是他，先不採用，問清楚。
+const SWITCH_KEY = 'dzystore_ck_switched', SWITCH_TTL_MS = 30 * 60e3;
+const AFTER_KEY = 'dzystore_after_sso';      // 個人登入回來後要去的畫面（sessionStorage，同分頁去管理系統再回來還在）
+let SAME_HOLD = null;      // 被擋下的登入結果 { d }（只在記憶體）
+function switchedOf() { try { const x = JSON.parse(localStorage.getItem(SWITCH_KEY) || 'null'); return x && typeof x.sub === 'string' && Date.now() - Number(x.at) < SWITCH_TTL_MS ? x : null; } catch (e) { return null; } }
+const clearSwitched = () => { try { localStorage.removeItem(SWITCH_KEY); } catch (e) { /* 無痕 */ } };
+// 換人：記下目前這位，結束營運系統的個人登入，回到登入畫面
+export async function switchPerson() {
+  const s = getSession();
+  if (s && s.person) { try { localStorage.setItem(SWITCH_KEY, JSON.stringify({ sub: s.person.sub, name: s.person.name, at: Date.now() })); } catch (e) { /* 無痕：照樣登出 */ } }
+  await logout(); location.hash = '#/'; location.reload();
+}
+// 門市共用帳號 → 直接去個人登入（不經登入頁），回來直接進 afterHash
+export async function toPersonLogin(afterHash) {
+  try { if (afterHash && /^#\/[a-z]/.test(afterHash)) sessionStorage.setItem(AFTER_KEY, afterHash); } catch (e) { /* 存不了就回首頁 */ }
+  if (getSession()) await logout();
+  SSO_ERR = ''; goDzyLogin();
+}
+// 模組不直接 import shell：開收班巡檢頁送事件 dzystore-person {mode:'switch'|'login', after}
+window.addEventListener('dzystore-person', (e) => { const x = (e && e.detail) || {}; if (x.mode === 'switch') switchPerson(); else if (x.mode === 'login') toPersonLogin(x.after); });
+function takeAfter() { let h = ''; try { h = sessionStorage.getItem(AFTER_KEY) || ''; sessionStorage.removeItem(AFTER_KEY); } catch (e) { /* 無 */ } return /^#\/[a-z]/.test(h) ? h : ''; }
+// 回來的人＝剛換掉的那一位 → 擋下（true）
+function holdSame(d) {
+  const sw = switchedOf();
+  if (EMBED || !sw || !d || !d.person || d.person.sub !== sw.sub) return false;
+  SAME_HOLD = { d };
+  return true;
+}
+function viewSameHold() {
+  const d = SAME_HOLD.d, nm = d.person.name || '';
+  const main = frame(null, `<div class="page"><div class="lcard" id="sameHold"><h1>管理系統目前登入的還是「${esc(nm)}」</h1>
+    <p class="muted">「${esc(nm)}」剛剛在這台按了「換人」，但管理系統那邊還沒登出，所以又被帶回來。不是本人的話，勾的紀錄會記在他名下。</p>
+    <div id="sameErr" class="err" role="alert"></div>
+    <button class="lbtn" id="sameNotMe" type="button">我不是 ${esc(nm)}：去管理系統登出</button>
+    <button class="lbtn plain" id="sameIsMe" type="button">我就是 ${esc(nm)}，繼續</button>
+    <div class="login-links"><button type="button" id="sameCancel" class="linkbtn">取消</button></div></div></div>`);
+  const drop = () => { const t = d.token; SAME_HOLD = null; if (t) api('POST', '/logout', {}, t).catch(() => {}); };
+  main.querySelector('#sameNotMe').onclick = () => { drop(); location.href = DZY_ORIGIN + '/#/'; };
+  main.querySelector('#sameCancel').onclick = () => { drop(); render(); };
+  main.querySelector('#sameIsMe').onclick = () => busy(main.querySelector('#sameIsMe'), async () => {
+    try { await adoptResult(d, false); SAME_HOLD = null; clearSwitched(); location.hash = takeAfter() || '#/'; render(); }
+    catch (er) { setMsg(main.querySelector('#sameErr'), er.message); }
+  });
+}
 // 嵌入模式開機時 sessionStorage 裡已有登入（可能是上一個人留下的）：在收到管理系統的券、確認是誰之前，不畫模組內容，只畫「正在連線管理系統…」（2026-11-20）。
 // 握手成功（runTicket 採用結果）才放行；握手失敗、逾時就停在等待畫面＋「重新連線」，不退回去畫舊登入。
 // 「這個 iframe 已經握手驗過是誰」的記號放在 window.name（整頁重載會留著、換成新的 iframe 重掛就沒有）：握手後換人／換店的 location.reload() 不必再握手一次；管理系統重掛 iframe 一定要重新握手。
@@ -399,7 +445,9 @@ async function runTicket(ticket, fromParent) {
       else if (list.length === 1) r = await ssoSelect(r.select_token, list[0].code);   // 考勤管理只剩一家能用：直接進，不用選
       else { PENDING = { select_token: r.select_token, stores: list }; return; }
     }
+    if (!fromParent && holdSame(r)) { PENDING = null; return; }      // 共用平板換人：回來的還是剛換掉的那位，先問（2026-12-10）
     const { kept, changed } = await adoptResult(r, fromParent);
+    if (!fromParent) { clearSwitched(); const after = takeAfter(); if (after) { PENDING = null; location.hash = after; return; } }
     PENDING = null; EMBED_HOLD = false; if (fromParent) markEmbedOk();
     quiet = !!(fromParent && kept && !changed && !wasShowing);
     if (!kept && old) { location.hash = ONLY ? `#/${ONLY}/` : '#/'; location.reload(); return; }   // 換了人／換了登入方式：整頁重載，不留上一個人的畫面與暫存
@@ -488,7 +536,9 @@ function viewSelect() {
       try {
         const old = getSession();
         const d = await ssoSelect(PENDING.select_token, b.dataset.store);
+        if (holdSame(d)) { PENDING = null; return render(); }      // 共用平板換人（2026-12-10）
         await adoptResult(d, false);
+        if (!EMBED) { clearSwitched(); const after = takeAfter(); if (after) { PENDING = null; location.hash = after; render(); return; } }
         PENDING = null; if (EMBED) markEmbedOk();      // 嵌入時會走到選店，表示管理系統的券已兌換過
         if (old) { location.hash = ONLY ? `#/${ONLY}/` : '#/'; location.reload(); return; }
         location.hash = ONLY ? `#/${ONLY}/` : '#/'; render();
@@ -561,7 +611,7 @@ async function refreshMe() {
   try {
     const d = await api('GET', '/me');
     const cur = getSession();
-    if (cur && cur.token === s.token) setSession({ ...cur, name: d.name || cur.name, brand: d.brand || cur.brand, features: d.features || [], canVoid: !!d.canVoid, isManager: !!d.isManager, scheduleAdmin: !!d.scheduleAdmin, dutyUnlocked: !!d.dutyUnlocked, dutyManager: d.dutyManager !== false, dutyHours: d.dutyHours !== false, stores: d.stores || cur.stores, attStores: d.attStores || [], dutyView: d.dutyView || null, ...schedPart(d), dutyDirector: d.dutyDirector === true ? true : undefined, dutyUx4: d.dutyUx4 && typeof d.dutyUx4 === 'object' ? d.dutyUx4 : undefined });      // dutyUx4：考勤第 4 批前端開關（2026-12-02，modules/duty/ux4.js），沒有＝undefined＝照現行      // dutyDirector：總監代開（2026-12-01），不是總監＝undefined（存進 sessionStorage 時自然掉）
+    if (cur && cur.token === s.token) setSession({ ...cur, name: d.name || cur.name, brand: d.brand || cur.brand, features: d.features || [], canVoid: !!d.canVoid, isManager: !!d.isManager, scheduleAdmin: !!d.scheduleAdmin, dutyUnlocked: !!d.dutyUnlocked, dutyManager: d.dutyManager !== false, dutyHours: d.dutyHours !== false, stores: d.stores || cur.stores, attStores: d.attStores || [], dutyView: d.dutyView || null, ...schedPart(d), dutyDirector: d.dutyDirector === true ? true : undefined, dutyUx4: d.dutyUx4 && typeof d.dutyUx4 === 'object' ? d.dutyUx4 : undefined, ckKind: typeof d.ckKind === 'string' ? d.ckKind : undefined, ckAdmin: d.ckAdmin === true ? true : undefined });      // 開收班巡檢（2026-12-10）      // dutyUx4：考勤第 4 批前端開關（2026-12-02，modules/duty/ux4.js），沒有＝undefined＝照現行      // dutyDirector：總監代開（2026-12-01），不是總監＝undefined（存進 sessionStorage 時自然掉）
   } catch (e) { /* 登入失效 api 已處理；連不上就先沿用舊的 */ }
 }
 
@@ -570,6 +620,7 @@ const restoreScroll = (k) => { if (!k) return; document.querySelectorAll('.scrol
 export async function render() {
   const tok = ++renderToken;
   let s = getSession();
+  if (SAME_HOLD) return viewSameHold();
   if (PENDING) return viewSelect();
   if (!s || EMBED_HOLD) return EMBED ? viewEmbedWait() : viewLogin();
   if (s.mustChangePassword) return viewPassword(s);

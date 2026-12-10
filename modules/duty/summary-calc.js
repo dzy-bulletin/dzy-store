@@ -180,10 +180,10 @@ export function totals(rows) {
   return t;
 }
 
-// 月份預設（spec §4）：每月 1–10 號預設上個月，其他日子本月。today＝'YYYY-MM-DD'
+// 月份預設（spec §4）：每月 1–5 號預設上個月（結算期 1–5 日，2026-12-10 由 1–10 改），其他日子本月。today＝'YYYY-MM-DD'
 export function defaultYm(today) {
   const y = +today.slice(0, 4), m = +today.slice(5, 7), d = +today.slice(8, 10);
-  if (d > 10) return today.slice(0, 7);
+  if (d > 5) return today.slice(0, 7);
   return m === 1 ? (y - 1) + '-12' : y + '-' + String(m - 1).padStart(2, '0');
 }
 // 月份加減：ym＝'YYYY-MM'

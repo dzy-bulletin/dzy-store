@@ -33,7 +33,9 @@ export function toSession(d) {
   if (d.person) Object.assign(s, { person: d.person, canVoid: !!d.canVoid, isManager: !!d.isManager, scheduleAdmin: !!d.scheduleAdmin, dutyUnlocked: !!d.dutyUnlocked, dutyManager: d.dutyManager !== false, dutyHours: d.dutyHours !== false, stores: d.stores || [], attStores: d.attStores || [], dutyView: d.dutyView || null });
   if (d.person) Object.assign(s, schedPart(d));
   if (d.person && d.dutyDirector === true) s.dutyDirector = true;      // 這家店的總監層級（2026-12-01 總監代開不受 4 天限制）；其他人不多這欄
-  if (d.person && d.dutyUx4 && typeof d.dutyUx4 === 'object') s.dutyUx4 = d.dutyUx4;      // 考勤第 4 批前端開關（2026-12-02，modules/duty/ux4.js）；沒有＝不多這欄
+  if (d.person && d.dutyUx4 && typeof d.dutyUx4 === 'object') s.dutyUx4 = d.dutyUx4;
+  if (d.person && typeof d.ckKind === 'string') s.ckKind = d.ckKind;      // 開收班巡檢（2026-12-10）：manager／staff／viewer；這家店沒開功能＝不多這欄
+  if (d.person && d.ckAdmin === true) s.ckAdmin = true;      // 考勤第 4 批前端開關（2026-12-02，modules/duty/ux4.js）；沒有＝不多這欄
   return s;
 }
 export async function login(code, password) {

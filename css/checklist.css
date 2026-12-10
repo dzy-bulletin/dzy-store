@@ -1,0 +1,111 @@
+/* 開收班巡檢（2026-12-10）：手機優先。色票只用 tokens.css 的變數（--red／--ok／--bad／--gold／--line／--card／--muted），
+   嵌在管理系統時 embed-dzy.css、ui-new-dzy.css 會把它們換成管理系統的色票。觸控目標至少 44px；375、320 寬不能橫向捲動。 */
+.ck{max-width:760px;margin:0 auto}
+.ck *{box-sizing:border-box}
+.ck-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-bottom:10px}
+.ck-head b{font-size:calc(16px * var(--fz))}
+.ck-head .hint{margin:0}
+.ck-ro{background:#fff8ec;border-left:4px solid var(--gold);padding:10px 12px;border-radius:0 8px 8px 0;font-size:calc(13.5px * var(--fz));margin-bottom:12px}
+.ck-shifts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.ck-shift{font:inherit;min-height:64px;border:2px solid var(--line);border-radius:12px;background:var(--card);color:inherit;cursor:pointer;padding:8px 10px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.ck-shift .t{font-weight:900;font-size:calc(17px * var(--fz))}
+.ck-shift .n{color:var(--muted);font-size:calc(13px * var(--fz))}
+.ck-shift.on{border-color:var(--red);box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 18%,transparent)}
+.ck-shift.full .n{color:var(--ok);font-weight:700}
+.ck-todos{list-style:none;margin:0 0 12px;padding:0}
+.ck-todos li{padding:8px 10px;border-radius:8px;background:#fff8ec;margin-bottom:6px;font-size:calc(13.5px * var(--fz))}
+.ck-todos li.warn{background:#fdf0ee}
+.ck-area{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:10px;overflow:hidden}
+.ck-area-h{font:inherit;width:100%;min-height:56px;display:flex;align-items:center;gap:10px;padding:10px 12px;background:none;border:0;cursor:pointer;text-align:left;color:inherit}
+.ck-area-h .nm{font-weight:900;font-size:calc(16px * var(--fz))}
+.ck-area-h .who{color:var(--muted);font-size:calc(12.5px * var(--fz));display:block;margin-top:2px;overflow-wrap:anywhere}
+.ck-area-h .main{flex:1;min-width:0}
+.ck-area-h .cnt{font-weight:700;font-size:calc(14px * var(--fz));white-space:nowrap}
+.ck-area-h .chev{color:var(--muted);transition:transform .15s}
+.ck-area.open .ck-area-h .chev{transform:rotate(90deg)}
+.ck-chip{display:inline-block;font-size:calc(11.5px * var(--fz));font-weight:700;padding:2px 8px;border-radius:20px;background:#eef1f4;color:#556;margin-left:6px;vertical-align:middle;white-space:nowrap}
+.ck-chip.ok{background:#e6f3ea;color:var(--ok)} .ck-chip.bad{background:#fdf0ee;color:var(--bad)} .ck-chip.wait{background:#fff4d6;color:#8a6408}
+.ck-mine{font-size:calc(11px * var(--fz));font-weight:700;color:var(--red);margin-left:6px}
+.ck-items{list-style:none;margin:0;padding:0 0 4px;border-top:1px solid var(--line)}
+.ck-area:not(.open) .ck-items,.ck-area:not(.open) .ck-foot{display:none}
+.ck-item{display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
+.ck-item:last-child{border-bottom:0}
+.ck-tap{font:inherit;flex:1;min-width:0;min-height:52px;display:flex;align-items:center;gap:10px;padding:8px 6px 8px 12px;background:none;border:0;cursor:pointer;text-align:left;color:inherit}
+.ck-tap:disabled{cursor:default;color:inherit;opacity:1}
+.ck-box{flex:0 0 28px;height:28px;border-radius:50%;border:2px solid #bdb5ad;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:calc(15px * var(--fz));color:#fff}
+.ck-item.done .ck-box{background:var(--ok);border-color:var(--ok)}
+.ck-item.abn .ck-box{background:var(--gold);border-color:var(--gold);color:#231815}
+.ck-item.saving .ck-box{border-style:dashed;border-color:var(--muted)}
+.ck-txt{flex:1;min-width:0;overflow-wrap:anywhere}
+.ck-txt .by{display:block;color:var(--muted);font-size:calc(12px * var(--fz));margin-top:2px}
+.ck-item.done .ck-txt .by{color:var(--ok)}
+.ck-txt .abn{display:block;color:#8a6408;font-weight:700;font-size:calc(12.5px * var(--fz));margin-top:2px}
+.ck-txt .rej{display:block;color:var(--bad);font-weight:700;font-size:calc(12.5px * var(--fz));margin-top:2px}
+.ck-more{font:inherit;flex:0 0 48px;min-height:48px;border:0;border-left:1px solid var(--line);background:none;cursor:pointer;color:var(--muted);font-size:calc(20px * var(--fz));line-height:1}
+.ck-foot{padding:10px 12px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:calc(13px * var(--fz))}
+.ck-foot .btn{min-height:44px}
+.ck-passed{color:var(--ok);font-weight:700}
+.ck-empty{color:var(--muted);text-align:center;padding:24px 8px}
+.ck-msg{position:sticky;top:0;z-index:5}
+.ck-toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);max-width:calc(100% - 32px);background:#231815;color:#fff;padding:10px 16px;border-radius:10px;font-size:calc(14px * var(--fz));z-index:60;box-shadow:0 4px 16px rgba(0,0,0,.2)}
+.ck-toast.bad{background:var(--bad)}
+/* 動作選單、輸入框（對話框） */
+.ck-sheet .modal{max-width:420px}
+.ck-sheet .ck-acts{display:flex;flex-direction:column;gap:8px}
+.ck-sheet .ck-acts .btn{min-height:48px;width:100%}
+.ck-sheet textarea,.ck-sheet input[type=text]{width:100%;min-height:44px;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.ck-sheet h3{font-size:calc(15px * var(--fz));margin:0 0 8px;overflow-wrap:anywhere}
+/* 歷史、報表、設定 */
+.ck-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:12px}
+.ck-bar label{display:flex;flex-direction:column;gap:4px;font-size:calc(12.5px * var(--fz));color:var(--muted);min-width:0}
+.ck-bar input,.ck-bar select{min-height:44px;font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;max-width:100%}
+.ck-bar .btn{min-height:44px}
+.ck-kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px}
+@media (min-width:700px){.ck-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.ck-kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.ck-kpi .v{font-size:calc(26px * var(--fz));font-weight:900;line-height:1.1}
+.ck-kpi .l{color:var(--muted);font-size:calc(12.5px * var(--fz));margin-top:4px}
+.ck-rate{display:flex;align-items:center;gap:8px;margin:6px 0}
+.ck-rate .nm{flex:0 0 5.5em;overflow-wrap:anywhere}
+.ck-rate .bar{flex:1;height:10px;background:#eee8e2;border-radius:6px;overflow:hidden;min-width:40px}
+.ck-rate .bar i{display:block;height:100%;background:var(--ok)}
+.ck-rate .pc{flex:0 0 3.5em;text-align:right;font-weight:700}
+.ck table td,.ck table th{white-space:normal}
+.ck .scroll table{min-width:0}
+.ck-days{font-size:calc(12px * var(--fz));color:var(--muted)}
+.ck-linkbtn{font:inherit;background:none;border:0;color:var(--red);text-decoration:underline;cursor:pointer;padding:6px 0;min-height:44px}
+.ck-ev{list-style:none;margin:0;padding:0;font-size:calc(13px * var(--fz))}
+.ck-ev li{padding:6px 0;border-bottom:1px dashed var(--line);overflow-wrap:anywhere}
+.ck-set-area{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.ck-set-area .hd{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ck-set-area .hd b{font-size:calc(16px * var(--fz));flex:1;min-width:0;overflow-wrap:anywhere}
+.ck-set-area .meta{font-size:calc(13px * var(--fz));margin-top:6px;overflow-wrap:anywhere}
+.ck-flag{color:var(--bad);font-weight:700}
+.ck-ed label{display:block;font-size:calc(12.5px * var(--fz));color:var(--muted);margin:10px 0 4px}
+.ck-ed input[type=text],.ck-ed select{width:100%;min-height:44px;font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.ck-ed .irow{display:flex;gap:4px;align-items:center;margin-bottom:6px}
+.ck-ed .irow input{flex:1;min-width:0}
+.ck-ed .irow button{flex:0 0 44px;min-height:44px;font:inherit;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
+.ck-ed h4{margin:14px 0 6px;font-size:calc(14px * var(--fz))}
+.ck-ed .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.ck-ed .acts .btn{min-height:44px}
+.ck-icon-btn{font:inherit;min-width:44px;min-height:44px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
+.ck .btn.sm{min-height:44px}
+/* 手機獨立版下方有「首頁／功能／我」三格：提示往上移，不要蓋住 */
+@media (max-width:860px){body:not(.embed) .ck-toast{bottom:calc(84px + env(safe-area-inset-bottom,0px))}}
+/* 窄螢幕：項目文字佔整行，↑↓✕ 排在下面 */
+@media (max-width:420px){.ck-ed .irow{flex-wrap:wrap;padding-bottom:6px;border-bottom:1px dashed var(--line)}.ck-ed .irow input{flex:1 1 100%}.ck-ed .irow button{flex:1 1 0}}
+.ck-who{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:calc(14.5px * var(--fz))}
+.ck-who .btn{min-height:44px}
+.ck-ro.ck-who{border:0;border-left:4px solid var(--gold);border-radius:0 8px 8px 0;background:#fff8ec}
+.ck-closed-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.ck-closed-bar .btn{min-height:44px}
+/* 驗收追加：模組內所有可點元素至少 44px；拖曳把手 */
+.ck .btn,.ck button,.ck select,.ck input[type=date],.ck input[type=text]{min-height:44px}
+.ck summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+.ck-drag{font:inherit;flex:0 0 44px;min-width:44px;min-height:44px;border:1px dashed var(--line);border-radius:8px;background:#fff;cursor:grab;touch-action:none;color:var(--muted);font-size:calc(18px * var(--fz));line-height:1;-webkit-user-select:none;user-select:none}
+.ck-dragging{opacity:.6;outline:2px dashed var(--red);outline-offset:2px}
+.ck-kpi{font:inherit;text-align:left;cursor:pointer;color:inherit;width:100%}
+.ck-kpi.on{border-color:var(--red);box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 18%,transparent)}
+@media (min-width:900px){.ck-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media (max-width:420px){.ck-ed .irow input{order:-1}}
