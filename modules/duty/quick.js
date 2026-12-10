@@ -1244,7 +1244,7 @@ export function renderQuick(ctx) {
     }
     if (u.rejecting) row.append(btn('dq-cancel', '先不退回', () => { u.rejecting = false; u.msg = ''; render(); }));
     if (u.proxyOpen) row.append(btn('dq-cancel', '先不開單', () => { u.proxyOpen = false; u.msg = ''; render(); }));
-    if (slim) { const bot = h('div', 'dq-cbot'); bot.append(L, row); c.append(bot); if (fold && u.more) c.append(moreRow); }
+    if (slim) { const bot = h('div', 'dq-cbot' + (u.rejecting || u.proxyOpen ? ' dq-cbot-open' : '')); bot.append(L, row); c.append(bot); if (fold && u.more) c.append(moreRow); }
     else c.append(row);
     if (fineShown(p.key)) { const f = fineEl(p); if (f) c.append(f); }
     return c;

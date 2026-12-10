@@ -1125,6 +1125,8 @@ body.embed .dq-toggle.dq-donetg{border-color:#a7f3d0}
   .dq-cbot{flex-direction:row;align-items:flex-end;justify-content:space-between;gap:12px}
   .dq-cbot>.dq-acts{flex:none;align-self:flex-end}
   .dq-cbot>.dq-acts .dq-act{flex:none;min-height:42px;padding:0 18px;white-space:nowrap}
+  .dq-cbot.dq-cbot-open{flex-direction:column;align-items:stretch}      /* 退回理由／代開表單打開時（鈕列整排攤開、有輸入欄）：欄位在上、鈕列在下，放不下就換行，不跟欄位搶同一橫列 */
+  .dq-cbot.dq-cbot-open>.dq-acts{flex:none;align-self:stretch;flex-wrap:wrap}
   .dq-more{width:42px;min-height:42px}
   .dq-folds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:start}
   .dq-fold{display:contents}
