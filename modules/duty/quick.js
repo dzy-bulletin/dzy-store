@@ -504,7 +504,7 @@ export function renderQuick(ctx) {
         st.elsewhere = S.all ? [] : (selected.day.elsewhere || []); st.mirrorAt = selected.day.mirrorAt || 0; st.mirrorStale = !!selected.day.mirrorStale; setRo(selected.day.mf);
       } else if (!st.manual && dates.length > scanDates.length) st.capped = true;
       const ok0 = st.openKey && st.people.find((p) => p.key === st.openKey);
-      if (ok0) { st.fine.add(st.openKey); U(st.openKey).fold = false; st.scrollTo = st.openKey; if (ok0.status === 'ok') st.okOpen = true; if (ok0.status === 'done') st.doneOpen = true; }      // 點提醒名字跳來：核定通過、已核定的人也要看得到他的卡
+      if (ok0) { st.fine.add(st.openKey); U(st.openKey).fold = false; st.scrollTo = st.openKey; if (ok0.status === 'ok') st.okOpen = true; if (ok0.status === 'done') st.doneOpen = true; if (ok0.status === 'blocked') st.blockOpen = true; }      // 點提醒名字跳來：核定通過、已核定的人也要看得到他的卡
       st.openKey = null;
       st.failed = failedAll.filter((f, i, a) => a.findIndex((x) => x.store === f.store) === i);      // 任一讀取有門市讀不到：不可一鍵、不可顯示完成
       st.peekAt = 0; st.peekSaved = null;
