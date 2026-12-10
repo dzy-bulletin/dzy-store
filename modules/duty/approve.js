@@ -24,7 +24,8 @@ import { ssoSwitch, setSession, toSession } from '../../js/auth.js';
 import { renderQuick, backBar, e2eNoCore, isMock } from './quick.js';
 import { canBg, watchJob, refreshJobs, rejectBar } from './bg.js';
 import { mirrorLine, mirrorFlags } from './mirror-line.js';      // 「資料更新於」那一行＋只讀 mini 的過期黃條（第 1 階段）
-import { isRecent, RECENT_TEXT } from './check-nowait.js';      // 核定前檢查不等副本（2026-12-04）：剛有異動的人卡片多一行提示
+import { isRecent, RECENT_TEXT } from './check-nowait.js';
+import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：別家這天的單、要重核；伺服器沒附就一個字都不多      // 核定前檢查不等副本（2026-12-04）：剛有異動的人卡片多一行提示
 
 // 2026-11-15 考勤核定合成一頁時間軸（docs/duty-timeline/）：所有人都用新頁（quick.js）；舊的完整頁只留系統管理員從新頁最下面切回，
 // 到 FULL_UNTIL 為止當緊急備用（Eason 定 14 天），之後連程式一起刪。卡片的編輯（buildCard）搬進新頁的「細調」，所以這支檔留著。
@@ -85,7 +86,7 @@ export function renderApprove(ctx) {
   function loadDay(dateOverride, gate) {
     const tok = ++S.dayTok;
     // 假別額度被清掉（核定過請假）時先重抓，再畫名單：不然新卡片拿不到額度，額度與期限的硬擋整批失效（2026-10-12 Codex 審查）
-    if (S.leaveStale) { S.leaveStale = false; gate = loadLeave(); }
+    if (S.leaveStale) { S.leaveStale = false; gate = loadLeave({ now: true }); }      // now（2026-12-10）：副本收到假別變動也先給（標 mirror_stale），不等重讀；送出含請假時 leaveFreshOk 看到 stale 一定即時重讀
     loadDayNow(dateOverride, tok, gate);
   }
   function loadDayNow(dateOverride, tok, gate) {
@@ -275,7 +276,7 @@ export function renderApprove(ctx) {
   loadPending();
   loadReturns();
   // 假別清單與額度要在畫員工卡之前到（原頁也是先 loadLeaveOptions 再 loadDay；2026-11-02 起兩個同時抓、都到了才畫）；失敗不擋人，退回內建清單
-  loadDay(S.date, S.leave ? null : loadLeave());
+  loadDay(S.date, S.leave ? null : loadLeave({ now: true }));      // 同上：開頁不等額度重讀（額度只是畫面提示，真正的閘在送出前 leaveFreshOk）
 }
 
 
@@ -328,11 +329,36 @@ export function pendingPanel(pendEl, onPick) {
 }
 // ---------- 人資退回待重核（2026-11-13，管理系統 docs/att-void-hr/return-spec.md）：沒有就整塊不畫 ----------
 export function returnsPanel(retEl, onPick, onCancel, live) {
+  let redoEl = null;
   function loadReturns() {
-    (S.all ? callAll('hr_return_list') : call('hr_return_list')).then(r => { if (live()) drawReturns(Array.isArray(r.items) ? r.items : []); }, () => { if (live()) retEl.innerHTML = ''; });
+    (S.all ? callAll('hr_return_list') : call('hr_return_list')).then(r => { if (live()) drawReturns(Array.isArray(r.items) ? r.items : []); }, () => { if (live()) { retEl.innerHTML = ''; redoEl = null; } }).then(loadRedo);
+  }
+  // 核定後有新單（要重核）清單（2026-12-10 跨店出差重疊三項補強第 3 項，design §4）：放在人資退回下面；全部門市不列（伺服器沒有合併版）；
+  //   伺服器開關關（找不到這個功能）、讀不到＝整塊不畫，不跳錯
+  function loadRedo() {
+    if (S.all || !live()) return;
+    call('duty_redo_list').then(r => { if (live()) drawRedo(Array.isArray(r && r.items) ? r.items : []); }, () => { if (live()) drawRedo([]); });
+  }
+  function drawRedo(items) {
+    if (redoEl) { redoEl.remove(); redoEl = null; }
+    if (!items.length) return;
+    const card = h('div', 'du-pa du-redo-list');
+    card.append(h('div', 'du-pa-title', '核定後有新單（要重核）' + items.length + ' 筆'));
+    card.append(h('div', 'du-pa-sub', '點名字跳到那天，核對後重新送出核定就結案；薪資已鎖定的月份不能重核，請人資在下個月補差'));
+    items.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).forEach(it => {
+      const row = h('div', 'du-pa-group');
+      row.append(h('div', 'du-pa-date', C.weekdayLabel(it.date)));
+      const right = h('div', 'du-hrret-item');
+      const chip = h('button', 'du-chip', it.emp_name || it.emp_id, { type: 'button' });
+      chip.onclick = () => onPick(it.date, rowKey(it));
+      right.append(chip, h('div', 'du-hrret-why', String(it.short || '') + (it.locked ? '（' + XT.LOCKED_TEXT + '）' : '')));
+      row.append(right); card.append(row);
+    });
+    redoEl = card;
+    retEl.append(card);
   }
   function drawReturns(items) {
-    retEl.innerHTML = '';
+    retEl.innerHTML = ''; redoEl = null;
     if (!items.length) return;
     const card = h('div', 'du-pa du-hrret-list');
     card.append(h('div', 'du-pa-title', '人資退回 ' + items.length + ' 筆，請重新核定'));
@@ -619,6 +645,12 @@ function buildCard(emp, date, bopt) {
   const body = h('div', 'du-body'); body.hidden = true;
   card.append(head, body);
 
+  // ---- 跨店出差重疊三項補強（2026-12-10，design §4）：要重核紅框、別家這天的出差／請假單；伺服器沒附 redo／xdocs＝一個字都不多 ----
+  if (XT.redoText(emp)) {
+    if (!emp.redo.locked) nameEl.append(h('span', 'du-redo-tag', XT.REDO_TAG));
+    body.append(h('div', 'du-redo', XT.redoText(emp)));
+  }
+  XT.docLines(emp, (emp.approved && emp.approved.periods) || [], date).forEach(x => body.append(h('div', 'du-xdoc' + (x.red ? ' red' : ''), x.text)));
   // ---- 人資退回待重核（2026-11-13）：店長看到理由；人資（return_ok）可以退回已核定的這天 ----
   if (emp.hr_return) {
     nameEl.append(h('span', 'du-hrret-tag', '人資退回'));

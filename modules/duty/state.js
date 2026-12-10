@@ -118,7 +118,7 @@ export function setStore(code, name) {
 // 讀取類動作（其他動作都算寫入）：寫入後把「上次看到的名單」丟掉，下次一定等新資料（剛核定完不能先秀核定前的樣子）
 const READS = new Set(['all', 'hr_return_list', 'mgr_day', 'mgr_req_day', 'mgr_req_pending', 'mgr_pending_approvals', 'mgr_roster', 'mgr_pending_devices', 'mgr_notices',
   'mgr_line_binds', 'mgr_qr_token', 'payroll_leave_options', 'payroll_annual_left', 'line_hub_attach_get', 'admin_stores', 'mgr_req_month',
-  'mirror_jobs', 'mirror_ack', 'm_notice_ack', 'mgr_approve_check']);      // mgr_approve_check：送出前只檢查，不寫入（2026-11-14）      // 背景送出的進度、按知道了：不動考勤資料，不清上次看到的名單
+  'mirror_jobs', 'mirror_ack', 'm_notice_ack', 'mgr_approve_check', 'duty_redo_list']);      // duty_redo_list：要重核清單（2026-12-10，唯讀）      // mgr_approve_check：送出前只檢查，不寫入（2026-11-14）      // 背景送出的進度、按知道了：不動考勤資料，不清上次看到的名單
 // 核定「資料更新中」（2026-11-21，sync-wait.js）：伺服器說 Mac mini 副本還在更新時，自動等、自動再送（最多 90 秒）；
 //   等的時候畫面上方橫幅顯示 SYNC_WAIT_MSG（2026-12-02 起「正在等打卡系統更新資料…」；伺服器回的字不同、畫面不顯示，只看 reason 認等待）；同一個動作＋同一份內容在等的時候再按＝同一個結果（不多送）
 let syncN = 0;

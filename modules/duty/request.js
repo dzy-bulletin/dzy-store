@@ -5,6 +5,7 @@
 import * as UX from './ux-b1.js';      // 考勤第 1 批（2026-12-02）：批次核准摘要列
 import { S, call, callAll, h, failBar, failedStores, setReqBadge, loadLeave, leaveFor, supportTag, reqShown, reqCanDecide } from './state.js';
 import { watchJob } from './bg.js';
+import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：伺服器附 xover 才有；沒有就一個字都不多
 import { tsLabel, shortDate, punchEvidence, compBalanceNote, reqQuotaBlock, reqWarnLines, REQ_KIND_LABEL, REQ_BATCH_MAX } from './calc.js';
 import { groupPairs, groupHours, segWord } from './req-group.js';
 import { otBoxEl, otTagEl, otBatchText } from './ot-text.js';      // 審單出勤試算（2026-11-25，伺服器 DUTY_REQ_OT_CHECK 開著才有 ot_check）
@@ -14,8 +15,10 @@ export function renderRequest(ctx) {
   el.innerHTML = '<div id="duReqBox"><div class="card du-center">載入中…</div></div>';
   const box = el.querySelector('#duReqBox');
   function load() {
-    // 補休申請要附餘額：假別額度和待審清單一起抓；額度抓不到不擋人，只是不顯示餘額（原頁同）
-    Promise.all([S.all ? callAll('mgr_req_pending') : call('mgr_req_pending'), loadLeave()]).then(([r]) => {
+    // 補休申請要附餘額：額度不再跟清單一起等（2026-12-10）：清單先畫，額度晚到再補（只更新餘額字樣、額度用完的核准鈕，不重畫清單，主管正在勾選、打字的不會被洗掉）；
+    //   額度抓不到不擋人、只是不顯示餘額（原頁同）。生理假、家庭照顧假要看額度才能核准：額度還沒到、標過期或太舊時，按核准才即時重讀再判斷（讀不到就不核准），見 quotaVerdicts
+    const lp = loadLeave({ now: true }).catch(() => null);
+    const listP = (S.all ? callAll('mgr_req_pending') : call('mgr_req_pending')).then((r) => {
       if (!el.isConnected) return;
       box.innerHTML = '';
       const items = reqShown(r.items), todoN = items.filter(reqCanDecide).length, roN = items.length - todoN;      // 數字只算按得下去的；只能看的照列（2026-11-10）
@@ -43,8 +46,49 @@ export function renderRequest(ctx) {
       syncBatch(card);
       const m = mineCard(); if (m) box.append(m);
     }, e => { if (!el.isConnected) return; box.innerHTML = ''; const c = h('div', 'card'); box.append(c); failBar(c, '待審申請', e, load); });
+    Promise.all([listP, lp]).then(() => { if (el.isConnected) refreshQuota(box); });
   }
   load();
+}
+
+// ---- 申請審核的額度（2026-12-10）：額度晚到再補、生理假／家庭照顧假核准前確認最新額度 ----
+// 這兩種假別額度用完不能核准（calc.js reqQuotaBlock，2026-11-10 Eason）。畫面上的額度只是提示，核准那一下才是閘：
+//   額度「可信」＝已讀到、伺服器沒標過期（mirror_stale）、不超過 30 分鐘（ux-b1 leaveCopyOld，跟核定頁同一條規則）→ 照畫面上這份判；
+//   不可信（還沒到、標過期、太舊）→ 按核准才直接問打卡端最新額度再判；讀不到就不核准、提示稍後再試，絕不放行。
+const QUOTA_TYPE_RE = /生理假|家庭照顧假/;      // 先用名字決定「這張要不要等最新額度」（比 reqQuotaBlock 寬：多的只是多讀一次）；用完沒有一律由 reqQuotaBlock 判
+const needQuota = it => !!it && it.kind === 'leave' && QUOTA_TYPE_RE.test(String(it.leave_type || ''));
+const quotaTrusted = store => {
+  const LO = leaveFor(store || '');
+  return !!(LO && Array.isArray(LO.types)) && !UX.leaveCopyOld({ LO, stale: !!S.leaveMirrorStale, gotAt: S.leaveGotAt || 0, mirrorAt: S.leaveMirrorAt || 0, now: Date.now() });
+};
+const QUOTA_READ_FAIL = '額度讀不到，這張沒有核准，請稍後再試';
+/** els＝要核准的列。回 Map：列 → ''（可以核准）、原因字串（額度用完）、null（最新額度讀不到）。可信的直接用畫面上那份；不可信的同一家店只即時讀一次 */
+async function quotaVerdicts(els) {
+  const stores = [...new Set(els.map(el => el.__req.store || ''))], got = new Map();
+  await Promise.all(stores.map(async st => {
+    if (quotaTrusted(st)) { got.set(st, leaveFor(st)); return; }
+    let r = null; try { r = await call('payroll_leave_options', { fresh: true, store: st || undefined }); } catch (e) { r = null; }
+    got.set(st, UX.leavePick(r));
+  }));
+  return new Map(els.map(el => { const LO = got.get(el.__req.store || ''); return [el, LO ? reqQuotaBlock(LO, el.__req) : null]; }));
+}
+// 額度用完：核准鈕停用＋原因（建單時與晚到、重讀後共用）；已處理完的列（沒有核准鈕）不動
+function applyBlock(el, text) {
+  el.__quotaBlock = text;
+  const ok = el.querySelector('.du-rq-ok'); if (!ok) return;
+  ok.disabled = true; ok.title = text;
+  const acts = el.querySelector('.du-rq-acts');
+  if (acts && !acts.querySelector('.du-rq-quota')) acts.prepend(h('span', 'du-rq-upper du-rq-quota', text));
+}
+// 額度晚到：只改餘額字樣與額度用完的核准鈕（可信的額度才停用；只會多擋、不會放行），不重畫清單、不動勾選與輸入
+function refreshQuota(box) {
+  box.querySelectorAll('.du-rq').forEach(el => {
+    if (el.classList.contains('done') || !el.__req) return;
+    if (el.__l2) el.__l2();
+    const it = el.__req;
+    if (!el.__quotaBlock && el.querySelector('.du-rq-ok') && needQuota(it) && quotaTrusted(it.store)) { const b = reqQuotaBlock(leaveFor(it.store), it); if (b) applyBlock(el, b); }
+  });
+  box.querySelectorAll('.du-rq-grp').forEach(g => { if (g.__info) g.__info(); });
 }
 
 // 待審數字：標題、分頁徽章（單筆與批次共用）
@@ -101,9 +145,18 @@ async function runBatch(picked, card, title, msg, lock) {
   finally { card.__batching = false; card.querySelectorAll('.du-rq-grp').forEach(g => { if (g.__refresh) g.__refresh(); }); }
 }
 async function runBatchInner(picked, card, title, msg, lock) {
-  const skipQ = picked.filter(el => el.__quotaBlock), els = picked.filter(el => !el.__quotaBlock);      // 額度已用完的略過並提示
-  const skipNote = skipQ.length ? '已略過 ' + skipQ.length + ' 筆（額度已用完，不能核准）：' + skipQ.map(el => el.__req.name + ' ' + el.__req.summary).join('、') : '';
-  skipQ.forEach(el => { const c = el.querySelector('.du-rq-pick'); if (c) c.checked = false; });
+  // 生理假、家庭照顧假：額度不是最新的（還沒到、標過期、太舊）→ 核准前先即時重讀；用完的停用、讀不到的不核准（2026-12-10）
+  const qAsk = picked.filter(el => !el.__quotaBlock && el.__req && needQuota(el.__req) && !quotaTrusted(el.__req.store || ''));
+  const readFail = [];
+  if (qAsk.length) {
+    lock(true); msg.className = 'du-rq-msg'; msg.textContent = '確認最新額度…';
+    const v = await quotaVerdicts(qAsk);
+    qAsk.forEach(el => { const x = v.get(el); if (x === null) readFail.push(el); else if (x) applyBlock(el, x); });
+  }
+  const skipQ = picked.filter(el => el.__quotaBlock), els = picked.filter(el => !el.__quotaBlock && readFail.indexOf(el) < 0);      // 額度已用完的略過並提示
+  const skipNote = [skipQ.length ? '已略過 ' + skipQ.length + ' 筆（額度已用完，不能核准）：' + skipQ.map(el => el.__req.name + ' ' + el.__req.summary).join('、') : '',
+    readFail.length ? '已略過 ' + readFail.length + ' 筆（額度讀不到，不能核准，請稍後再試）：' + readFail.map(el => el.__req.name + ' ' + el.__req.summary).join('、') : ''].filter(Boolean).join('\n');
+  skipQ.concat(readFail).forEach(el => { const c = el.querySelector('.du-rq-pick'); if (c) c.checked = false; });
   if (!els.length) { if (skipNote) { msg.className = 'du-rq-msg bad'; msg.textContent = '✕ ' + skipNote; syncBatch(card); } return; }
   if (els.length > REQ_BATCH_MAX) { msg.className = 'du-rq-msg bad'; msg.textContent = '一次最多核准 ' + REQ_BATCH_MAX + ' 筆，請少勾幾筆'; return; }
   // 考勤第 1 批 A19（2026-12-02）：批次核准不再跳確認框；「可能送錯店」與加班試算提示改在勾選區上方的摘要列（syncBatch 隨勾選更新）
@@ -121,7 +174,7 @@ async function runBatchInner(picked, card, title, msg, lock) {
       gEls.forEach(el => {
         const it = el.__req, tag = (it.storeName ? it.storeName + ' ' : '');
         const wn = warns.filter(x => String(x.id) === String(it.id))[0];
-        if (done.indexOf(String(it.id)) >= 0) { nDone++; el.__markDone('✓ 已核准：' + tag + it.name + ' ' + it.summary + (wn ? '\n⚠ ' + (wn.message || '那天已經核定過，請重新核定一次') : '')); delete S.dayCache[it.date]; return; }
+        if (done.indexOf(String(it.id)) >= 0) { nDone++; el.__markDone('✓ 已核准：' + tag + it.name + ' ' + it.summary + (wn ? '\n⚠ ' + (wn.message || '那天已經核定過，請重新核定一次') : '') + (XT.xoverAfterText(it, it.storeName) ? '\n' + XT.xoverAfterText(it, it.storeName) : '')); delete S.dayCache[it.date]; return; }
         const sk = skipped.filter(x => String(x.id) === String(it.id))[0];
         // 薪資鎖月（2026-11-15）：那筆沒有被處理，留在清單上、寫出原因（解鎖後可以再核），不算「已被處理過」
         if (sk && /薪資已鎖定/.test(String(sk.reason || ''))) { nLock++; const c = el.querySelector('.du-rq-pick'); if (c) c.checked = false; el.__say('bad', '✕ ' + sk.reason); return; }
@@ -155,8 +208,9 @@ function buildGroup(its, card, title) {
   const evEl = ev ? h('div', 'du-rq-evid du-rq-grp-ev', ev) : null;
   const rows = h('div', 'du-rq-grp-rows');
   const reasons = [...new Set(its.map(x => x.reason).filter(Boolean))];      // 原因只列一次（兩張寫的不一樣才各列）
-  const bal = compBalanceNote(leaveFor(first.store), first);
-  const info = h('div', 'du-rq-l2 du-rq-grp-info', (reasons.length ? '原因：' + reasons.join('／') : '') + bal + ((reasons.length || bal) ? '\n' : '') + '送出：' + tsLabel(first.created_at));
+  const infoText = () => { const bal = compBalanceNote(leaveFor(first.store), first); return (reasons.length ? '原因：' + reasons.join('／') : '') + bal + ((reasons.length || bal) ? '\n' : '') + '送出：' + tsLabel(first.created_at); };
+  const info = h('div', 'du-rq-l2 du-rq-grp-info', infoText());
+  wrap.__info = () => { if (!wrap.__gone) info.textContent = infoText(); };      // 額度晚到再補餘額字樣（2026-12-10）
   const gbtn = h('button', 'du-rq-gbtn btn', n === 2 ? '兩筆一起核准' : n + ' 筆一起核准', { type: 'button' });
   const gmsg = h('div', 'du-rq-msg du-rq-grp-msg'); gmsg.setAttribute('role', 'status');
   els.forEach((el, i) => {
@@ -233,7 +287,9 @@ function buildItem(it, card, title, onDone) {
   who.append(h('span', 'du-rq-kind ' + (REQ_KIND_LABEL[it.kind] ? it.kind : ''), REQ_KIND_LABEL[it.kind] || it.kind), nameEl, ...(sup ? [sup] : []), ...(upOn && canDecide ? [h('span', 'du-rq-kind upper', upperLabel(it))] : []), ...(it.storeName ? [h('span', 'du-where', '打卡地點：' + it.storeName, { 'data-where': it.store })] : []));
   const otTg = otTagEl(h, it.ot_check); if (otTg) who.append(otTg);      // 時數對不上／相符／僅供參考
   l1.append(who, dateEl);
-  const l2 = h('div', 'du-rq-l2', it.summary + (it.reason ? '\n原因：' + it.reason : '') + compBalanceNote(leaveFor(it.store), it) + '\n送出：' + tsLabel(it.created_at));
+  const l2Text = () => it.summary + (it.reason ? '\n原因：' + it.reason : '') + compBalanceNote(leaveFor(it.store), it) + '\n送出：' + tsLabel(it.created_at);
+  const l2 = h('div', 'du-rq-l2', l2Text());
+  el.__l2 = () => { l2.textContent = l2Text(); };      // 額度晚到再補餘額字樣（2026-12-10）
   el.append(l1, l2);
   const ev = punchEvidence(it);
   const evEl = ev ? h('div', 'du-rq-evid', ev) : null;
@@ -241,6 +297,8 @@ function buildItem(it, card, title, onDone) {
   const ew = elsewhereText(it);
   const ewEl = ew ? h('div', 'du-rq-warn du-rq-else', '⚠ ' + ew) : null;
   if (ewEl) el.append(ewEl);
+  XT.xoverLines(it).forEach(t => el.append(h('div', 'du-rq-warn du-xover', '⚠ ' + t)));      // 這段時間在別家有打卡／已核定（2026-12-10 第 4 題 A：只在審單卡片提醒，不擋核准）
+  const xAfter = (decision) => { const t = decision === 'approve' ? XT.xoverAfterText(it, it.storeName) : ''; return t ? '\n' + t : ''; };      // 核准後多一句：別家那天已標成要重核
   const otEl = otBoxEl(h, it.ot_check);      // 當天出勤試算框（只提示，不擋核准）
   if (otEl) el.append(otEl);
   el.__parts = { nameEl, dateEl, l2, evEl, ewEl, otEl, name0: nameEl.textContent, date0: dateEl.textContent };      // 同一次送出的組框要換掉其中幾行（見 buildGroup），拆組時還原
@@ -249,7 +307,7 @@ function buildItem(it, card, title, onDone) {
 
   const acts = h('div', 'du-rq-acts');
   const ok = h('button', 'du-rq-ok btn', '核准', { type: 'button' }), no = h('button', 'du-rq-no btn ghost', '退回', { type: 'button' });
-  const qBlock = canDecide ? reqQuotaBlock(leaveFor(it.store), it) : '';      // 生理假／家庭照顧假額度用完不能核准（2026-11-10 Eason）；事假不擋
+  const qBlock = canDecide && quotaTrusted(it.store) ? reqQuotaBlock(leaveFor(it.store), it) : '';      // 生理假／家庭照顧假額度用完不能核准（2026-11-10 Eason）；事假不擋。額度還沒到／標過期／太舊＝這裡先不停用，按核准時才即時重讀判斷（2026-12-10）
   el.__quotaBlock = qBlock;
   if (qBlock) { ok.disabled = true; ok.title = qBlock; acts.append(h('span', 'du-rq-upper du-rq-quota', qBlock)); }
   if (canDecide) acts.append(ok, no); else acts.append(h('span', 'du-ro', upOn ? (isProxy ? '等總監審核' : upperIsDept(it) ? '原單位主管審核中' + (it.support_from ? '（' + it.support_from + '）' : '') : '等上一層主管審核') : '唯讀'));
@@ -292,6 +350,14 @@ function buildItem(it, card, title, onDone) {
       if (!reason.value.trim()) return say('bad', '請寫退回理由');
       body.reason = reason.value.trim();
     }      // 考勤第 1 批 A19：單筆核准不再跳確認框（「可能送錯店」、加班試算提示本來就在這張卡片上黃字，不移除）
+    if (decision === 'approve' && canDecide && needQuota(it)) {      // 生理假／家庭照顧假：額度用完不能核准。額度不是最新的（還沒到、標過期、太舊）就先即時重讀，讀不到不核准（2026-12-10）
+      if (el.__quotaBlock) return say('bad', '✕ ' + el.__quotaBlock);
+      if (!quotaTrusted(it.store || '')) {
+        ok.disabled = no.disabled = true; say('', '確認最新額度…');
+        const v = (await quotaVerdicts([el])).get(el);
+        if (v === null || v) { ok.disabled = no.disabled = false; if (v) applyBlock(el, v); return say('bad', '✕ ' + (v || QUOTA_READ_FAIL)); }
+      }
+    }
     ok.disabled = no.disabled = true; say('', '送出中…');
     if (it.__mirror) body.bg = true;      // Mac mini 副本讀的清單：先顯示、背景送（2026-11-14），打卡端照樣檢查還是不是待審
     try {
@@ -301,7 +367,7 @@ function buildItem(it, card, title, onDone) {
         watchJob(r.job, (j) => {
           if (j.state === 'done') {
             const r2 = j.result || {};      // 那天已經核定過的提醒（r.warn）背景送出也要給主管看
-            el.__markDone((decision === 'approve' ? '✓ 已核准：' : '✕ 已退回：') + it.name + ' ' + it.summary + (r2.warn ? '\n⚠ ' + (r2.message || '那天已經核定過，請重新核定一次') : ''));
+            el.__markDone((decision === 'approve' ? '✓ 已核准：' : '✕ 已退回：') + it.name + ' ' + it.summary + (r2.warn ? '\n⚠ ' + (r2.message || '那天已經核定過，請重新核定一次') : '') + xAfter(decision));
             if (card) { refreshTitle(card, title); syncBatch(card); }
             if (decision === 'approve') delete S.dayCache[it.date];
             if (onDone) onDone(decision, r2);
@@ -310,7 +376,7 @@ function buildItem(it, card, title, onDone) {
         return;
       }
       // 那天已經核定過（Eason 2026-11-13 紅燈 a2 選 A）：照常核准，提醒重新核定一次，假別才會寫進薪資
-      el.__markDone((decision === 'approve' ? '✓ 已核准：' : '✕ 已退回：') + it.name + ' ' + it.summary + (r && r.warn ? '\n⚠ ' + (r.message || '那天已經核定過，請重新核定一次') : ''));
+      el.__markDone((decision === 'approve' ? '✓ 已核准：' : '✕ 已退回：') + it.name + ' ' + it.summary + (r && r.warn ? '\n⚠ ' + (r.message || '那天已經核定過，請重新核定一次') : '') + xAfter(decision));
       if (card) { refreshTitle(card, title); syncBatch(card); }
       if (decision === 'approve') delete S.dayCache[it.date];     // 那天的核定頁要重抓才看得到預填
       if (onDone) onDone(decision, r);

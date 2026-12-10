@@ -1269,6 +1269,7 @@ function dutyDo(d, action, b) {
       if (r.upper_kind) o.upper_kind = r.upper_kind; if (r.proxy_by) o.proxy_by = r.proxy_by;
       if (b.__who) o.can_decide = !reqDeny(d, r, b.__who);      // 個人登入才有（伺服器 duty.js can_decide）：代開的單這個示範主管核不了      // 主管代開的單（mgr_req_proxy）：標代開，只有總監層級核得了
       if (r.date <= today) o.punches = clone(r.punches || []);   // 還沒到的日期沒有打卡可看
+      if (r.xover) o.xover = clone(r.xover);      // 跨店出差重疊補強（2026-12-10）：伺服器 markXover 附的別家打卡／核定重疊（e2e 設在申請單上才有）
       if (r.ot_check) o.ot_check = clone(r.ot_check);      // 審單出勤試算（e2e 直接給伺服器 server/ot-check.js 會附的那一欄；真伺服器只在個人登入、DUTY_REQ_OT_CHECK=1 時附）
       return o;
     });
@@ -1398,6 +1399,7 @@ function dutyDo(d, action, b) {
     x.status = 'cancelled';
     return ok({ cancelled: true, id: x.id });
   }
+  if (action === 'duty_redo_list') return Array.isArray(d.redoList) ? ok({ items: clone(d.redoList) }) : fail('NOT_FOUND', '找不到這個功能');      // 要重核清單（2026-12-10）：e2e 設 d.redoList 才有；沒設＝伺服器開關關
   if (action === 'hr_return_list') return ok({ items: (d.returns || []).filter(x => x.status === 'open').map(x => ({ id: x.id, emp_id: x.emp_id, date: x.date, emp_name: x.emp_name, reason: x.reason, by_name: x.by_name, created_at: x.created_at, lock_unknown: false, can_cancel: !!d.returnOk })) });
   if (action === 'hr_return_create') {           // 營運系統 proxy/duty.js localAction（2026-11-13）
     if (!d.returnOk) return fail('FORBIDDEN', '只有人資主管、管理員或有「考勤作廢」的人資同仁可以退回給店長重核');

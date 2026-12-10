@@ -1018,6 +1018,14 @@ body.embed .dq-legend{border-color:var(--dzy-line);border-radius:var(--dzy-radiu
 .tl-track .tl-away{position:absolute;top:calc(25px * var(--fz));height:calc(8px * var(--fz));border-radius:2px;background:#64748b;box-shadow:0 0 0 1px #fff}
 .tl-track .tl-plab.away{color:#64748b;background:#f1f5f9;border-radius:3px;padding:0 4px}      /* 別店的時間：灰藍字＋淺灰藍底，跟本店深色字分開（2026-11-17 Eason） */
 .dq-sw.tl-away{background:#64748b}
+/* 別家這天的出差／請假單（2026-12-10 跨店出差重疊補強）：斜線底；審核中虛線框 */
+.tl-track .tl-xdoc{position:absolute;top:calc(4px * var(--fz));height:calc(8px * var(--fz));border-radius:2px;background:repeating-linear-gradient(135deg,#94a3b8 0 3px,transparent 3px 6px);border:1px solid #64748b}
+.tl-track .tl-xdoc.pend{background:transparent;border-style:dashed}
+.dq-xdoc,.du-xdoc{margin-top:4px;font-size:calc(12.5px * var(--fz));color:var(--muted,#64748b)}
+.dq-xdoc.red,.du-xdoc.red{color:#b42318;font-weight:600}
+.dq-redo,.du-redo{margin-top:8px;background:#fdecec;border-left:4px solid #d64545;padding:8px 10px;font-size:calc(13px * var(--fz));border-radius:0 7px 7px 0;color:#8a1c1c}
+.du-redo-tag{margin-left:6px;font-size:calc(11.5px * var(--fz));font-weight:700;color:#b42318;background:#fdecec;border:1px solid #d64545;border-radius:6px;padding:0 6px}
+.du-xover{margin-top:4px;font-size:calc(12.5px * var(--fz));color:#b42318}
 /* 已核定那一行：淡綠底、綠字（2026-11-17 Eason） */
 .dq-toggle.dq-donetg{background:#ecfdf5;border-color:#a7f3d0;color:#047857}
 body.embed .dq-toggle.dq-donetg{border-color:#a7f3d0}

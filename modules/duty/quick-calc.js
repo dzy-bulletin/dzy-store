@@ -5,7 +5,8 @@ import * as C from './calc.js';
 import { comparePlan, THRESHOLD_MIN } from '../schedule/compare.js';
 import { lateMinusBrk } from '../schedule/compare.js';      // 2026-11-26 晚到不算休息帶（另起一行：上面那行別的分支也可能改）
 import { corePeriods, leaveOverText } from './core-calc.js';
-import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz，沒有就整段不參與
+import * as KT from './kuangzhi-text.js';
+import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：伺服器沒附 xdocs／redo 時整段不參與      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz，沒有就整段不參與
 
 export const OK_MAX_H = 8;           // 一鍵核定的班表時數上限（Eason 定案）
 export const DIFF_MIN = 30;          // 核定和打卡差達這個分鐘數，伺服器要原因（規則 4）
@@ -848,6 +849,23 @@ export function classify(inp) {
     res.pendNote = '有待審單：先審單再核定';
     delete res.leaveCheck;      // 不帶假別送檢查（本來就不送）
   } else res.hasPend = false;      // decide／已核定（pendReq）／blocked：照原本的流程
+  // 跨店出差重疊三項補強（2026-12-10；design xstore-overlap §1）：伺服器沒附 xdocs／redo＝這段不做事
+  //   ①已核定、核定後有新單（redo，沒鎖月）→ 列回待處理「要重核」，只給手動修改（重新核定）；鎖月了＝照已核定，另外帶鎖月那句
+  //   ②還沒核定、要送的時段跟別家已核准有時段的出差／請假重疊（或這家出差跟別家已核定上班重疊）→ 不進一鍵核定，寫重疊幾分鐘與建議時段
+  if (res.status === 'done' && XT.redoOpen(inp.emp)) {
+    Object.assign(res, { status: 'abnormal', tag: XT.REDO_TAG, note: XT.redoText(inp.emp), noCheck: true, redo: true, actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
+  } else if (res.status === 'done' && inp.emp.approved && XT.redoText(inp.emp)) res.redoNote = XT.redoText(inp.emp);
+  if ((res.status === 'ok' || res.status === 'abnormal') && !inp.emp.approved) {
+    const clash = sends.map((x) => XT.sendClash(inp.emp, x.periods, inp.date)).find(Boolean) || XT.sendClash(inp.emp, [], inp.date);      // 只看伺服器真的會擋的單（xmap＋擋開著）
+    if (clash) {
+      const parts = clash.docs.map((x) => '跟' + (x.d.label || '別家') + (x.d.kind === 'trip' ? '出差' : (x.d.leave_type || '請假')) + ' ' + x.d.start + '–' + x.d.end + ' 重疊 ' + x.min + ' 分鐘')
+        .concat(clash.work.map((d) => (d.label || '別家') + '已核定 ' + d.start + '–' + d.end + '，跟這家已核准的出差重疊 ' + d.overlap_min + ' 分鐘，請先請' + (d.label || '別家') + '扣掉這段重新核定'));
+      const sug = !clash.docs.length ? '' : clash.cross ? '。' + clash.cross : '。建議時段：' + (clash.suggest.length ? clash.suggest.map((p) => p.start + '–' + p.end).join('、') : '（沒有剩下的時段）');      // 跨夜：不給可照抄的時段（Codex 第 1 輪）
+      Object.assign(res, { status: 'abnormal', tag: '跟別家單據重疊', note: parts.join('；') + '，送出會被擋' + sug, chk: '', noCheck: true, xclash: clash, hours: null, payload: null,
+        actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
+      delete res.leaveCheck; delete res.ft8Check; delete res.ft8Wait;
+    }
+  }
   // 假單沒填時段、上班＋假單比班表多（2026-11-18 第 5 題）：只提醒、不擋
   if ((res.status === 'ok' || res.status === 'abnormal') && !inp.emp.approved && (inp.reqs || []).some((r) => !r.pending && (r.kind === 'leave' || r.kind === 'trip') && !r.start)) {
     const w = leaveOverText(corePeriods({ segs: inp.emp.segments, plan: inp.emp.plan, reqs: (inp.reqs || []).filter((r) => !r.pending), brk: inp.brk }));

@@ -88,6 +88,14 @@ export function timelineModel(o) {
     let b = b0 + (sg.cross ? DAY : 0); if (b <= a) b += DAY;
     away.push({ a, b, label: String(x.label || '別店') });
   }));
+  // 同一人這天在別家店的出差／請假單（伺服器附的 xdocs，2026-12-10 跨店出差重疊補強）：只畫出來（斜線底、審核中虛線框），不進任何時數；整天沒時段的不畫（卡片寫字）
+  const docs = [];
+  (Array.isArray(o && o.xdocs) ? o.xdocs : []).forEach((x) => {
+    if (!x || (x.kind !== 'trip' && x.kind !== 'leave')) return;
+    const sp = span(x.start, x.end);
+    if (!sp || sp.a === sp.b || sp.b - sp.a >= DAY) return;
+    docs.push({ a: sp.a, b: sp.b, label: String(x.label || '別店') + (x.kind === 'trip' ? '出差' : String(x.leave_type || '').trim() || '請假'), pending: x.status !== 'approved' });
+  });
   // 打卡：完整段畫實心；只有上班卡或只有下班卡另外記（畫缺卡）
   const punch = [], open = [];
   segs.forEach((s) => {
@@ -195,7 +203,7 @@ export function timelineModel(o) {
 
   // 時間軸範圍：所有東西的最早到最晚，前後各留到整點偶數小時，至少 8 小時
   const pts = [];
-  [plan, punch, forms, devs, away].forEach((l) => l.forEach((s) => { pts.push(s.a, s.b); }));
+  [plan, punch, forms, devs, away, docs].forEach((l) => l.forEach((s) => { pts.push(s.a, s.b); }));
   open.forEach((x) => pts.push(x.a != null ? x.a : x.b));
   let from = pts.length ? Math.min(...pts) : 9 * 60, to = pts.length ? Math.max(...pts) : 18 * 60;
   from = Math.max(0, Math.floor((from - 30) / 120) * 120);
@@ -214,7 +222,7 @@ export function timelineModel(o) {
   // 實際工時（分鐘，2026-11-17）：打卡接起來不重複算；班表裡的照 brkCut 扣、班表外多出來的照休息帶扣（同 core-calc）。央廚 09–18 打卡中午沒打卡＝8 小時，不是 9
   const pu = union(punch), planU = union(plan);
   const workMin = len(minus(inter(pu, planU), brkCut)) + len(minus(minus(pu, planU), bkAll));
-  return { from, to, ticks, planTicks, plan, punch, open, forms, devs, breaks, brkCut, workMin, segBreakMin, away, leaveAllDay: allDayLeave, leavePunch };
+  return Object.assign({ from, to, ticks, planTicks, plan, punch, open, forms, devs, breaks, brkCut, workMin, segBreakMin, away, leaveAllDay: allDayLeave, leavePunch }, docs.length ? { docs } : {});      // docs：沒有就不帶這個鍵（同改動前）
 }
 
 // 異常排序（2026-11-15 開工確認）：缺卡 → 缺勤沒單 → 假單對不上／請假卻打卡 → 單待審 → 加班 → 遲到早退 → 其他。數字小的排前面

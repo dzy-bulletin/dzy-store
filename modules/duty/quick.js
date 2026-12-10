@@ -15,7 +15,8 @@ import { mirrorLine, mirrorFlags } from './mirror-line.js';      // 「資料更
 import { corePeriods, OVER_BLOCK_MIN, otSuggestText, cardDiffs, cardLabel, cardReasonText } from './core-calc.js';
 import { MOCK } from '../../js/config.js';
 import { isRecent, RECENT_TEXT } from './check-nowait.js';      // 核定前檢查不等副本（2026-12-04）：剛有異動的人卡片多一行提示
-import { capLockMark } from './cap-note.js';      // 系統鎖卡標示（2026-11-23）
+import { capLockMark } from './cap-note.js';
+import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：別家這天的單、要重核；伺服器沒附就一個字都不多      // 系統鎖卡標示（2026-11-23）
 import { otBoxEl } from './ot-text.js';
 import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz
 import { reasonDefault, relaxNote, fillReasonDefault } from './ux4.js';      // 考勤第 4 批（2026-12-02）：A03 原因預設、A01 先放行的那句
@@ -83,6 +84,7 @@ export function timelineEl(m, label, slim) {
   const ck = (t) => capLockMark(T.hhmm(t), m.capSys);      // 系統鎖卡：那一筆打卡時間後面加「（系統鎖定）」（2026-11-23 Eason；m.capSys 由 modelOf 帶 mgr_day 的 cap_sys）
   m.punch.forEach((s) => box('tl-punch', s.a, s.b, '打卡 ' + T.hhmm(s.a) + '–' + T.hhmm(s.b) + ck(s.b)));
   (m.away || []).forEach((s) => box('tl-away', s.a, s.b, '在' + s.label + '打卡 ' + T.hhmm(s.a) + '–' + T.hhmm(s.b) + '（由' + s.label + '核定）'));      // 同一人別家店的打卡（2026-11-17）
+  (m.docs || []).forEach((s) => box('tl-xdoc' + (s.pending ? ' pend' : ''), s.a, s.b, s.label + ' ' + T.hhmm(s.a) + '–' + T.hhmm(s.b) + (s.pending ? '（審核中）' : '（已核准）')));      // 別家這天的出差／請假單（2026-12-10）：斜線底、審核中虛線框
   m.open.forEach((x) => { const t = x.a != null ? x.a : x.b; box('tl-dot', t, t, (x.side === 'out' ? '只有上班卡 ' : '只有下班卡 ') + T.hhmm(t)); });
   m.devs.filter((d) => d.kind !== 'rest').forEach((d) => box('tl-dev tl-' + d.kind, d.a, d.b, TL_KIND[d.kind] + ' ' + T.hhmm(d.a) + '–' + T.hhmm(d.b)));
   // 多做、少做的段落直接在條下寫分鐘數（+94、−40）；太窄放不下就不寫（滑過去看提示）
@@ -234,7 +236,7 @@ export function renderQuick(ctx) {
   }
   // 那天這個人的時間軸資料（班表、打卡、已核准與待審的單）
   function modelOf(emp, date, approved) {
-    const m = T.timelineModel({ segments: emp.segments, plan: emp.plan, reqs: reqsFor(emp, date, approved), brk: brkOf(emp), elsewhere: emp.elsewhere });
+    const m = T.timelineModel({ segments: emp.segments, plan: emp.plan, reqs: reqsFor(emp, date, approved), brk: brkOf(emp), elsewhere: emp.elsewhere, xdocs: emp.xdocs });
     m.capSys = Array.isArray(emp.cap_sys) ? emp.cap_sys : [];      // 系統鎖卡的時間（只給 timelineEl 標字，不進任何計算）
     return m;
   }
@@ -1104,7 +1106,8 @@ export function renderQuick(ctx) {
     const adv = !!p.mgrNote || !!p.ft8Raw || /^(要補齊|請同仁|還沒有|要有|要補)/.test(p.note || '');      // 核定登記假別（mgrNote）也是建議，但是主管要做的事（2026-11-18）；打卡系統「正職上班日要滿 8 小時」原句（ft8Raw，2026-11-25）也放在建議框
     const noteTxt = adv ? String(p.note).replace(/^要補齊：\s*(要補)?/, '請同仁補').replace(/^要補/, '請同仁補') : p.note;
     const waitLb = p.ft8Wait != null && p.tag === C.FT8_WAIT_TAG;      // 未滿 8 小時（待確認）那句是提醒，不是同仁送的申請（2026-11-25）
-    const plain = !adv && !waitLb && !/^(打卡跟核定差|班表 [\d.]+ 小時，超過)/.test(p.note || '');      // 「申請」那種：只看重點時「申請」「比對」兩行用原字併成一句（建議、提醒保留標籤與兩行，那是主管要做的事）
+    const xw = !!(p.redo || p.xclash);      // 要重核、跟別家單據重疊（2026-12-10）：那句是提醒，不是同仁送的申請
+    const plain = !adv && !waitLb && !xw && !/^(打卡跟核定差|班表 [\d.]+ 小時，超過)/.test(p.note || '');      // 「申請」那種：只看重點時「申請」「比對」兩行用原字併成一句（建議、提醒保留標籤與兩行，那是主管要做的事）
     if (slim && plain && (noteTxt || p.chk)) {
       const cl = h('div', 'dq-concl');
       if (noteTxt) cl.append(h('span', 'dq-cnote', noteTxt));
@@ -1112,7 +1115,7 @@ export function renderQuick(ctx) {
       if (p.chk) cl.append(h('span', 'dq-chk', p.chk));
       L.append(cl);
     } else {
-      [line(adv ? '建議' : waitLb || /^(打卡跟核定差|班表 [\d.]+ 小時，超過)/.test(p.note || '') ? '提醒' : '申請', noteTxt), line('比對', p.chk, 'dq-chk')].forEach((x) => { if (x) grid.append(...x); });
+      [line(adv ? '建議' : waitLb || xw || /^(打卡跟核定差|班表 [\d.]+ 小時，超過)/.test(p.note || '') ? '提醒' : '申請', noteTxt), line('比對', p.chk, 'dq-chk')].forEach((x) => { if (x) grid.append(...x); });
       if (adv && grid.firstChild) { grid.classList.add('adv'); timeChips(grid.childNodes[1]); }      // 建議補單：底色框＋時段做成小標籤，一眼看得出要補哪幾段（2026-11-16 Eason：更有質感、好辨識）
       if (grid.childNodes.length) L.append(grid);
     }
@@ -1275,7 +1278,9 @@ export function renderQuick(ctx) {
     const w = h('div', 'dq-tlw');
     w.append(timelineEl(m, p.name + ' ' + (p.planText || '') + ' ' + (p.punchText || ''), !st.detail));
     const pt = p.punchText || (e.segments && e.segments.length ? e.segments.map(C.segmentText).join('、') : '');
-    if (!pt) { const t = h('div', 'dq-tltxt'); t.append(h('span', null, '沒有打卡')); w.append(t); }      // 打卡時間標在時間軸上（2026-11-16）、班表寫在姓名右邊（2026-11-16 Eason：省版面）
+    if (!pt) { const t = h('div', 'dq-tltxt'); t.append(h('span', null, '沒有打卡')); w.append(t); }
+    // 別家這天的出差／請假單（2026-12-10，design §4）：灰字一行一張；已核定的卡跟核定時段重疊＝紅字（還沒核定的重疊已寫在卡片提醒，這裡只列灰字）
+    XT.docLines(e, e.approved && !p.xclash ? (e.approved.periods || []) : [], st.date).forEach((x) => w.append(h('div', 'dq-xdoc' + (x.red ? ' red' : ''), x.text)));      // 打卡時間標在時間軸上（2026-11-16）、班表寫在姓名右邊（2026-11-16 Eason：省版面）
     return w;
   }
   // 姓名列：姓名、支援標籤、班表時段（2026-11-16 Eason：「班表顯示的位置移到姓名的右側」）。.dq-name 只放姓名，測試與讀螢幕照舊
@@ -1298,6 +1303,7 @@ export function renderQuick(ctx) {
     if (manual) return manualBody(c, p);
     if (recentShown(p)) c.append(h('div', 'dq-recent', RECENT_TEXT, { role: 'note' }));
     if (p.status === 'ok' && p.ft8Pass) c.append(h('div', 'dq-ft8pass', p.ft8Pass));
+    if (p.redoNote) c.append(h('div', 'dq-redo', p.redoNote, { role: 'note' }));      // 要重核但薪資已鎖定（2026-12-10）：照已核定，寫鎖月那句
     if (p.kzMarked && p.note) c.append(h('div', 'dq-kznote', p.note));      // 已認定曠職（句 14）      // 這家自己不滿 8、打卡系統檢查通過（2026-11-25 第 4 題）；其他人這張卡照舊、不多這一行
     const row = h('div', 'dq-acts two');
     if (p.status === 'ok') row.append(btn('dq-act primary', '核定 ' + C.round2(mainAction(p).hours != null ? mainAction(p).hours : p.hours) + ' 小時', () => act(p, Object.assign({}, mainAction(p), { label: '' }))));
