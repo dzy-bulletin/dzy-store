@@ -57,7 +57,7 @@ const STATUS_CHIP = {
 // 一個區域的卡片。opt：{ open, readonly, role, shift }
 export function areaHtml(a, opt) {
   const [cls, label] = STATUS_CHIP[a.status] || ['', ''];
-  const who = [a.owner ? `負責 ${a.owner.name}` : '負責 未指定', a.checker ? `檢查 ${a.checker.name}` : '檢查 未指定'].join('・');
+  const who = a.checker ? `檢查 ${a.checker.name}` : '檢查 未指定';
   const items = a.items.map(i => itemHtml(a, i, opt)).join('');
   const canPass = !opt.readonly && opt.role && opt.role.tick && a.status === 'ready' && (a.iCheck || opt.role.manager);
   const passLabel = a.iCheck ? '檢查通過' : `代檢查通過${a.checker ? `（檢查人 ${a.checker.name}）` : ''}`;
@@ -69,7 +69,7 @@ export function areaHtml(a, opt) {
     : a.status === 'missed' ? `<span class="ck-flag">還有 ${a.total - a.done} 項沒做</span>`
     : '<span class="hint" style="margin:0">全部完成後，檢查人可按「檢查通過」</span>';
   return `<section class="ck-area${opt.open ? ' open' : ''}" data-area="${a.id}" data-shift="${opt.shift}">
-    <button type="button" class="ck-area-h" data-act="tog" aria-expanded="${opt.open ? 'true' : 'false'}"><span class="main"><span class="nm">${esc(a.name)}</span>${a.mine ? '<span class="ck-mine">我負責</span>' : ''}<span class="ck-chip ${cls}">${esc(label)}</span><span class="who">${esc(who)}</span></span>
+    <button type="button" class="ck-area-h" data-act="tog" aria-expanded="${opt.open ? 'true' : 'false'}"><span class="main"><span class="nm">${esc(a.name)}</span>${a.iCheck ? '<span class="ck-mine">我檢查</span>' : ''}<span class="ck-chip ${cls}">${esc(label)}</span><span class="who">${esc(who)}</span></span>
       <span class="cnt">${a.done}／${a.total} 項</span><span class="chev" aria-hidden="true">›</span></button>
     <ul class="ck-items">${items}</ul><div class="ck-foot">${foot}</div></section>`;
 }

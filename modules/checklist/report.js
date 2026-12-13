@@ -60,7 +60,7 @@ async function run(ctx) {
     ${d.compare ? `<div class="card"><h2>各單位完成率比較</h2><div class="scroll"><table id="ckRCmp"><thead><tr><th>單位</th><th>完成率</th><th>全部做完</th><th>異常</th><th>未檢查</th><th>不營業</th></tr></thead><tbody>${d.compare.map(c => `<tr><td>${esc(c.name)}</td><td>${pct(c.rate)}</td><td>${c.fullDays}／${c.days}</td><td>${c.abn}</td><td>${c.unchecked}</td><td>${c.closedDays}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     <div class="card"><h2>各區域完成率</h2>${d.areas.length ? d.areas.map(a => `<div class="ck-rate"><span class="nm">${esc(a.name)}</span><span class="bar"><i style="width:${a.rate || 0}%"></i></span><span class="pc">${pct(a.rate)}</span></div>${a.missDays.length ? `<div class="ck-days">沒做完：${a.missDays.map(x => esc(mdw(x))).join('、')}</div>` : ''}`).join('') : '<p class="hint">沒有資料</p>'}</div>
     <div class="card"><h2>最常沒做的項目</h2>${d.topMissed.length ? `<div class="scroll"><table id="ckRTop"><thead><tr><th>項目</th><th>沒做</th><th>異常</th></tr></thead><tbody>${d.topMissed.map(i => `<tr><td>${esc(i.text)}<div class="ck-days">${esc(i.area)}・${SHIFT_LABEL[i.shift]}</div>${daysTxt(i.missedDays.concat(i.abnDays))}</td><td>${i.missed}／${i.days}</td><td>${i.abn}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">每一項都有做完</p>'}</div>
-    <div class="card"><h2>每位同仁</h2>${d.people.length ? `<div class="scroll"><table id="ckRPpl"><thead><tr><th>同仁</th><th>完成</th><th>異常</th><th>被退回</th><th>負責區未完成天數</th></tr></thead><tbody>${d.people.map(p => `<tr><td>${esc(p.name)}</td><td>${p.done}</td><td>${p.abn}</td><td>${p.rejected}</td><td>${p.ownMissDays}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">沒有資料</p>'}</div>
+    <div class="card"><h2>每位同仁</h2>${d.people.length ? `<div class="scroll"><table id="ckRPpl"><thead><tr><th>同仁</th><th>完成</th><th>異常</th><th>被退回</th></tr></thead><tbody>${d.people.map(p => `<tr><td>${esc(p.name)}</td><td>${p.done}</td><td>${p.abn}</td><td>${p.rejected}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">沒有資料</p>'}</div>
     <div class="card"><h2>每日明細</h2><p class="hint">點日期看當天整張表。</p>${d.days.length ? `<div class="scroll"><table id="ckRDays"><thead><tr><th>日期</th><th>完成率</th><th>異常</th><th>沒做完的區域</th></tr></thead><tbody>${d.days.map(x => `<tr><td>${dayBtn(x.bday)}</td><td>${pct(x.rate)}${x.allDone ? ' ✓' : ''}</td><td>${x.abn}</td><td>${esc(x.missedAreas.join('、')) || '—'}${x.unchecked ? `<div class="ck-days">未檢查 ${x.unchecked} 區</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">沒有資料</p>'}</div>`;
   const goDay = () => box.querySelectorAll('[data-act=day]').forEach(b => { b.onclick = () => { setHistoryDay(b.dataset.day); location.hash = '#/checklist/history'; }; });
   goDay();
@@ -86,7 +86,7 @@ async function exportXlsx() {
   add('每日', [['日期', '完成率(%)', '完成', '應做', '全部做完', '異常', '未檢查區域', '沒做完的區域']].concat(d.days.map(x => [x.bday, x.rate, x.done, x.total, x.allDone ? '是' : '否', x.abn, x.unchecked, x.missedAreas.join('、')])));
   add('各區域', [['區域', '完成率(%)', '完成', '應做', '沒做完的日期']].concat(d.areas.map(a => [a.name, a.rate, a.done, a.total, a.missDays.join('、')])));
   add('最常沒做', [['項目', '區域', '時段', '沒做次數', '天數', '異常次數', '沒做日期', '異常日期']].concat(d.topMissed.map(i => [i.text, i.area, SHIFT_LABEL[i.shift], i.missed, i.days, i.abn, i.missedDays.join('、'), i.abnDays.join('、')])));
-  add('每位同仁', [['同仁', '完成項數', '標異常', '被退回', '負責區域未完成天數']].concat(d.people.map(p => [p.name, p.done, p.abn, p.rejected, p.ownMissDays])));
+  add('每位同仁', [['同仁', '完成項數', '標異常', '被退回']].concat(d.people.map(p => [p.name, p.done, p.abn, p.rejected])));
   if (d.compare) add('各單位比較', [['單位', '完成率(%)', '全部做完天數', '有紀錄天數', '異常', '未檢查', '不營業天數']].concat(d.compare.map(c => [c.name, c.rate, c.fullDays, c.days, c.abn, c.unchecked, c.closedDays])));
   X.writeFile(wb, `開收班巡檢_${d.store.name}_${d.from}_${d.to}.xlsx`);
 }
@@ -99,7 +99,7 @@ function detailHtml(k, d, dayBtn) {
   if (!x.length) return head + '<p class="hint">沒有</p>';
   const table = (ths, rows) => `<div class="scroll"><table id="ckRDetTable"><thead><tr>${ths.map(t => '<th>' + t + '</th>').join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
   if (k === 'full') return head + `<div class="row">${x.map(b => dayBtn(b)).join('')}</div>`;
-  if (k === 'missed') return head + table(['日期', '項目', '負責'], x.map(r => `<tr><td>${dayBtn(r.bday)}</td><td>${esc(r.text)}<div class="ck-days">${esc(r.area)}・${sh(r.shift)}</div></td><td>${esc(r.who || '—')}</td></tr>`));
+  if (k === 'missed') return head + table(['日期', '項目', '檢查人'], x.map(r => `<tr><td>${dayBtn(r.bday)}</td><td>${esc(r.text)}<div class="ck-days">${esc(r.area)}・${sh(r.shift)}</div></td><td>${esc(r.who || '未指定')}</td></tr>`));
   if (k === 'abn') return head + table(['日期', '項目', '誰'], x.map(r => `<tr><td>${dayBtn(r.bday)}</td><td>${esc(r.text)}<div class="ck-days">${esc(r.area)}・${sh(r.shift)}・異常：${esc(r.note)}</div></td><td>${esc(r.who || '—')}</td></tr>`));
   if (k === 'unchecked') return head + table(['日期', '區域', '檢查人'], x.map(r => `<tr><td>${dayBtn(r.bday)}</td><td>${esc(r.area)}<div class="ck-days">${sh(r.shift)}</div></td><td>${esc(r.who || '—')}</td></tr>`));
   return head + table(['日期', '時段', '誰標的'], x.map(r => `<tr><td>${dayBtn(r.bday)}</td><td>${sh(r.shift)}</td><td>${esc(r.who || '—')}</td></tr>`));

@@ -1,5 +1,5 @@
-// 設定（店長、廠長、兼任店長；系統管理者）：區域、負責人、檢查人、開班／收尾項目（新增、刪除、改字、排順序）。
-// 刪除或改字都不會動到以前的紀錄（每天的紀錄存當天的文字）。負責人、檢查人只能從本單位同仁名單選；不在名單裡（離職、調走）標紅請改派。
+// 設定（店長、廠長、兼任店長；系統管理者）：區域、檢查人、開班／收尾項目（新增、刪除、改字、排順序）。
+// 刪除或改字都不會動到以前的紀錄（每天的紀錄存當天的文字）。檢查人只能從本單位同仁名單選；不在名單裡（離職、調走）標紅請改派。
 import { esc, confirmBox } from '../../js/ui.js';
 import { api } from '../../js/api.js';
 import { toast, writeApi, writeFailMsg, enableDrag } from './common.js';
@@ -19,13 +19,13 @@ const flagTxt = p => (!p ? '<span class="ck-flag">未指定</span>' : p.flag ===
 
 function paint(ctx) {
   const el = ctx.el, d = E.data;
-  const warn = d.needFix ? `<div class="note warn" id="ckSFix">${d.needFix} 個區域的負責人或檢查人要處理（未指定或已不在本單位）。</div>` : '';
-  const rw = d.rosterOk ? '' : `<div class="note" id="ckSRoster">${esc(d.rosterWhy)}：可以改區域名稱與項目，暫時不能換負責人、檢查人。</div>`;
+  const warn = d.needFix ? `<div class="note warn" id="ckSFix">${d.needFix} 個區域的檢查人要處理（未指定或已不在本單位）。</div>` : '';
+  const rw = d.rosterOk ? '' : `<div class="note" id="ckSRoster">${esc(d.rosterWhy)}：可以改區域名稱與項目，暫時不能換檢查人。</div>`;
   el.innerHTML = `<div class="ck">${warn}${rw}<p class="hint">改字、刪除項目不會動到以前的紀錄。今天還沒勾的項目會立刻換成新設定。</p>
     <div id="ckSList">${d.areas.map((a, k) => (E.edit === a.id ? editorHtml(a, d) : `<div class="ck-set-area" data-area="${a.id}"><div class="hd"><b>${esc(a.name)}</b>
       ${E.edit ? '' : `<button type="button" class="ck-drag" data-act="drag" aria-label="${esc(a.name)} 拖曳排序">⠿</button>`}<button type="button" class="ck-icon-btn" data-act="up" aria-label="${esc(a.name)} 往上"${k === 0 ? ' disabled' : ''}>↑</button><button type="button" class="ck-icon-btn" data-act="down" aria-label="${esc(a.name)} 往下"${k === d.areas.length - 1 ? ' disabled' : ''}>↓</button>
       <button type="button" class="btn ghost sm" data-act="edit">編輯</button></div>
-      <div class="meta">負責：${flagTxt(a.owner)}　檢查：${flagTxt(a.checker)}</div><div class="meta hint" style="margin:4px 0 0">開班 ${a.open.length} 項・收尾 ${a.close.length} 項</div></div>`)).join('')}</div>
+      <div class="meta">檢查：${flagTxt(a.checker)}</div><div class="meta hint" style="margin:4px 0 0">開班 ${a.open.length} 項・收尾 ${a.close.length} 項</div></div>`)).join('')}</div>
     ${E.edit === 'new' ? editorHtml(null, d) : '<button type="button" class="btn ghost mt" id="ckSAdd">＋ 新增區域</button>'}</div>`;
   el.querySelectorAll('.ck-set-area [data-act=edit]').forEach(b => { b.onclick = () => { E.edit = Number(b.closest('.ck-set-area').dataset.area); paint(ctx); }; });
   el.querySelectorAll('.ck-set-area [data-act=up], .ck-set-area [data-act=down]').forEach(b => { b.onclick = () => move(ctx, Number(b.closest('.ck-set-area').dataset.area), b.dataset.act === 'up' ? -1 : 1, b); });
@@ -58,8 +58,8 @@ const rowHtml = (it, k, n) => `<div class="irow" data-id="${it.id || ''}"><butto
 const listHtml = (sh, items) => `<h4>${sh === 'open' ? '開班項目' : '收尾項目'}</h4><div class="ilist" data-shift="${sh}">${items.map((it, k) => rowHtml(it, k, items.length)).join('')}</div><button type="button" class="btn ghost sm" data-act="iadd" data-shift="${sh}">＋ 新增一項</button>`;
 function editorHtml(a, d) {
   return `<div class="ck-set-area ck-ed" data-area="${a ? a.id : 'new'}"><label for="ckEdName">區域名稱</label><input type="text" id="ckEdName" maxlength="20" value="${esc(a ? a.name : '')}" placeholder="例：外場">
-    ${pickerHtml('ckEdOwner', '負責人（這區沒做完時要找的人）', a && a.owner, d)}${pickerHtml('ckEdChecker', '檢查人（全部做完後按「檢查通過」）', a && a.checker, d)}
-    <p class="hint" style="margin:6px 0 0">負責人與檢查人不能是同一個人。當天本單位任何同仁都能勾，系統記實際勾的人。</p>
+    ${pickerHtml('ckEdChecker', '檢查人（全部做完後按「檢查通過」）', a && a.checker, d)}
+    <p class="hint" style="margin:6px 0 0">當天本單位任何同仁都能勾，系統記實際勾的人。沒做完時也會提醒檢查人。</p>
     ${listHtml('open', a ? a.open : [])}${listHtml('close', a ? a.close : [])}
     <div class="err" id="ckEdErr" role="alert"></div>
     <div class="acts"><button type="button" class="btn" id="ckEdSave">儲存</button><button type="button" class="btn ghost" id="ckEdCancel">取消</button>${a ? '<button type="button" class="btn ghost" id="ckEdDel">刪除這個區域</button>' : ''}</div></div>`;
@@ -89,14 +89,13 @@ function bindEditor(ctx, ed) {
   ed.querySelector('#ckEdSave').onclick = async () => {
     const btn = ed.querySelector('#ckEdSave'), err = ed.querySelector('#ckEdErr');
     err.textContent = '';
-    const ownerSub = ed.querySelector('#ckEdOwner').value, checkerSub = ed.querySelector('#ckEdChecker').value;
-    if (ownerSub && ownerSub === checkerSub) { err.textContent = '負責人與檢查人不能是同一個人'; return; }
+    const checkerSub = ed.querySelector('#ckEdChecker').value;
     const items = sh => [...ed.querySelectorAll(`.ilist[data-shift="${sh}"] .irow`)].map(r => ({ id: r.dataset.id ? Number(r.dataset.id) : null, text: r.querySelector('input').value.trim() })).filter(x => x.text);
     btn.disabled = true;
     try {
       const isNew = ed.dataset.area === 'new';
       // 區域＋兩個時段的項目一次存（同一個交易）：失敗＝整個沒存到，編輯中的內容留著可以再按一次
-      await writeApi(api, '/m/checklist/saveAreaAll', { id: isNew ? null : Number(ed.dataset.area), name: ed.querySelector('#ckEdName').value, ownerSub, checkerSub, open: items('open'), close: items('close') });
+      await writeApi(api, '/m/checklist/saveAreaAll', { id: isNew ? null : Number(ed.dataset.area), name: ed.querySelector('#ckEdName').value, checkerSub, open: items('open'), close: items('close') });
       toast('已儲存'); E.edit = null; await renderSettings(ctx);
     } catch (e) { err.textContent = writeFailMsg(e); btn.disabled = false; }
   };
