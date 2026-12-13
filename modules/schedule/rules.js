@@ -30,6 +30,9 @@ export const RULES5_FROM = '2026-11-29';
  *  總部畫面平日補假日預填的 L國 對計時＝移到別天）、央廚固定排班（checkSelfMonth 以一整期檢查時的計時）共用 ptHolChecks（2026-11-28 主管「總部也改」「央廚也改」） */
 export const PT_HOL_MOVE_FROM = '2026-11-29';
 export const ptHolMove = (periodStart) => !!periodStart && periodStart >= PT_HOL_MOVE_FROM;
+/** 計時國定假日沒上班排「國定假日假」（2026-12-10 主管定案；_brain_out/sch-pt-holiday-1210 design-v2 R1–R28）：暫緩清單（R10，定案 6／開工 Q2＝a）。
+ *  清單內的節日完全照現行（不換、不出 C10／C11，保留藍字 C4）。主管在 T04 排班前定案後改這份清單（清空＝照一般規則）。 */
+export const PT_GUO_HOLD = ['2027-02-04', '2027-02-05', '2027-02-06', '2027-02-07', '2027-02-08'];
 export const MONTH_OT = 46 * H, MONTH_OT_WARN = 36 * H;   // 每月加班：超過 46 擋、超過 36 警告（Eason 2026-10-27，取代 10-11 的「46 只提醒」）
 const PT_OT_RUN = 6;                         // 計時連上第 6 天＝休息日加班，提醒（Eason 2026-10-27；第 7 天由 P3 擋）
 /** 計時連排「一般工作日」上限（天），自動排班與檢查共用同一組數字：T02（RULES5_FROM）起最多 5 天（第 6 天只能排成休息日出勤，排成一般工作日 P8 擋）；
@@ -93,6 +96,37 @@ export function ptCapMin(terms, emp, dates, first) {
   return any ? Math.round(sum) : null;
 }
 export const employed = (st, d) => (!st.hire_date || st.hire_date <= d) && (!st.leave_date || d <= st.leave_date);
+
+/** 計時國定日（design-v2 R1–R12）：這一期這個人「國定假日當天沒上班要排國定假日假」的日子（Set）。檢查、自動排班、存檔、畫面共用這一支。
+ *  ctx.ptGuo 沒給（開關關、不是門市排班、這家店沒開、這期已鎖定）＝空集合，所有呼叫端走原路（逐位元組相同）。條件：
+ *  R1 門市排班（ctx.ptGuo 由伺服器只在門市排班、開關有這家店時給；總部 checkSelfPeriod 帶 holPt＝一律不適用）；R2 這一期在職的每一天都是計時；
+ *  R3 期別第一天 ≥ PT_HOL_MOVE_FROM（T02）；R4 支援帳號列（st.ext）不適用；R5 那天在別家門市有班不適用；R8 只認節日當天（hol.days，不含補假）；
+ *  R9 另設節日表還沒從薪資讀到（pending）整期不適用；R10 暫緩清單；R11 這一期已有排在非節日的國定假日假（已調移）整期不適用。 */
+export function ptGuoDays(ctx, e) {
+  const out = new Set();
+  if (!ctx || !ctx.ptGuo || ctx.holPt) return out;
+  const dates = periodDates(ctx.period);
+  if (!ptHolMove(dates[0])) return out;
+  const st = (ctx.staff || []).find((s) => s.emp_id === e);
+  if (!st || st.ext) return out;
+  const inP = dates.filter((d) => employed(st, d));
+  if (!inP.length || inP.some((d) => (termAt(ctx.terms || {}, e, d) || {}).kind !== 'pt')) return out;
+  const hol = (ctx.ptHol && ctx.ptHol[e]) || ctx.holidays || { days: {} };
+  if (hol.pending) return out;
+  const mine = (ctx.days || {})[e] || {};
+  if (dates.some((d) => mine[d] && mine[d].day_type === 'L' && mine[d].leave === '國' && !isHoliday(hol, d))) return out;
+  const away = (ctx.elsewhere && ctx.elsewhere[e]) || {};
+  for (const d of inP) if (isHoliday(hol, d) && !PT_GUO_HOLD.includes(d) && !away[d]) out.add(d);
+  return out;
+}
+/** 這一期全部同仁的計時國定日：{ emp_id: [日期] }（只列有的人；畫面選單提示、匯入預覽、樂觀更新用） */
+export function ptGuoMap(ctx) {
+  const out = {};
+  for (const st of (ctx && ctx.staff) || []) { const s = ptGuoDays(ctx, st.emp_id); if (s.size) out[st.emp_id] = [...s].sort(); }
+  return out;
+}
+/** 存檔／自動排班要換成國定假日假的格子：計時國定日、休或例、沒排班 */
+export const ptGuoSwap = (c) => !!c && !c.shift_id && !c.shift2_id && (c.day_type === 'R' || c.day_type === 'H');
 
 /** 合法組合（spec 第 3 節）。回傳錯誤字串或 null */
 export function comboError(c, hol, d) {
@@ -202,7 +236,7 @@ function hasPrior(ctx, emp, start) {
 
 /** 計時的國定假日檢查（門市 checkPeriod、總部 checkSelfPeriod、央廚 checkSelfMonth 共用同一段，2026-11-28 主管「總部也改」「央廚也改」）。
  *  dates＝整期 28 天（T 期，起點同薪資端 payPeriodRange_）；inPeriod＝在職的那幾天；ptMove＝這期開放移假（ptHolMove）。國定假日只認 hol.days（節日當天）。 */
-function ptHolChecks(add, e, who, mine, hol, dates, inPeriod, ptMove) {
+function ptHolChecks(add, e, who, mine, hol, dates, inPeriod, ptMove, guoSet) {
   // 計時國定假日照門市另設表（2026-11-28 主管「吃門市另設表」）：ctx.ptHol[e]＝這個人這期的計時國定假日表（server/holiday-pt-own.js，薪資本店專屬列換成節日當天）；
   //   有就整段改用它（N、C3、C4、C7 都照它），並提醒一行哪幾天跟集團不同；對到兩個另設表分不出來＝照集團並提醒。沒有＝照集團（跟改版前相同）。
   //   另設表開關開了、但還沒從薪資讀到過（hol.pending，Codex 第 3 輪擋項 A）：不知道他的節日表，照集團說的可能跟薪資實付不同 → 這期（T02 起）不下 C3／C4／C7，只提醒一行；讀到後照常
@@ -233,13 +267,18 @@ function ptHolChecks(add, e, who, mine, hol, dates, inPeriod, ptMove) {
     if (c.shift_id) {
       if (covered[d]) add('C3', 'info', e, d, `${who} ${md(d)}（${hol.days[d]}）國定假日上班，已把國定假日假移到 ${movedTxt}，這天當一般日、工資不加倍`);
       else add('C3', 'info', e, d, `${who} ${md(d)}（${hol.days[d]}）國定假日上班，要本人同意、工資加倍`);
-    } else if ((c.day_type === 'R' || c.day_type === 'H') && !covered[d]) add('C4', 'info', e, d, `${who} ${md(d)}（${hol.days[d]}）剛好是${c.day_type === 'R' ? '例假' : '休息日'}，要另外補一天假`);
+    } else if ((c.day_type === 'R' || c.day_type === 'H') && !covered[d]) {
+      // 計時國定日還是休／例（上線前留下的、開工 Q1＝a）：不自動改，出黃字 C11 請店長點這格改（不擋鎖定）；其他照舊藍字 C4
+      if (guoSet && guoSet.has(d)) add('C11', 'warn', e, d, `${who} ${md(d)}（${hol.days[d]}）是國定假日，計時同仁沒上班要排「國定假日假」：請點這格改成國定假日假`);
+      else add('C4', 'info', e, d, `${who} ${md(d)}（${hol.days[d]}）剛好是${c.day_type === 'R' ? '例假' : '休息日'}，要另外補一天假`);
+    }
   }
 }
 
 export function checkPeriod(ctx) {
   const R = [];
-  const add = (code, level, emp_id, date, msg) => R.push({ code, level, emp_id: emp_id || null, date: date || null, msg });
+  // tone：畫面顏色（只有 C10 帶 'warn'＝黃字但擋鎖定）；沒給就不加這個欄位，其他結果物件跟以前逐位元組相同
+  const add = (code, level, emp_id, date, msg, tone) => R.push(tone ? { code, level, emp_id: emp_id || null, date: date || null, msg, tone } : { code, level, emp_id: emp_id || null, date: date || null, msg });
   const dates = periodDates(ctx.period);
   const start = dates[0], end = dates[27];
   const name = {};
@@ -356,11 +395,12 @@ export function checkPeriod(ctx) {
     const guo = inPeriod.filter(d => mine[d] && mine[d].day_type === 'L' && mine[d].leave === '國');
     // 國定假日這段看的身分：總部自填（checkSelfPeriod）其他規則都當正職，只有這段計時要照計時（ctx.holPt，2026-11-28 主管「總部也改」）
     const holKind = ctx.holPt && ctx.holPt[e] ? 'pt' : (t0 && t0.kind);
+    const guoSet = ptGuoDays(ctx, e);                                     // 計時國定日（開關關＝空集合，下面 C10／C11 都不會出）
     const ptMove = holKind === 'pt' && ptHolMove(start);
     if (holKind === 'ft') {
       if (guo.length > hols.length) add('C7', 'block', e, guo[hols.length], `${who} 排了 ${guo.length} 天國定假日假，這期${hols.length ? `只有 ${hols.length} 天國定假日` : '沒有國定假日'}`);
       else if (guo.length < hols.length) add('C8', 'warn', e, hols[0], `${who} 本期有 ${hols.length - guo.length} 天國定假日假還沒排；國定假日（${hols.map(d => `${md(d)} ${hol.days[d]}`).join('、')}）當天出勤要給雙倍薪資`);
-    } else ptHolChecks(add, e, who, mine, (ctx.ptHol && ctx.ptHol[e]) || hol, dates, inPeriod, ptMove);
+    } else ptHolChecks(add, e, who, mine, (ctx.ptHol && ctx.ptHol[e]) || hol, dates, inPeriod, ptMove, guoSet);
 
     // 制度別：正職四週變形、計時每週制
     if (t0 && t0.kind === 'ft') {
@@ -391,8 +431,13 @@ export function checkPeriod(ctx) {
         if (wk.length < 7 || wk.some(d => !mine[d])) continue;
         const rs = wk.filter(d => mine[d] && mine[d].day_type === 'R').length;
         const hs = wk.filter(d => mine[d] && mine[d].day_type === 'H');
-        if (rs < 1) add('P1', 'block', e, wk[0], `${who} ${md(wk[0])} 這週沒有例假`);
-        if (!hs.length) add('P2', 'block', e, wk[0], `${who} ${md(wk[0])} 這週沒有休息日`);
+        // 這週有計時國定日排了國定假日假（design-v2 R23–R25）：原本的 P1／P2「擋」一條換一條改出 C10（擋、畫面黃字 tone:'warn'），擋的條數跟現行一樣。
+        //   法規判斷不變：國定假日假不算休息日、也不算例假；少哪一天由店長自己挑（系統不替他拿掉班）
+        const gw = wk.filter((d) => guoSet.has(d) && mine[d].day_type === 'L' && mine[d].leave === '國');
+        const ghol = (ctx.ptHol && ctx.ptHol[e]) || hol;
+        const gwhy = gw.length ? `（${gw.map((d) => `${md(d)} ${ghol.days[d]}`).join('、')}已排國定假日假）` : '';
+        if (rs < 1) { if (gw.length) add('C10', 'block', e, wk[0], `${who} ${md(wk[0])}～${md(wk[6])}：這週還要再排一天例假${gwhy}`, 'warn'); else add('P1', 'block', e, wk[0], `${who} ${md(wk[0])} 這週沒有例假`); }
+        if (!hs.length) { if (gw.length) add('C10', 'block', e, wk[0], `${who} ${md(wk[0])}～${md(wk[6])}：這週還要再排一天休息日${gwhy}`, 'warn'); else add('P2', 'block', e, wk[0], `${who} ${md(wk[0])} 這週沒有休息日`); }
         hs.filter(d => mine[d].shift_id).forEach(d => add('P2', 'warn', e, d, `${who} ${md(d)} 休息日出勤，要付加班費`));
         const wn = wk.reduce((a, d) => a + (mine[d] && mine[d].day_type === 'W' ? Math.min(mins[d].work, PT_DAY_NORMAL) : 0), 0);
         if (wn > WEEK_NORMAL) add('P5', 'warn', e, wk[0], `${who} ${md(wk[0])} 這週上班 ${hm(wn)}，超過 40 小時的部分算加班`);

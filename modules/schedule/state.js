@@ -107,7 +107,9 @@ async function mutateNow(action, body, period0, ver0) {
 export function saveCellOpt(cell) {
   const period = S.period;
   const prev = S.data && S.data.period === period ? (S.data.days[cell.emp_id] || {})[cell.date] : undefined;
-  const id = PEND.put(period, cell.emp_id, cell.date, optimisticCell(cell, prev));
+  const D0 = S.data && S.data.period === period ? S.data : null;
+  const guoDay = !!(D0 && D0.meta && D0.meta.ptGuo && ((D0.ptGuoDays || {})[cell.emp_id] || []).includes(cell.date));      // 計時國定日：選休／例先畫成國定假日假
+  const id = PEND.put(period, cell.emp_id, cell.date, optimisticCell(cell, prev, guoDay));
   if (S.raw && S.raw.period === period) S.data = PEND.apply(S.raw);
   const fin = () => { PEND.done(period, cell.emp_id, cell.date, id); if (S.raw && S.raw.period === S.period) S.data = PEND.apply(S.raw); };
   return mutate('saveDays', { cells: [cell] }).then((r) => { fin(); return r; }, (e) => { fin(); throw e; });

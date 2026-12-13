@@ -2,11 +2,12 @@
 // autoSchedule(ctx, opts) → { ok, days, problems, results }
 //   ctx：同 rules.js 的 ctx（days 內可含前期最後 13 天、要保留的手動格與請假格）
 //   opts.keepManual（預設 true）：保留本期 source='manual' 的格子
+//   opts.from（可不給）：伺服器 editFrom＝這次從哪天起寫得進去；只給第 8 步（計時國定日）用，那之前的格子不換國、不補休（見 ptGuoStep）
 // 步驟：0 輸入檢查 → 1 保留指定／手動 → 2 排日別（每週選休假日，以「休了以後各班還剩多少人」評分）
 //       → 3 逐日配對（先滿足最少人數，用增廣路徑做二分圖配對）→ 4 修復（同週對調休假日）→ 4.2 備援同仁補缺人 → 5 整期檢查，沒有「擋」才回傳
 import { periodDates, addDays } from './period.js';
 import { shiftMinutes, gapMinutes, cellShift, cellShiftIds, isExtId } from './hours.js';
-import { checkPeriod, termAt, employed, isHoliday, allowedList, backupAt, ptCapMin, MIN_GAP, FT_OT_MAX, DAY_MAX, RULES5_FROM, ptRunMax, PT_WIN_DAYS, PT_WIN_MAX, ftRestNeed } from './rules.js';
+import { checkPeriod, termAt, employed, isHoliday, allowedList, backupAt, ptCapMin, MIN_GAP, FT_OT_MAX, DAY_MAX, RULES5_FROM, ptRunMax, PT_WIN_DAYS, PT_WIN_MAX, ftRestNeed, ptGuoDays, ptGuoSwap } from './rules.js';
 
 const REPAIR_MAX = 200;   // DAY_MAX 改從 rules.js 來（2026-11-01 改 10 小時）
 const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
@@ -502,6 +503,129 @@ function lessSupport(ctx) {
  *  先照常排；若比「完全不排國定假日假」多出休息日加班，就逐一讓正職這期不排國定假日假（留 C8 提醒雙倍薪資），直到不多為止 */
 export function autoSchedule(ctx, opts) {
   ctx = withElsewhere(lessSupport(ctx));
+  if (!ctx.ptGuo) return pickSchedule(ctx, opts);      // 開關關（ctx 沒有 ptGuo）＝跟以前逐位元組相同
+  const r = pickSchedule(ptGuoFree(ctx, opts), opts);
+  return ptGuoStep(ctx, r, opts && opts.from);         // 第 8 步看的是原本存的格子（ctx），不是 ptGuoFree 換過的
+}
+
+/** 主管 2026-12-13 定案「甲」：按「全部重排」時，計時國定日那格的國定假日假比照手排的休一起重排（可能排回上班；排完那格又是沒排班的休／例，第 8 步再換成國）。
+ *  店長自己點的國跟存檔／自動排班換成的國在資料上分不出來（都是 source manual），一律照這條。
+ *  只換「計時國定日」上的國：排在非節日的國（已調移，R11 → ptGuoDays 整期不適用）、其他假別照舊當請假保留；正職、開關關不經過這裡。
+ *  r2b（大腦 2026-12-13，目標「保留手動連按幾次結果都一樣」）：保留手動（預設）時，那格 source manual 的國也換成手排的休——
+ *   保留手動時手排的休本來就固定「這天休」、而且算進那週該休的天數（scheduleOnce 的 manualOff），排完那格仍是沒排班的休／例，
+ *   第 8 步再換回國（manual）。第 2 次按拿到的排班輸入因此跟第 1 次（那格還是手排休）相同。原本照請假保留、不算休（R18 乙），
+ *   每週上 4 天以下的計時第 2 次起會多排一天休＝多少 1 班（fix-r2.md 待主管 2）。source auto 的國保留手動時本來就重排（scheduleCore autoGuo），不換。
+ *   補的基準照舊（已存的國當那週原本的「休」）：第 8 步的 kept／had 看原本存的格子（ptGuoStep）。 */
+function ptGuoFree(ctx, opts) {
+  const keep = !opts || opts.keepManual !== false;
+  let days = null;
+  for (const st of ctx.staff) {
+    const e = st.emp_id, mine = (ctx.days || {})[e] || {};
+    for (const d of ptGuoDays(ctx, e)) {
+      if (!isGuo(mine[d]) || (keep && mine[d].source !== 'manual')) continue;
+      days = days || Object.assign({}, ctx.days);
+      if (days[e] === mine) days[e] = Object.assign({}, mine);
+      days[e][d] = { day_type: 'H', shift_id: null, leave: null, source: 'manual' };      // 比照手排的休：全部重排時不固定、交給排日別
+    }
+  }
+  return days ? Object.assign({}, ctx, { days }) : ctx;
+}
+const isGuo = (c) => !!c && c.day_type === 'L' && c.leave === '國';
+
+/** 第 8 步（design-v2 R13–R15）：排完、選定結果之後，計時國定日那格是休／例（沒排班）→ 改成國定假日假（原格手動就標 manual，否則 auto）。
+ *  挑哪幾天上班的演算法不變，只換沒上班那格的標籤（上班天數、班別、時數都不動）。被換掉的是例假、同週沒有別的例假 → 同週最早一個休息日（沒排班）改標例假（R14，只換標籤）。
+ *  換完整期重驗：那週因此缺休息日／例假出 C10（擋、黃字），照 B11 回草稿、鎖定時才擋；少哪一班由店長決定。
+ *  不放進 scheduleOnce：免得改到 autoSchedule 依正職國定假日假挑結果的取捨（變異測試守）。
+ *  from（伺服器 editFrom，週中按自動排班時＞期初）：那之前的格子伺服器不寫（主管 12/03 定案丙），所以這一步：
+ *   ① 這位計時那之前的格子改看「已經存的」（ctx.days）——那週實際上有沒有休／例照存的算；
+ *   ② 那之前的節日不換國（實際沒被換，也就不會因此去補休）、R14 重標例與補休都只挑 from 起的日子（2026-12-12 驗收擋項：補休挑到已過去的 12/21、沒寫入、C10 照出）。
+ *   沒給 from（單元測試、舊呼叫）＝整期都能寫，跟以前相同。 */
+function ptGuoStep(ctx, r, from) {
+  if (!r || !r.days) return r;
+  const dates = periodDates(ctx.period);
+  const past = (d) => !!from && d < from;
+  const days = {};
+  for (const e of Object.keys(r.days)) days[e] = Object.assign({}, r.days[e]);
+  const done = new Set();                       // 同一 emp_id 在 ctx.staff 出現兩列（資料重複）也只處理一次：不然同一週會補兩天（2026-12-14 外審第 2 輪殘餘）
+  for (const st of ctx.staff) {
+    const e = st.emp_id;
+    if (!days[e] || done.has(e)) continue;
+    done.add(e);
+    // ① from 以前改看已存的格子
+    const out = Object.assign({}, days[e]);
+    for (const d of dates) {
+      if (!past(d)) continue;
+      const c0 = ((ctx.days || {})[e] || {})[d];
+      if (c0) out[d] = Object.assign({}, c0); else delete out[d];
+    }
+    // 資格（R11：這期「已有」調移的國＝整期不適用）看按自動排班「之前」已存的整期格子（ctx.days），不看重排後的結果，跟 ptGuoFree 同一份：
+    //  已存的非節日國（source auto）保留手動時會被重排洗掉，看重排結果就會誤判成適用（2026-12-14 外審第 2 輪 B3）。
+    //  已過去的格子本來就是已存的，所以第 1 輪擋項 5（from 以前的已調移國也算）照樣成立。
+    const pg = ptGuoDays(ctx, e);
+    if (!pg.size) continue;
+    days[e] = out;
+    for (let w = 0; w < 4; w++) {
+      const wk = dates.slice(w * 7, w * 7 + 7);
+      // 換國之前這週（含已過去、已存的格子）有沒有休／例：補休只補「這次換國才造成」的短缺；換之前就缺的照舊出黃字交給店長（外審擋項 3）
+      // 「補」（主管 2026-12-13）：國定日那格已經是國（保留手動時手動的國照請假保留、或已過去照存的還原）＝那週原本的一個休息日換成的，
+      //  基準把它當成「休」：排完那週沒有休息日 → 照樣補；沒有例假、但有休 → 跟擋項 3 一樣當成本來就缺例、不補（另一種解讀待主管定，fix-r2.md）
+      const kept = wk.some(d => pg.has(d) && isGuo(out[d]));
+      const had = { H: kept || wk.some(d => out[d] && out[d].day_type === 'H'), R: wk.some(d => out[d] && out[d].day_type === 'R') };
+      let swapped = false;
+      for (const d of wk) {
+        const c = out[d];
+        if (past(d) || !pg.has(d) || !ptGuoSwap(c)) continue;
+        out[d] = { day_type: 'L', shift_id: null, leave: '國', source: c.source === 'manual' ? 'manual' : 'auto' };
+        swapped = true;
+        if (c.day_type === 'R' && !wk.some(x => out[x] && out[x].day_type === 'R')) {
+          const h = wk.find(x => !past(x) && employed(st, x) && out[x] && out[x].day_type === 'H' && !out[x].shift_id);
+          if (h) out[h] = Object.assign({}, out[h], { day_type: 'R' });
+        }
+      }
+      // 每人每週系統拿掉的班最多一個（主管 2026-12-13「補」）也要跨次成立（2026-12-14 外審第 2 輪 B1）：這週已存、已過去（寫不進去）的格子裡
+      //  有上一次補的休／例（FILL_SRC 記號）＝這週已經補過、那一班已經拿掉了 → 這次不再補（C10 照出交給店長）。
+      //  還沒過去的記號這次會整個重排（跟 auto 一樣不固定），這次最多再補 1 天＝取代上一次那天，不會變兩天。
+      const filledBefore = wk.some(d => past(d) && !pg.has(d) && isFillMark(((ctx.days || {})[e] || {})[d]));
+      if ((swapped || kept) && !filledBefore) ptGuoFill(ctx, st, wk, pg, days, past, had);
+    }
+  }
+  const res = checkPeriod(merged(ctx, dates, days));
+  const blocks = res.filter(x => x.level === 'block');
+  const notes = r.draft ? r.notes : r.problems;
+  if (blocks.length) return { ok: false, draft: true, days, notes, problems: notes.concat(blocks.map(b => b.msg)), results: res };
+  return { ok: true, days, problems: notes, results: res };
+}
+
+/** 主管 2026-12-11 選 (b)「兩條路統一成系統挑」（design-v2-rev-b.md）：這週剛被第 8 步換成國（或國定日那格已存為國：主管 2026-12-13「補」）、因此沒有休息日（或例假）→ 自動排班同一次替他補一天休，
+ *  結果可以直接鎖定；店長想換哪一天休再手動改。只動這位計時這一週的一格（最多少 1 個班），其他人、其他週逐格不動（正職、別的計時都不連動）。
+ *  挑哪一天＝跟第 2 步排日別（planOffDays）同一套評分：那天他那班扣掉他之後人手最寬裕的一天優先——分數＝那班「目前人數－最少人數」≤0 記 1000、否則 10／差數，
+ *  取最小；同分取日期早的。候選只限自動排的一般班（source auto、W、單一班、本店的班）、沒有指定、不是計時國定日；手排、指定、休息日出勤、兩班、支援別店的格子不動。
+ *  例假也沒有（那週只剩國）時補的那天標例假（仍缺休息日 → C10 照出，交給店長；正常資料不會發生）。沒有候選＝不補（C10 照出）。
+ *  past(d)＝那天寫不進去（早於 editFrom）：不當候選。 */
+function ptGuoFill(ctx, st, wk, pg, days, past, had) {
+  const e = st.emp_id, out = days[e];
+  if (wk.some(d => !employed(st, d) || !out[d])) return;                 // 整週在職而且 7 天都排了才是 checkPeriod 會檢查的週
+  const hasH = wk.some(d => out[d].day_type === 'H'), hasR = wk.some(d => out[d].day_type === 'R');
+  if (!((had.H && !hasH) || (had.R && !hasR))) return;                   // 換國沒有讓這週少休／少例（本來就有、或本來就缺；已存的國當成原本的「休」）＝不補；已過去的補休還在那週也算有休（不會再補第二天）
+  const stored = (d) => ((ctx.days || {})[e] || {})[d];
+  // 人數跟 rules.js 人力需求同口徑：一天兩班兩個班各算一人次、支援別家門市的班不算本店（外審擋項 4）
+  const own = (d, sid) => ctx.staff.filter(x => employed(x, d) && cellShiftIds((days[x.emp_id] || {})[d]).some(id => id === sid && !isExtId(id))).length;
+  const score = (d) => { const sid = out[d].shift_id, slack = own(d, sid) - ((needOf(ctx, d)[sid] || {}).min || 0); return slack <= 0 ? 1000 : 10 / slack; };
+  // 候選也要看「原本已存的」：原本是手排／指定的班，這次全部重排後變成 auto 也不挑（外審擋項 2）
+  const wasMine = (d) => { const c0 = stored(d); return !!(c0 && (c0.shift_id || c0.shift2_id) && (c0.source === 'manual' || c0.source === 'pin')); };
+  const cand = wk.filter(d => { const c = out[d]; return c.day_type === 'W' && c.shift_id && !c.shift2_id && !isExtId(c.shift_id) && c.source === 'auto' && !pinOf(ctx, e, d) && !pg.has(d) && !past(d) && !wasMine(d); });
+  if (!cand.length) return;
+  const d = cand.slice().sort((a, b) => score(a) - score(b) || (a < b ? -1 : 1))[0];
+  out[d] = { day_type: hasR ? 'H' : 'R', shift_id: null, leave: null, source: FILL_SRC };
+}
+/** 補休那格的記號（2026-12-14 外審第 2 輪 B1）：存成 source 'pin'——資料表 CHECK 原本就允許的值，不改資料表；
+ *  'pin' 原本只出現在有班的格子（指定上班），沒有班的休／例沒有別的路徑會寫成 'pin'，所以「沒有班的休／例＋pin」只代表這裡補的休。
+ *  排班時它跟 auto 一樣不固定（scheduleCore 只固定請假、手動、休息日出勤、兩班、支援班），畫面、LINE、薪資都不看 source。
+ *  店長自己改過那格（存成 manual）記號就沒了＝那天的休假改由店長負責。 */
+const FILL_SRC = 'pin';
+const isFillMark = (c) => !!c && c.source === FILL_SRC && !c.shift_id && !c.shift2_id && (c.day_type === 'H' || c.day_type === 'R');
+
+function pickSchedule(ctx, opts) {
   const dates = periodDates(ctx.period);
   const r0 = scheduleOnce(ctx, opts, null);
   if (!r0.ok || !dates.some(d => isHoliday(ctx.holidays, d)) || !otCells(r0.days)) return r0;

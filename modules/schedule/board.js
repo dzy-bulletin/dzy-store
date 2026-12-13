@@ -32,6 +32,15 @@ function cellText(c, shifts) {
   return { t: DAY_LABEL[c.day_type] || '', cls: c.day_type === 'R' ? 'rest' : 'off' };
 }
 const LV_RANK = { block: 0, warn: 1, info: 2 };
+// 畫面顏色（計時國定假日沒上班排國定假日假，design-v2 R25）：結果物件有 tone 就照 tone 上色（只有 C10＝擋但黃字），計數仍照 level（C10 算進「N 個要修正」）
+const toneOf = (r) => r.tone || r.level;
+/** 一格有好幾條提醒時用哪個顏色：最嚴重的 level 優先；同樣是「擋」時，真的紅字（沒有 tone）蓋過黃字的 C10。
+ *  照原本的寫法就地排序 iss（格子 title 照這個順序列；沒有 tone 時排序結果跟改版前一樣） */
+const topTone = (iss) => toneOf(iss.sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level] || (a.tone ? 1 : 0) - (b.tone ? 1 : 0))[0]);
+// 計時國定假日（design-v2 第 9 節逐字字串 S3、S4、S7）
+const GUO_SAVED = '這天是國定假日，已改排國定假日假';
+const GUO_HINT = '這天是國定假日：計時同仁不上班請選「國定假日假」；選休息日或例假，存檔時會自動改成國定假日假';
+const guoAutoTail = (n) => `；有 ${n} 位計時同仁的國定假日排了國定假日假，那週還要再排一天休息日（黃字），請自己挑一天改成休息日才能鎖定`;
 // 「排不出來」訊息旁的去設定連結（checklist.js inputGoTabs）：只有一種問題＝「去設定 ›」；同仁與指定都有＝各一個「去設定同仁 ›」「去設定指定休假 ›」
 const goLinks = (ts) => (ts.length === 1 ? ` <a class="sc-ckgo" id="scMsgGo" href="#/schedule/${ts[0]}">去設定 ›</a>`
   : ts.map((t) => ` <a class="sc-ckgo" id="scMsgGo-${t}" href="#/schedule/${t}">去設定${GO_LABEL[t]} ›</a>`).join(''));
@@ -200,7 +209,7 @@ export function renderBoard(ctx) {
   const sum = D.results.length ? `<details class="card sc-sum"><summary class="sc-sumtoggle"><span class="sc-sumlabel">提醒</span>
       ${counts.block ? `<span class="lv block">${counts.block} 個要修正</span>` : '<span class="lv ok">沒有違反規定</span>'}
       ${counts.warn ? `<span class="lv warn">${counts.warn} 個警告</span>` : ''}${counts.info ? `<span class="lv info">${counts.info} 個提醒</span>` : ''}</summary>
-      <ul class="sc-list">${D.results.slice().sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level]).slice(0, 80).map((r) => `<li class="lv-${r.level}">${esc(r.msg)}</li>`).join('')}${D.results.length > 80 ? `<li class="lv-info" id="scSumMore">另有 ${D.results.length - 80} 筆未列</li>` : ''}</ul></details>` : '';
+      <ul class="sc-list">${D.results.slice().sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level]).slice(0, 80).map((r) => `<li class="lv-${toneOf(r)}">${esc(r.msg)}</li>`).join('')}${D.results.length > 80 ? `<li class="lv-info" id="scSumMore">另有 ${D.results.length - 80} 筆未列</li>` : ''}</ul></details>` : '';
 
   let body;
   if (view === 'grid') {
@@ -211,7 +220,7 @@ export function renderBoard(ctx) {
         const inJob = (!st.hire_date || st.hire_date <= d) && (!st.leave_date || d <= st.leave_date);
         if (!inJob) return '<td class="sc-c na"></td>';
         const x = cellText(c, allSh), iss = byCell[st.emp_id + '|' + d] || [];
-        const lv = iss.length ? iss.sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level])[0].level : '';
+        const lv = iss.length ? topTone(iss) : '';
         const pin = (D.pins[st.emp_id] || {})[d];
         const sel = S.sel && S.sel.emp === st.emp_id && S.sel.date === d;
         const pinCls = !pin ? '' : pin.kind === 'off' ? ' pin-off' : ' pin';   // 指定休假：黃底；指定上班／班別：右上小黑點
@@ -255,7 +264,7 @@ export function renderBoard(ctx) {
       const c = cellsOf(st)[d], x = cellText(c, allSh), iss = byCell[st.emp_id + '|' + d] || [];
       const s = cellShift(allSh, c);
       const pin = (D.pins[st.emp_id] || {})[d];
-      return `<button type="button" class="sc-drow ${x.cls}${bday(st, d) ? ' bd' : ''}${pin && pin.kind === 'off' ? ' pin-off' : ''}${iss.length ? ' i-' + iss.sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level])[0].level : ''}${c && c.pending ? ' pend' : ''}" data-emp="${esc(st.emp_id)}" data-date="${d}"${c && c.pending ? ` title="${PEND_TITLE}"` : ''}>
+      return `<button type="button" class="sc-drow ${x.cls}${bday(st, d) ? ' bd' : ''}${pin && pin.kind === 'off' ? ' pin-off' : ''}${iss.length ? ' i-' + topTone(iss) : ''}${c && c.pending ? ' pend' : ''}" data-emp="${esc(st.emp_id)}" data-date="${d}"${c && c.pending ? ` title="${PEND_TITLE}"` : ''}>
         <span class="sc-dn">${esc(st.name)}${st.ext ? ' ' + extTag(st, 'i') : ''}${bday(st, d) ? ' <i class="sc-bd">生日</i>' : ''}${annualTxt(st)}</span><span class="sc-dv">${esc(x.t)}${otTag(x)}${s ? `<small>${esc(timeText(s))}</small>` : ''}${stTag(c)}</span>
         ${iss.length ? `<span class="sc-dmsg">${esc(iss.map((i) => i.msg).join('；'))}</span>` : ''}</button>`;
     }).join('') + sup.filter((x) => x.days[d]).map((x) => {
@@ -327,10 +336,12 @@ export function renderBoard(ctx) {
       const two = `<label class="sc-two" for="scCellSel2">＋第二班</label><select id="scCellSel2" aria-label="第二個班別"${firstIsShift ? '' : ' disabled'}><option value="">不加</option>${
         D.shifts.filter((s) => s.active || s.id === c.shift2_id).map((s) => `<option value="${esc(s.id)}"${s.id === c.shift2_id ? ' selected' : ''}>${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('')}${x2}</select>`;
       const hasX = extStores.length > 0 || isExtId(c.shift_id) || isExtId(c.shift2_id);
+      const guoHere = !!(D.meta.ptGuo && ((D.ptGuoDays || {})[S.sel.emp] || []).includes(S.sel.date));      // 這格是計時國定日（開關開的門市才有 ptGuoDays）
       editor = `<div class="card sc-editor" id="scEditor">${head2}
       <div class="row mt"><select id="scCellSel" aria-label="這一格要排什麼">${opts.replace(`value="${cur}"`, `value="${cur}" selected`)}</select>${hasX ? '<select id="scXSt" aria-label="支援門市的工作站" hidden></select>' : ''}${two}${hasX ? '<select id="scXSt2" aria-label="第二班支援門市的工作站" hidden></select>' : ''}
       <button type="button" class="btn" id="scCellOk">套用</button><button type="button" class="btn ghost" id="scCellX">取消</button></div>${stRow}
-      ${iss.length ? `<ul class="sc-list">${iss.map((r) => `<li class="lv-${r.level}">${esc(r.msg)}</li>`).join('')}</ul>` : ''}</div>`;
+      ${guoHere ? `<p class="hint mt" id="scGuoHint">${GUO_HINT}</p>` : ''}
+      ${iss.length ? `<ul class="sc-list">${iss.map((r) => `<li class="lv-${toneOf(r)}">${esc(r.msg)}</li>`).join('')}</ul>` : ''}</div>`;
     }
   }
 
@@ -445,7 +456,7 @@ export function renderBoard(ctx) {
     rerender(); draw();
     let ok = true;
     const nm = ((D.staff.find((x) => x.emp_id === cell.emp_id) || {}).name || cell.emp_id) + ' ' + md(cell.date);
-    try { await pr; say(NOTICE.has() ? NOTICE.text() : '已存', NOTICE.has()); } catch (e) { ok = false; NOTICE.fail(cell.emp_id + '|' + cell.date, nm, e.message); say(NOTICE.text(), true); }      // 存的時候使用者已經點開別格不動那格的編輯框；前面有失敗的就一直顯示失敗（那格已退回原值、標紅框）
+    try { const r = await pr; say(NOTICE.has() ? NOTICE.text() : (r && Array.isArray(r.guo) && r.guo.length ? GUO_SAVED : '已存'), NOTICE.has()); } catch (e) { ok = false; NOTICE.fail(cell.emp_id + '|' + cell.date, nm, e.message); say(NOTICE.text(), true); }      // 存的時候使用者已經點開別格不動那格的編輯框；前面有失敗的就一直顯示失敗（那格已退回原值、標紅框）
     NOTICE.end();
     rerender(); stop(ok);
   };
@@ -485,7 +496,8 @@ export function renderBoard(ctx) {
       const notes = r.problems && r.problems.length ? r.problems.join('；') : '';
       // 排班批次 2・B11（2026-12-02）：排完還有「擋」也照存（草稿），紅字照列在提醒清單、鎖定時才擋；只有輸入問題（沒設身分、指定不合理）才排不出來，附「去設定」連結
       const fromTxt = r.ok && r.from ? `（只排 ${md(r.from)} 起，今天和之前的格子沒有動）` : '';      // 主管 12/03 定案丙
-      if (r.ok && r.blocks) say(`排好了${fromTxt}，還有 ${r.blocks} 個地方不合規定（看提醒清單的紅字），修正後才能鎖定` + (notes ? '；另外要注意：' + notes : ''), true);
+      const guoN = new Set(((S.data && S.data.results) || []).filter((x) => x.code === 'C10' && x.emp_id).map((x) => x.emp_id)).size;      // 存完重讀的檢查結果：有幾位計時那週還要再排休
+      if (r.ok && r.blocks) say(`排好了${fromTxt}，還有 ${r.blocks} 個地方不合規定（看提醒清單的紅字），修正後才能鎖定` + (guoN ? guoAutoTail(guoN) : '') + (notes ? '；另外要注意：' + notes : ''), true);
       else if (r.ok) say((notes ? '排好了' + fromTxt + '，有幾個地方要注意：' + notes : '排好了' + fromTxt));
       else if (r.past) say(r.problems[0], true);
       else say('排不出來：' + r.problems.slice(0, 5).join('；'), true, inputGoTabs(r.problems));

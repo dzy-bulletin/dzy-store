@@ -63,9 +63,11 @@ export function pendingCells() {
   };
 }
 /** 存格子送出的內容（saveDays 一格）→ 本機先畫的格子（pending:true＝畫面標「存檔中」）。站別：同一個班沿用原本的站，換了班先空著（伺服器回來再換成真的） */
-export function optimisticCell(cell, prev) {
+//  guoDay＝這格是計時國定日（開關開的門市，load 的 ptGuoDays）：選休／例（沒排班）先畫成國定假日假，跟伺服器存完的一樣，不會先閃「休」（design-v2 R19）
+export function optimisticCell(cell, prev, guoDay) {
   if (!cell || cell.clear) return null;
   prev = prev || {};
+  if (guoDay && !cell.shift_id && !cell.shift2_id && (cell.day_type === 'R' || cell.day_type === 'H')) return { day_type: 'L', shift_id: null, leave: '國', source: 'manual', station_id: null, pending: true };
   const out = { day_type: cell.day_type, shift_id: cell.shift_id || null, leave: cell.leave || null, source: 'manual', station_id: null, pending: true };
   if (out.shift_id) out.station_id = prev.shift_id === out.shift_id ? prev.station_id || null : cell.xst || null;
   if (out.shift_id && cell.shift2_id) { out.shift2_id = cell.shift2_id; out.station2_id = prev.shift2_id === cell.shift2_id ? prev.station2_id || null : cell.xst2 || null; }

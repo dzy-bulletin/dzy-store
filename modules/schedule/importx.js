@@ -351,7 +351,10 @@ export function buildPlan(D, parsed, picks) {
       const change = !!old;
       counts.write++; if (change) counts.change++;
       writes.push(Object.assign({ emp_id: known.emp_id, date: d }, cell));
-      put(change ? 'change' : 'new', { text: cell.clear ? '' : valueText(v, shiftMap) });
+      // 計時國定日寫休／例（沒排班）：伺服器存檔時會改成國定假日假（design-v2 R19），預覽先標出來（開關開的門市才有 D.ptGuoDays）
+      const guo = !!(D.meta && D.meta.ptGuo && ((D.ptGuoDays || {})[known.emp_id] || []).includes(d)) && !cell.clear && !cell.shift_id && (cell.day_type === 'R' || cell.day_type === 'H');
+      if (guo) counts.guo = (counts.guo || 0) + 1;
+      put(change ? 'change' : 'new', Object.assign({ text: cell.clear ? '' : valueText(v, shiftMap) }, guo ? { guo: true } : {}));
     }
     rows.push(row);
   }

@@ -6,6 +6,8 @@ import { weekday, addDays } from './period.js';
 import { LEAVES } from './rules.js';
 import { shiftCode, timeText, isExtId } from './hours.js';
 import { norm, parseSheet, pickSheet, buildPlan, templateAoa, legendAoa, fileKind, decodeCsv, validPicks } from './importx.js';
+// 計時國定假日沒上班排國定假日假（design-v2 第 9 節 S5）：匯入預覽該格旁的小字
+const IMP_GUO = '國定假日，會改排國定假日假';
 
 let xlsxP = null;
 function loadXlsx() {
@@ -67,7 +69,7 @@ function draw(D) {
     if (!x) return '<td></td>';
     const cls = { change: 'chg', new: 'new', reject: 'bad', unknown: 'bad', skip: 'skip', keep: 'keep', past: 'past' }[x.status] || '';
     const sub = x.status === 'change' ? `<small>原 ${esc(x.oldText || '空白')}</small>` : x.status === 'unknown' ? '<small>？</small>' : x.status === 'reject' ? '<small>不匯入</small>' : x.status === 'keep' ? '<small>支援</small>' : x.status === 'past' ? '<small>不套用</small>' : '';
-    return `<td class="${cls}" title="${esc(x.reason || '')}">${esc(x.text || '')}${sub}</td>`;
+    return `<td class="${cls}" title="${esc(x.reason || '')}">${esc(x.text || '')}${sub}${x.guo ? `<small class="imp-guo">${IMP_GUO}</small>` : ''}</td>`;
   };
   const table = pl.rows.length ? `<div class="sc-imptbl"><table id="impTable"><thead><tr><th class="nm">同仁</th>${th}</tr></thead><tbody>${pl.rows.map((r) => `<tr data-emp="${esc(r.emp_id)}"><th class="nm">${esc(r.name)}</th>${D.dates.map((d) => cellTd(r.cells[d])).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="note warn">檔案裡沒有對得到的同仁，請在下面選他們是誰。</div>';
   const staffOpts = (cur) => {
@@ -120,9 +122,10 @@ function bind(D) {
     const pl = IMP.plan;
     try {
       // 一次最多 2000 格（伺服器上限）；一般一期 28 天 × 幾十人用不到第二批
-      for (let i = 0; i < pl.writes.length; i += 2000) await mutate('saveDays', { cells: pl.writes.slice(i, i + 2000), reason: 'import' });
+      let guoN = 0;      // 伺服器實際改成國定假日假的格數（回應的 guo）
+      for (let i = 0; i < pl.writes.length; i += 2000) { const r = await mutate('saveDays', { cells: pl.writes.slice(i, i + 2000), reason: 'import' }); if (r && Array.isArray(r.guo)) guoN += r.guo.length; }
       close();
-      IMP.done(`已匯入 ${pl.writes.length} 格` + (pl.counts.past ? `，今天和之前有 ${pl.counts.past} 格沒有套用` : '') + (pl.counts.skip ? `，${pl.counts.skip} 格沒匯入（看預覽裡的紅字）` : ''), false);
+      IMP.done(`已匯入 ${pl.writes.length} 格` + (guoN ? `，其中 ${guoN} 格是國定假日，已改排國定假日假` : '') + (pl.counts.past ? `，今天和之前有 ${pl.counts.past} 格沒有套用` : '') + (pl.counts.skip ? `，${pl.counts.skip} 格沒匯入（看預覽裡的紅字）` : ''), false);
     } catch (e) { const m = q('#impMsg'); if (m) m.textContent = '匯入沒有成功：' + e.message + '（班表沒有改）'; }
   });
 }

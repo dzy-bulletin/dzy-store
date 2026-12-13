@@ -1,6 +1,6 @@
 // 自動排班假後端（示範模式 ?mode=mock 與 e2e 用）。動作名稱、回傳形狀、版本與鎖定規則照 server/schedule.js；
 // 檢查與自動排班直接用同一份 rules.js／auto.js。e2e 可用 window.__E2E_DATA.schedule = { pubFail: true } 模擬送 LINE 失敗。
-import { checkPeriod, comboError, orderTwo, minutesOf, NOTE_COLORS } from '../modules/schedule/rules.js';
+import { checkPeriod, comboError, orderTwo, minutesOf, NOTE_COLORS, ptGuoDays, ptGuoMap, ptGuoSwap } from '../modules/schedule/rules.js';
 import { autoSchedule } from '../modules/schedule/auto.js';
 import { periodDates, periodOf, todayTaipei, addDays, weekday, parseLabel, shiftPeriod } from '../modules/schedule/period.js';
 import { shiftMinutes, breakOk, normSegs, cellShift, cellShiftIds, isExtId } from '../modules/schedule/hours.js';
@@ -104,11 +104,21 @@ function demandFor(st, dates) {
 }
 // 各站人數的 min：0–99 整數，空白＝0（同 server/schedule.js stationNeedRows）；不合回 null
 const needMin = (v) => { if (v === null || v === undefined || v === '') return 0; const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= 99 ? n : null; };
-function ctxOf(st, period, hol) {
+/** 計時國定假日沒上班排國定假日假的開關（同 server/schedule.js SCH_PT_GUO_STORES）：示範後端用 window.__schPtGuo，或 e2e 的 __E2E_DATA.schedule.ptGuo。
+ *  true／'all'＝全部門市；陣列＝那幾家；沒給＝全關。總部（__hq）、已鎖定的期一律不適用（同伺服器） */
+function mockPtGuo(st, code, period) {
+  let v;
+  try { v = (typeof window !== 'undefined' && window.__schPtGuo !== undefined) ? window.__schPtGuo : (E2E().schedule || {}).ptGuo; } catch (e) { v = undefined; }
+  if (!v || st.__hq || (st.periods[period] && st.periods[period].locked)) return false;
+  return v === true || v === 'all' || (Array.isArray(v) && v.includes(code));
+}
+function ctxOf(st, period, hol, code) {
   const dates = periodDates(period);
   const pins = {};
   for (const e in st.pins) for (const d in st.pins[e]) if (dates.includes(d)) (pins[e] = pins[e] || {})[d] = st.pins[e][d];
-  return { period, shifts: st.shifts, staff: st.staff, terms: st.terms, days: st.days, actuals: st.actuals, demand: demandFor(st, dates), pins, pairs: st.pairs, holidays: hol, monthOtMin: {}, stations: st.stations, stationNeed: stationNeedFor(st, dates) };
+  const ctx = { period, shifts: st.shifts, staff: st.staff, terms: st.terms, days: st.days, actuals: st.actuals, demand: demandFor(st, dates), pins, pairs: st.pairs, holidays: hol, monthOtMin: {}, stations: st.stations, stationNeed: stationNeedFor(st, dates) };
+  if (code !== undefined && mockPtGuo(st, code, period)) ctx.ptGuo = { on: true };      // 開關關＝不加欄位（同 server buildCtx）
+  return ctx;
 }
 
 /** 示範模式也留一份呼叫紀錄（window.__schCalls，只給 e2e 數「按一下送了幾個請求、有沒有衝突」；不寫進 localStorage） */
@@ -157,7 +167,7 @@ async function scheduleRun(action, me, b, db, s, hooks) {
   const recheckNext = () => {
     const nx = shiftPeriod(period, 1), r = st.periods[nx];
     if (!r || !r.locked) return;
-    r.needs_recheck = checkPeriod(Object.assign(ctxOf(st, nx, hol), { shifts: Object.assign({}, st.shifts, mockExtShifts(db, me.code)) })).some((x) => x.level === 'block');      // 已鎖定的期只要冒出「擋」就標（同 server/schedule.js flagLocked，2026-11-10）
+    r.needs_recheck = checkPeriod(Object.assign(ctxOf(st, nx, hol, me.code), { shifts: Object.assign({}, st.shifts, mockExtShifts(db, me.code)) })).some((x) => x.level === 'block');      // 已鎖定的期只要冒出「擋」就標（同 server/schedule.js flagLocked，2026-11-10）
   };
   const pubSet = (kind, per) => {
     const list = st.pubs[per || period] = st.pubs[per || period] || [];
@@ -171,7 +181,7 @@ async function scheduleRun(action, me, b, db, s, hooks) {
   switch (action) {
     case 'lockLog': return ok({ log: (st.lockLog || []).slice().reverse() });
     case 'load': {
-      const ctx = ctxOf(st, period, hol);
+      const ctx = ctxOf(st, period, hol, me.code);
       const r = prow(st, period);
       const tpl = st.tpl, ov = {};
       for (const d of dates) if (st.dayDemand[d]) ov[d] = st.dayDemand[d];
@@ -208,7 +218,8 @@ async function scheduleRun(action, me, b, db, s, hooks) {
       for (const m of Object.values(days)) for (const c of Object.values(m)) for (const id of [c.shift_id, c.shift2_id]) if (isExtId(id)) extCodes.add(id.slice(0, id.indexOf('.')));
       const pickX = (y) => Object.assign({ id: y.id, name: y.name, start: y.start, end: y.end, break_min: y.break_min, color: y.color, active: y.active, store: y.store, local: y.local }, y.segs ? { segs: y.segs } : {});
       return ok({ period, dates, today: todayTaipei(), editFrom: editFrom(), store: me.code,
-        meta: { version: r.version, locked: !!r.locked, locked_at: r.locked_at, locked_by: r.locked_by, needs_recheck: !!r.needs_recheck, publication: pubs.length ? pubs[pubs.length - 1] : null, clockAlias, lineFrom: '2026-11-01' },
+        meta: { version: r.version, locked: !!r.locked, locked_at: r.locked_at, locked_by: r.locked_by, needs_recheck: !!r.needs_recheck, publication: pubs.length ? pubs[pubs.length - 1] : null, clockAlias, lineFrom: '2026-11-01', ...(ctx.ptGuo ? { ptGuo: true } : {}) },
+        ...(ctx.ptGuo ? { ptGuoDays: ptGuoMap(Object.assign({}, ctx, { days: chkDays, staff: supStaff })) } : {}),
         shifts: Object.values(st.shifts).sort((a, x) => a.sort - x.sort), staff: supStaff, terms: st.terms, days, support, actuals: st.actuals, demand: ctx.demand, demandTpl: tpl, demandOverrides: ov,
         pins: ctx.pins, pairs: st.pairs, months, cfg: st.cfg, holidays: hol, monthOtMin: {}, results: checkPeriod(Object.assign(ctx, { days: chkDays, awayDays, support, staff: supStaff, shifts: Object.assign({}, st.shifts, extAll) })), awayDays, roster: { synced: clockAlias !== null },
         extStores: st.__hq ? [] : [...extCodes].filter((c) => mockExtStores(db, me.code).includes(c)).map((c) => ({ code: c, name: shortOf(db.accounts[c]), shifts: Object.values(extAll).filter((y) => y.store === c && y.active).map(pickX), stations: Object.values(storeOf(db, c).stations).filter((y) => y.active).sort((a, x) => a.sort - x.sort) })),
@@ -265,25 +276,47 @@ async function scheduleRun(action, me, b, db, s, hooks) {
         if (cell.shift_id && !((!sf.hire_date || sf.hire_date <= c.date) && (!sf.leave_date || c.date <= sf.leave_date))) return fail('BAD_INPUT', `${+c.date.slice(5, 7)}/${+c.date.slice(8, 10)} 不在職，不能排班`);
         putDay(st, c.emp_id, c.date, cell, 'manual');
       }
+      // 計時國定日存成休／例 → 改存國定假日假（同 server/schedule.js saveDays，design-v2 R19–R22）；清空這一期不換
+      const guo = [];
+      const cand = b.reason === 'clearPeriod' ? [] : cells.filter((c) => !c.clear && (c.day_type === 'R' || c.day_type === 'H') && !c.shift_id && !c.shift2_id);
+      const gctx = cand.length ? ctxOf(st, period, hol, me.code) : null;
+      if (gctx && gctx.ptGuo) {
+        const memo = new Map(), seen = new Set();
+        for (const c of cand) {
+          const k = c.emp_id + '|' + c.date;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          if (!memo.has(c.emp_id)) memo.set(c.emp_id, ptGuoDays(gctx, c.emp_id));
+          if (!memo.get(c.emp_id).has(c.date) || !ptGuoSwap((st.days[c.emp_id] || {})[c.date])) continue;
+          putDay(st, c.emp_id, c.date, { day_type: 'L', shift_id: null, leave: '國', shift2_id: null }, 'manual');
+          guo.push({ emp_id: c.emp_id, date: c.date });
+        }
+      }
       const allClear = cells.every((c) => c.clear);
       st.log.push({ period, who: me.code, action: 'save', detail: (b.reason === 'import' ? '匯入 Excel ' : allClear && b.reason === 'clearPeriod' ? '整期清空 ' : allClear ? '清空 ' : '') + cells.length + ' 格' });
-      const v = bump(); recheckNext(); return ok(Object.assign({ version: v }, clr || {}));
+      const v = bump(); recheckNext(); return ok(Object.assign({ version: v }, clr || {}, guo.length ? { guo } : {}));
     }
     case 'auto': {
       const g = guard(false); if (g) return g;
       if (!Object.values(st.shifts).some((s) => s.active)) return fail('BAD_INPUT', '還沒建班別，請先到「班別與設定」建立班別');   // 同 server/schedule.js NO_SHIFT_MSG
-      const actx = ctxOf(st, period, hol);
+      const actx = ctxOf(st, period, hol, me.code);
       actx.support = st.__hq ? [] : mockSupport(db, me.code, dates, st.staff).concat(mockStoreSupport(db, me.code, dates, st.staff));      // 總部＋門市支援：先扣人數、名冊裡對到的支援帳號不排（同 server auto）
       actx.shifts = Object.assign({}, st.shifts, mockExtShifts(db, me.code));      // 這家店的人支援別家門市的班：算工時、換班間隔，自動排班不會排它（auto.js 認得「.」）並整格保留
       const extEmp = new Set(actx.support.map((x) => x.emp).filter(Boolean));
       actx.staff = st.staff.filter((x) => !extEmp.has(x.emp_id) && !mockAwayIn(x, dates));      // 班表在別家的支援帳號列也不排（sched-primary.js）
-      const res = autoSchedule(actx, { keepManual: b.keepManual !== false });
+      // 只寫明天起（同 server auto：主管 12/03 定案、今天和之前都不動）。開關關＝跟改版前一樣排完才取、不帶 from；開關開也交給第 8 步、跨午夜用新的那天重排（同 server，2026-12-13）
+      let from, res;
+      if (actx.ptGuo) {
+        from = editFrom();
+        res = autoSchedule(actx, { keepManual: b.keepManual !== false, from });
+        const f2 = editFrom();
+        if (f2 > from) { from = f2; res = autoSchedule(actx, { keepManual: b.keepManual !== false, from }); }
+      } else res = autoSchedule(actx, { keepManual: b.keepManual !== false });
       if (!res.ok && !(res.draft && res.days)) return ok({ ok: false, problems: res.problems, version: prow(st, period).version });
-      // 只寫明天起（同 server auto：主管 12/03 定案、今天和之前都不動）
-      const from = editFrom();
+      if (from === undefined) from = editFrom();
       if (dates[27] < from) return ok({ ok: false, past: true, problems: ['這一期的日子都已經到了，自動排班不會更動今天和之前的格子'], version: prow(st, period).version });      // 只有輸入問題不存；有「擋」的草稿照存（排班批次 2・B11，同 server auto）
       for (const x of actx.staff) { st.days[x.emp_id] = st.days[x.emp_id] || {}; for (const d of dates) { if (d < from) continue; const c = (res.days[x.emp_id] || {})[d]; if (c) putDay(st, x.emp_id, d, c, c.source || 'auto'); else delete st.days[x.emp_id][d]; } }
-      const nBlock = checkPeriod(Object.assign(ctxOf(st, period, hol), { shifts: Object.assign({}, st.shifts, mockExtShifts(db, me.code)) })).filter((r) => r.level === 'block').length;      // 以存進去的整期重新檢查（同 lock）
+      const nBlock = checkPeriod(Object.assign(ctxOf(st, period, hol, me.code), { shifts: Object.assign({}, st.shifts, mockExtShifts(db, me.code)) })).filter((r) => r.level === 'block').length;      // 以存進去的整期重新檢查（同 lock）
       const v = bump(); recheckNext(); return ok({ ok: true, problems: res.draft ? res.notes : res.problems, blocks: nBlock, from: from > dates[0] ? from : null, version: v });
     }
     case 'saveRevenue': {
@@ -569,7 +602,7 @@ async function scheduleRun(action, me, b, db, s, hooks) {
     case 'lock': {
       const n = needDuty(); if (n) return n;
       const g = guard(false); if (g) return g;
-      const blocks = checkPeriod(Object.assign(ctxOf(st, period, hol), { shifts: Object.assign({}, st.shifts, mockExtShifts(db, me.code)) })).filter((r) => r.level === 'block');
+      const blocks = checkPeriod(Object.assign(ctxOf(st, period, hol, me.code), { shifts: Object.assign({}, st.shifts, mockExtShifts(db, me.code)) })).filter((r) => r.level === 'block');
       if (blocks.length) return fail('BAD_INPUT', `還有 ${blocks.length} 個地方不合規定，不能鎖定：` + blocks.slice(0, 3).map((x) => x.msg).join('；'));
       Object.assign(prow(st, period), { locked: true, locked_at: new Date().toISOString(), locked_by: me.code, needs_recheck: false });
       const publish = clockAlias !== null && parseLabel(period) >= 1;
