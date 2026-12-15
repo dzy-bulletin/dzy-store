@@ -13,7 +13,8 @@ import * as UX from './ux-b1.js';      // 考勤第 1 批（2026-12-02）：新�
 import { canBg, watchJob, refreshJobs, rejectBar } from './bg.js';
 import { mirrorLine, mirrorFlags } from './mirror-line.js';      // 「資料更新於」那一行＋只讀 mini 的過期黃條（第 1 階段）
 import { corePeriods, OVER_BLOCK_MIN, otSuggestText, cardDiffs, cardLabel, cardReasonText } from './core-calc.js';
-import { MOCK } from '../../js/config.js';
+import { MOCK, EMBED } from '../../js/config.js';
+import { guideEl } from './dq-head.js';      // 考勤頁首一排的「操作手冊」（2026-12-15）
 import { isRecent, RECENT_TEXT } from './check-nowait.js';      // 核定前檢查不等副本（2026-12-04）：剛有異動的人卡片多一行提示
 import { capLockMark } from './cap-note.js';
 import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：別家這天的單、要重核；伺服器沒附就一個字都不多      // 系統鎖卡標示（2026-11-23）
@@ -62,11 +63,22 @@ function modePut(d) { try { localStorage.setItem(MODE_KEY, d ? 'detail' : 'simpl
 // 只看重點下，四個收合行（現在不能核定、未出勤、已核定、其他申請）展開／收起的選擇記在這台裝置（2026-12-06 瘦身；讀寫失敗＝收起）
 const FOLD_KEY = 'dzystore_dutyfold';
 function foldGet() { try { return JSON.parse(localStorage.getItem(FOLD_KEY) || '{}') || {}; } catch (e) { return {}; } }
-function foldPut(k, on) { try { const m = foldGet(); if (on) m[k] = 1; else delete m[k]; localStorage.setItem(FOLD_KEY, JSON.stringify(m)); } catch (e) {} }
+function foldPut(k, on) { try { const m = foldGet(); m[k] = on ? 1 : 0; localStorage.setItem(FOLD_KEY, JSON.stringify(m)); } catch (e) {} }      // 2026-12-15：關著也記（0）；讀取時 0 和沒記一樣當收起（已核定、相符等收合列預設都收起）
+const foldOn = (k, dflt) => { const m = foldGet(); return Object.prototype.hasOwnProperty.call(m, k) ? !!m[k] : dflt; };
+const isMobile = () => { try { return !!(window.matchMedia && window.matchMedia('(max-width: 860px)').matches); } catch (e) { return false; } };
 // 時間軸：一個人那天的班表（虛線）、打卡（灰條）、單（框）、差異（色塊）。資料由 timeline-calc.js 算，這裡只畫
 const TL_KIND = { short: '遲到、早退或缺勤', miss: '忘打卡（還沒補單）', missok: '忘打卡（已補單）', leave: '請假', leavepend: '請假（假單待審）', trip: '出差', trippend: '出差（出差單待審）', comp: '補休', comppend: '補休（假單待審）', extra: '班表外多做（全天合計沒超過 8 小時，不用加班單）', ot: '加班、沒有加班單（超過 8 小時）', otok: '加班（有加班單）', rest: '兩段班中間的空檔' };
-export function timelineEl(m, label, slim) {
-  const wrap = h('div', 'tl' + (slim ? ' tl-slim' : ''));      // slim（只看重點，2026-12-06 瘦身）：不畫小時格線、班表括號與刻度數字列，只留打卡起訖時間
+// 全店共用時間軸（2026-12-15 考勤重新設計）：shared＝{ from, to, step }（分鐘）。每列照同一個範圍畫、不再各畫各的刻度；刻度數字只在表頭畫一次（quick.js axisEl），
+//   這裡只畫跟表頭對齊的整點淡格線（step 分鐘一條）。只動畫法，m 裡的資料與判斷一字不動
+export function sharedRange(models) {
+  const ms = (models || []).filter(Boolean);
+  if (!ms.length) return null;
+  const from = Math.min(...ms.map((m) => m.from)), to = Math.max(...ms.map((m) => m.to));
+  return { from, to, step: to - from > 16 * 60 ? 240 : 120 };
+}
+export function timelineEl(m, label, slim, shared) {
+  if (shared) m = Object.assign({}, m, { from: shared.from, to: shared.to });
+  const wrap = h('div', 'tl' + (slim ? ' tl-slim' : '') + (shared ? ' tl-shared' : ''));      // slim（只看重點，2026-12-06 瘦身）：不畫小時格線、班表括號與刻度數字列，只留打卡起訖時間
   const track = h('div', 'tl-track', null, { role: 'img', 'aria-label': label || '時間軸' });
   const W = m.to - m.from, pct = (t) => ((t - m.from) / W * 100).toFixed(2) + '%', wid = (a, b) => ((b - a) / W * 100).toFixed(2) + '%';
   const box = (cls, a, b, title) => { const d = h('div', cls, null, title ? { title } : null); d.style.left = pct(a); d.style.width = wid(a, b); track.append(d); return d; };
@@ -74,8 +86,9 @@ export function timelineEl(m, label, slim) {
   m.plan.forEach((s) => box('tl-plan', s.a, s.b, '班表 ' + T.hhmm(s.a) + '–' + T.hhmm(s.b)));      // 班表時段＝淡色帶（2026-11-15 不用虛線）
   // A 版精準刻度（2026-11-16 Eason 選）：每小時一條淡格線、班表畫成上方括號並標起訖
   const hours = []; for (let t = Math.ceil(m.from / 60) * 60; t < m.to; t += 60) if (t > m.from) hours.push(t);
-  if (!slim) hours.forEach((t) => { const g = h('div', 'tl-grid' + ((t / 60) % 2 ? '' : ' h')); g.style.left = pct(t); track.append(g); });
-  if (!slim) m.plan.forEach((s) => {
+  if (shared) { for (let t = shared.from + shared.step; t < shared.to; t += shared.step) { const g = h('div', 'tl-grid h'); g.style.left = pct(t); track.append(g); } }
+  else if (!slim) hours.forEach((t) => { const g = h('div', 'tl-grid' + ((t / 60) % 2 ? '' : ' h')); g.style.left = pct(t); track.append(g); });
+  if (!slim && !shared) m.plan.forEach((s) => {
     box('tl-brk', s.a, s.b, null);
     [s.a, s.b].forEach((t, i) => { const l = h('span', 'tl-blab' + (i ? ' en' : ' st'), T.hhmm(t)); l.style.left = pct(t); track.append(l); });
   });
@@ -121,7 +134,7 @@ export function timelineEl(m, label, slim) {
     if (x < 4) sp.classList.add('tl-axl'); else if (x > 96) sp.classList.add('tl-axr');
     ax.append(sp);
   });
-  if (slim) wrap.append(track); else wrap.append(track, ax);
+  if (slim || shared) wrap.append(track); else wrap.append(track, ax);
   return wrap;
 }
 export function renderQuick(ctx) {
@@ -133,10 +146,10 @@ export function renderQuick(ctx) {
   const skipKey = (date, key) => ((ctx.session && ctx.session.code) || '') + '|' + ((S.meta && S.meta.clockStore) || '') + '|' + date + '|' + key;      // 加店別：同一分頁換店，別家同員編的人不會被跳過
   const st = { tok: 0, busy: false, loading: true, error: null, date: null, emps: [], people: [], appr: {}, pending: [], handled: new Set(),
     failed: [], capped: false, manual: null, skipN: 0, loadedAt: Date.now(), loadedToday: '',
-    toast: '', failLine: '', extra: [], progress: '', showReq: !!foldGet().req, ui: {}, reqMsg: {}, reqReject: {},
+    toast: '', failLine: '', extra: [], progress: '', showReq: foldOn('req', false), ui: {}, reqMsg: {}, reqReject: {},
     // 時間軸（2026-11-15）：detail＝詳細模式（每張卡的細調都攤開，每人自己選、記在這台裝置）；fine＝簡潔模式下按了「細調」的人；
     // fineEls＝細調卡片本身（重畫時搬回去，裡面填到一半的欄位不會不見）；waits＝等同仁補單（伺服器記，null＝讀不到或還沒上線）
-    detail: modeGet(), fine: new Set(), fineEls: new Map(), fineNew: [], waits: null, elsewhere: [], mirrorAt: 0, mirrorRo: false, mirrorFeed: false, freshAt: 0, freshBusy: false, freshErr: false, okOpen: false, doneOpen: !!foldGet().done, openKey: null, blockOpen: !!foldGet().block, absentOpen: !!foldGet().absent, legendOpen: false, headMore: false,
+    detail: modeGet(), fine: new Set(), fineEls: new Map(), fineNew: [], waits: null, elsewhere: [], mirrorAt: 0, mirrorRo: false, mirrorFeed: false, freshAt: 0, freshBusy: false, freshErr: false, okOpen: true, doneOpen: foldOn('done', false), openKey: null, blockOpen: foldOn('block', false), absentOpen: foldOn('absent', false), legendOpen: false, headMore: false,
     // 檢查完才顯示時數（2026-11-18，docs/approve-once/）：checking＝正在跟打卡系統只檢查；ckKeys＝這次送去檢查的人；ckFail＝'fail' 讀不到、'slow' 等超過 CHECK_WAIT_MS 先照班表顯示
     checking: false, ckKeys: null, ckFail: '' };
   const U = (k) => st.ui[k] || (st.ui[k] = {});
@@ -324,6 +337,8 @@ export function renderQuick(ctx) {
     const seen = tv.people.filter((p) => { const e = byKey.get(p.key); return e && ((e.segments && e.segments.length) || p.status === 'done'); });
     const none = tv.people.filter((p) => !seen.includes(p));
     if (!seen.length) box.append(h('div', 'dq-done', '今天還沒有人打卡'));
+    const tmods = seen.map((p) => modelOf(byKey.get(p.key), tv.date, tv.appr)), trng = tmods.length ? sharedRange(tmods) : null;      // 今天的出勤也一樣：共用一條時間軸、刻度在表頭畫一次（2026-12-15）
+    if (trng) box.append(axisEl(trng));
     seen.forEach((p) => {
       const e = byKey.get(p.key), c = h('div', 'dq-card dq-mini dq-todayc', null, { 'data-key': p.key });
       const top = h('div', 'dq-ctop'), who = h('div', 'dq-who');
@@ -334,7 +349,7 @@ export function renderQuick(ctx) {
       top.append(who, h('div', 'dq-mright', p.status === 'done' ? '已核定 ' + C.round2(p.hours) + ' 小時' : open ? '上班中' : '已下班'));
       c.append(top);
       const w = h('div', 'dq-tlw');
-      w.append(timelineEl(modelOf(e, tv.date, tv.appr), p.name + ' ' + (p.planText || '') + ' ' + (p.punchText || '')));
+      w.append(timelineEl(modelOf(e, tv.date, tv.appr), p.name + ' ' + (p.planText || '') + ' ' + (p.punchText || ''), !!trng, trng));
       c.append(w);
       box.append(c);
     });
@@ -439,6 +454,7 @@ export function renderQuick(ctx) {
     if (st.busy) return;                                      // 寫入途中不換資料（含「重新載入」鈕）
     const tok = ++st.tok;
     st.loading = true; st.error = null; st.ui = {}; st.peekAt = 0; st.peekSaved = null; st.checking = false; st.ckKeys = null; st.ckFail = '';
+    // 已核定：電腦版與手機都預設收起（同改版前；原型電腦版是攤開，但改版前的行為與 e2e 期望是收起，不在「只改外觀」範圍內改動）；主管點開後記在這台裝置
     st.fine = new Set(); st.fineEls = new Map(); st.okOpen = false; st.doneOpen = !!foldGet().done; st.todayView = null; st.slowLoad = false; st.newer = false; st.newerData = null; st.leaveLate = false; st.freshAt = 0; st.freshErr = false; st.freshBusy = false; st.freshDone = false; render();
     setTimeout(() => { if (tok === st.tok && st.loading && live()) { st.slowLoad = true; render(); } }, 2500);      // 2.5 秒還沒好＝副本沒有、直接問打卡（冷資料）：說清楚在等什麼
     dropChecks();
@@ -1088,20 +1104,32 @@ export function renderQuick(ctx) {
     if (!text) return null;
     return [h('span', 'dq-lb', label), h('span', cls || '', text)];
   }
+  // 核定時數欄（2026-12-15 表格版）：只換顯示，數字就是這個人那顆主要按鈕會核定的時數（沒有＝—）；sub＝右上角原本的字（核定通過、已核定…）放在數字下面
+  const hoursShown = (p) => { if (p.status === 'done') return p.hours; const a = Array.isArray(p.actions) && p.actions.length ? mainAction(p) : null; return a && a.hours != null ? a.hours : p.hours; };
+  function hrsEl(p, sub, manual) {
+    const d = h('div', 'dq-hrs');
+    const v = manual ? null : hoursShown(p);
+    if (!manual) d.append(h('b', 'dq-hv', v == null || v === '' || Number.isNaN(Number(v)) ? '—' : String(C.round2(v))));
+    if (sub) d.append(h('div', 'dq-mright', sub));
+    return d;
+  }
   const recentShown = (p) => !!U(p.key).recent && (p.status === 'ok' || p.status === 'abnormal');      // 已核定、只能看的人不標
   function cardEl(p) {
     const u = U(p.key);
     const c = h('div', 'dq-card' + (p.status === 'blocked' ? ' blocked' : ''), null, { 'data-key': p.key });
     const top = h('div', 'dq-ctop');
     const manual = isManual(p);
-    top.append(whoEl(p), manual ? h('div', 'dq-mright', MANUAL_TAG) : h('div', 'dq-tag' + (p.status === 'blocked' ? ' blocked' : '') + ' sev' + sevOf(p) + (p.tag === C.FT8_WAIT_TAG ? ' wait' : ''), p.tag));      // wait：未滿 8 小時（待確認）用黃色、不斷行（2026-11-25 確認頁示意）
+    const who = whoEl(p);
+    if (!manual) who.append(h('div', 'dq-tag' + (p.status === 'blocked' ? ' blocked' : '') + ' sev' + sevOf(p) + (p.tag === C.FT8_WAIT_TAG ? ' wait' : ''), p.tag));      // wait：未滿 8 小時（待確認）用黃色、不斷行（2026-11-25 確認頁示意）；表格版標籤放在姓名下面
+    top.append(who, hrsEl(p, manual ? MANUAL_TAG : '', manual));
     c.append(top);
     const tl = tlFor(p); if (tl) c.append(tl);
     if (manual) return manualBody(c, p);
     // 只看重點（slim，2026-12-06 瘦身）：左欄放結論句與所有條件式提醒（全部照舊畫出來、不收起），右欄放一顆主按鈕＋「⋯」；電腦版左右並排、手機上下排。詳細模式照舊（L 就是 c）
     const slim = !st.detail;
-    const L = slim ? h('div', 'dq-cleft') : c;
+    const L = h('div', 'dq-cleft');
     const grid = h('div', 'dq-grid');
+    const chkBad = p.tag === '申請和打卡對不上' ? ' bad' : '';      // 比對結果的顏色（2026-12-15）：相符綠字、不符紅字；只看已經算好的標籤，判斷相符與否的邏輯（quick-calc）一字不動
     // 要同仁補單的那句是建議，不是同仁送的申請（2026-11-16 Eason：「申請那句話改成建議」）
     const adv = !!p.mgrNote || !!p.ft8Raw || /^(要補齊|請同仁|還沒有|要有|要補)/.test(p.note || '');      // 核定登記假別（mgrNote）也是建議，但是主管要做的事（2026-11-18）；打卡系統「正職上班日要滿 8 小時」原句（ft8Raw，2026-11-25）也放在建議框
     const noteTxt = adv ? String(p.note).replace(/^要補齊：\s*(要補)?/, '請同仁補').replace(/^要補/, '請同仁補') : p.note;
@@ -1112,10 +1140,10 @@ export function renderQuick(ctx) {
       const cl = h('div', 'dq-concl');
       if (noteTxt) cl.append(h('span', 'dq-cnote', noteTxt));
       if (noteTxt && p.chk) cl.append(h('span', 'dq-arrow', ' → ', { 'aria-hidden': 'true' }));
-      if (p.chk) cl.append(h('span', 'dq-chk', p.chk));
+      if (p.chk) cl.append(h('span', 'dq-chk' + chkBad, p.chk));
       L.append(cl);
     } else {
-      [line(adv ? '建議' : waitLb || xw || /^(打卡跟核定差|班表 [\d.]+ 小時，超過)/.test(p.note || '') ? '提醒' : '申請', noteTxt), line('比對', p.chk, 'dq-chk')].forEach((x) => { if (x) grid.append(...x); });
+      [line(adv ? '建議' : waitLb || xw || /^(打卡跟核定差|班表 [\d.]+ 小時，超過)/.test(p.note || '') ? '提醒' : '申請', noteTxt), line('比對', p.chk, 'dq-chk' + chkBad)].forEach((x) => { if (x) grid.append(...x); });
       if (adv && grid.firstChild) { grid.classList.add('adv'); timeChips(grid.childNodes[1]); }      // 建議補單：底色框＋時段做成小標籤，一眼看得出要補哪幾段（2026-11-16 Eason：更有質感、好辨識）
       if (grid.childNodes.length) L.append(grid);
     }
@@ -1228,27 +1256,31 @@ export function renderQuick(ctx) {
     const list = acts.slice();
     if (canWait(p) && !list.some((a) => a.id === 'wait')) list.splice(list.findIndex((a) => a.id === 'skip') >= 0 ? list.findIndex((a) => a.id === 'skip') : list.length, 0, { id: 'wait', label: '請同仁補單，先放到「等同仁補單」', primary: false });
     if (!list.some((a) => a.id === 'full')) list.push({ id: 'full', label: '手動修改', primary: false });
-    // 只看重點：第一顆（現行的主按鈕）留在外面，其餘按鈕（退回單、手動修改、請同仁補單、先跳過、認定曠職…，現行有的一顆不少、文字不變）收進「⋯」，點開在卡片內往下展開。
-    //   退回理由欄、幫開單欄開著時（u.rejecting／u.proxyOpen）整排照舊攤開，免得「確定退回」「送出」找不到
+    // 表格版（2026-12-15）：主要按鈕（淡藍）與「退回」（白底）留在外面，「手動修改」改成最右欄的文字連結，其餘（退回單以外的現行按鈕、請同仁補單、先跳過、認定曠職、幫同仁開單…）收進「更多」。
+    //   現行有的按鈕一顆不少、文字不變；退回理由欄、幫開單欄開著時（u.rejecting／u.proxyOpen）整排照舊攤開，免得「確定退回」「送出」找不到
     const shownActs = list.filter((a) => !actHidden(a));
-    const fold = slim && !u.rejecting && !u.proxyOpen && shownActs.length > 1;
+    const fullA = shownActs.find((a) => a.id === 'full');
+    const mainA = shownActs.find((a) => a.id !== 'full' && a.id !== 'reject');
+    const rejA = shownActs.find((a) => a.id === 'reject');
+    const inner = shownActs.filter((a) => a !== fullA);
+    const fold = !u.rejecting && !u.proxyOpen && inner.some((a) => a !== mainA && a !== rejA);
     const moreRow = fold ? h('div', 'dq-morelist', null, { id: 'dqMore-' + String(p.key).replace(/[^\w-]/g, '_') }) : null;
-    shownActs.forEach((a, i) => {      // 隱藏「請同仁補單」「先跳過」：所有卡片狀態的動作列都從這裡畫（HIDE_ACTS）；只剩手動修改也照常顯示
+    const mkBtn = (a) => {      // 隱藏「請同仁補單」「先跳過」：所有卡片狀態的動作列都從這裡畫（HIDE_ACTS）；只剩手動修改也照常顯示
       let label = a.id === 'full' ? fullLabel(a, p) : a.label;
       if (a.id === 'reject' && u.rejecting) label = '確定退回';
       if (a.id === 'proxy' && u.proxyOpen) label = '送出（幫同仁開單，等總監審核）';
-      const b = btn('dq-act ' + (a.primary ? 'primary' : 'ghost') + (a.id === 'full' ? ' dq-finebtn' : '') + (a.id === 'kz' ? ' dq-kz' : ''), label, () => act(p, a));
+      const b = btn('dq-act ' + (a.primary ? 'primary' : 'ghost') + (a.id === 'full' ? ' dq-finebtn' : '') + (a.id === 'kz' ? ' dq-kz' : '') + (a.id === 'reject' ? ' dq-rej' : ''), label, () => act(p, a));
       if (a.disabled) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); }      // 認定曠職：同仁還在自補期限內是灰的（第 4 題 A）
-      if (fold && i > 0) moreRow.append(b); else row.append(b);
-    });
-    if (fold) {
-      const mb = btn('dq-more', '⋯', () => { u.more = !u.more; render(); }, { 'aria-label': '更多', 'aria-expanded': u.more ? 'true' : 'false', 'aria-controls': moreRow.id });
-      row.append(mb);
-    }
+      return b;
+    };
+    const outer = fold ? inner.filter((a) => a === mainA || a === rejA) : inner;
+    if (rejA && outer.includes(rejA)) row.append(mkBtn(rejA));
+    if (fold) { const mb = btn('dq-more', '更多', () => { u.more = !u.more; render(); }, { 'aria-label': '更多', title: '更多（其他處理方式）', 'aria-expanded': u.more ? 'true' : 'false', 'aria-controls': moreRow.id }); row.append(mb); inner.filter((a) => a !== mainA && a !== rejA).forEach((a) => moreRow.append(mkBtn(a))); }
+    outer.filter((a) => a !== rejA).forEach((a) => row.append(mkBtn(a)));
     if (u.rejecting) row.append(btn('dq-cancel', '先不退回', () => { u.rejecting = false; u.msg = ''; render(); }));
     if (u.proxyOpen) row.append(btn('dq-cancel', '先不開單', () => { u.proxyOpen = false; u.msg = ''; render(); }));
-    if (slim) { const bot = h('div', 'dq-cbot' + (u.rejecting || u.proxyOpen ? ' dq-cbot-open' : '')); bot.append(L, row); c.append(bot); if (fold && u.more) c.append(moreRow); }
-    else c.append(row);
+    if (fullA) { const fc = h('div', 'dq-fcol'); fc.append(mkBtn(fullA)); c.append(fc); }
+    const bot = h('div', 'dq-cbot' + (u.rejecting || u.proxyOpen ? ' dq-cbot-open' : '')); bot.append(L, row); c.append(bot); if (fold && u.more) c.append(moreRow);
     if (fineShown(p.key)) { const f = fineEl(p); if (f) c.append(f); }
     return c;
   }
@@ -1276,7 +1308,7 @@ export function renderQuick(ctx) {
     const e = empOf(p.key); if (!e) return null;
     const m = modelOf(e, st.date, st.appr);
     const w = h('div', 'dq-tlw');
-    w.append(timelineEl(m, p.name + ' ' + (p.planText || '') + ' ' + (p.punchText || ''), !st.detail));
+    w.append(timelineEl(m, p.name + ' ' + (p.planText || '') + ' ' + (p.punchText || ''), st.range && st.emps.includes(e) ? true : !st.detail, st.range && st.emps.includes(e) ? st.range : null));      // 全店共用同一條時間軸（2026-12-15）
     const pt = p.punchText || (e.segments && e.segments.length ? e.segments.map(C.segmentText).join('、') : '');
     if (!pt) { const t = h('div', 'dq-tltxt'); t.append(h('span', null, '沒有打卡')); w.append(t); }
     // 別家這天的出差／請假單（2026-12-10，design §4）：灰字一行一張；已核定的卡跟核定時段重疊＝紅字（還沒核定的重疊已寫在卡片提醒，這裡只列灰字）
@@ -1297,7 +1329,9 @@ export function renderQuick(ctx) {
     const c = h('div', 'dq-card dq-mini', null, { 'data-key': p.key });
     const top = h('div', 'dq-ctop');
     const manual = isManual(p);
-    top.append(whoEl(p, true), h('div', 'dq-mright', manual ? MANUAL_TAG : (right || '')));
+    const who = whoEl(p, true);
+    if (p.status === 'ok' && !manual) (p.warn || []).forEach((x) => who.append(h('span', 'dq-warn', x)));      // 核定通過的人遲到、早退標籤（原本在名單上，展開成列後放姓名下面）
+    top.append(who, hrsEl(p, manual ? MANUAL_TAG : (right || ''), manual));
     c.append(top);
     const tl = tlFor(p); if (tl) c.append(tl);
     if (manual) return manualBody(c, p);
@@ -1305,10 +1339,16 @@ export function renderQuick(ctx) {
     if (p.status === 'ok' && p.ft8Pass) c.append(h('div', 'dq-ft8pass', p.ft8Pass));
     if (p.redoNote) c.append(h('div', 'dq-redo', p.redoNote, { role: 'note' }));      // 要重核但薪資已鎖定（2026-12-10）：照已核定，寫鎖月那句
     if (p.kzMarked && p.note) c.append(h('div', 'dq-kznote', p.note));      // 已認定曠職（句 14）      // 這家自己不滿 8、打卡系統檢查通過（2026-11-25 第 4 題）；其他人這張卡照舊、不多這一行
-    const row = h('div', 'dq-acts two');
-    if (p.status === 'ok') row.append(btn('dq-act primary', '核定 ' + C.round2(mainAction(p).hours != null ? mainAction(p).hours : p.hours) + ' 小時', () => act(p, Object.assign({}, mainAction(p), { label: '' }))));
-    row.append(btn('dq-act ghost dq-finebtn', fineShown(p.key) ? '收起' : (p.status === 'done' ? '手動修改（重新核定）' : p.status === 'readonly' ? '查看明細' : '手動修改'), () => goFull(p)));
-    c.append(row);
+    const fc = h('div', 'dq-fcol');
+    fc.append(btn('dq-act ghost dq-finebtn', fineShown(p.key) ? '收起' : (p.status === 'done' ? '手動修改（重新核定）' : p.status === 'readonly' ? '查看明細' : p.status === 'absent' ? '補請假或出差' : '手動修改'), () => goFull(p)));
+    c.append(fc);
+    if (p.status === 'ok') {      // 表格版：這個人單獨核定的鈕收進「⋯」（一鍵核定在這組標題右側），點開在列下面展開
+      const u = U(p.key), more = h('div', 'dq-morelist', null, { id: 'dqMore-' + String(p.key).replace(/[^\w-]/g, '_') });
+      more.append(btn('dq-act primary', '核定 ' + C.round2(mainAction(p).hours != null ? mainAction(p).hours : p.hours) + ' 小時', () => act(p, Object.assign({}, mainAction(p), { label: '' }))));
+      const mb = btn('dq-more', '更多', () => { u.more = !u.more; render(); }, { 'aria-label': '更多', title: '更多（其他處理方式）', 'aria-expanded': u.more ? 'true' : 'false', 'aria-controls': more.id });
+      fc.append(mb);
+      if (u.more) c.append(more);
+    }
     if (fineShown(p.key)) { const f = fineEl(p); if (f) c.append(f); }
     return c;
   }
@@ -1316,17 +1356,17 @@ export function renderQuick(ctx) {
   const CK = { lv: ['等假別額度', '這幾位有請假，假別額度還在跟打卡系統確認，確認完就能核定'], run: ['檢查中', '正在跟打卡系統確認時數，確認完會自動分到下面各區'], pre: ['待檢查', '讀到最新資料後會跟打卡系統確認時數，確認完會自動分到下面各區'], err: ['還沒檢查', '讀不到最新資料，還沒跟打卡系統確認，時數先不顯示'] };
   function ckCard(p, word) {
     const c = h('div', 'dq-card dq-mini dq-ckcard', null, { 'data-key': p.key });
-    const top = h('div', 'dq-ctop'), mr = h('div', 'dq-mright');
+    const top = h('div', 'dq-ctop');
     const manual = isManual(p);
-    if (manual) mr.append(MANUAL_TAG); else mr.append(h('span', 'dq-ckmark', word));
-    top.append(whoEl(p, true), mr);
+    top.append(whoEl(p, true), (() => { const d = h('div', 'dq-hrs'); d.append(manual ? h('div', 'dq-mright', MANUAL_TAG) : h('span', 'dq-ckmark', word)); return d; })());
     c.append(top);
     const tl = tlFor(p); if (tl) c.append(tl);
     if (manual) return manualBody(c, p);
-    const row = h('div', 'dq-acts two');
     const go = btn('dq-act primary', word + '…', () => {}); go.disabled = true;
-    row.append(go, btn('dq-act ghost dq-finebtn', fineShown(p.key) ? '收起' : '手動修改', () => goFull(p)));
-    c.append(row);
+    const fc = h('div', 'dq-fcol');
+    fc.append(btn('dq-act ghost dq-finebtn', fineShown(p.key) ? '收起' : '手動修改', () => goFull(p)));
+    c.append(fc);
+    const row = h('div', 'dq-acts two'); row.append(go); c.append(row);
     if (fineShown(p.key)) { const f = fineEl(p); if (f) c.append(f); }
     return c;
   }
@@ -1352,6 +1392,33 @@ export function renderQuick(ctx) {
     return box;
   }
   // 時間軸顏色說明（2026-11-15 Eason：「班別的時段要有顏色說明，避免主管看不懂」）
+  // 表頭：同仁｜全店共用的時間刻度（範圍＝當天所有人最早到最晚，跨夜會延伸；數字只畫這一次）｜核定時數｜（手動修改）
+  function axisEl(range) {
+    const r = range || st.range, ax = h('div', 'dq-ax');
+    ax.append(h('div', null, '同仁'));
+    const tk = h('div', 'dq-axt', null, { 'aria-hidden': 'true' });
+    if (r) for (let t = r.from; t <= r.to; t += r.step) {
+      const hh = Math.floor(t / 60), i = h('i', t === r.from ? 'f' : t + r.step > r.to ? 'l' : '', (t === 1440 && r.to > 1440 ? '隔天 ' : '') + (hh % 24) + ':00');      // 跨夜：午夜那一格標「隔天」，免得 0:00 看不出是哪一天
+      i.style.left = ((t - r.from) / (r.to - r.from) * 100).toFixed(2) + '%'; tk.append(i);
+    }
+    ax.append(tk, h('div', 'dq-axh', '核定時數'), h('div'));
+    return ax;
+  }
+  // 顏色說明放在表格下方，只列當天畫面上有出現的；另留「全部顏色」（點了展開完整 14 項，#dqLegend）
+  const LG_FOR_DEV = { extra: 'tl-extra', otok: 'tl-otok', ot: 'tl-ot', trip: 'tl-trip', missok: 'tl-missok', miss: 'tl-miss', short: 'tl-short', leave: 'tl-leave', comp: 'tl-comp', rest: 'tl-rest', trippend: 'tl-lg-pend', leavepend: 'tl-lg-pend', comppend: 'tl-lg-pend' };
+  function legendNowEl() {
+    if (!st.date || !st.people.length) return null;
+    const used = new Set();
+    st.emps.forEach((e) => { const m = modelOf(e, st.date, st.appr); if (m.plan.length) used.add('tl-lg-plan'); if (m.punch.length || m.open.length) used.add('tl-punch'); if ((m.away || []).length) used.add('tl-away'); if (m.forms.some((f) => f.pending)) used.add('tl-lg-pend'); m.devs.forEach((d) => { if (LG_FOR_DEV[d.kind]) used.add(LG_FOR_DEV[d.kind]); }); });
+    const box = h('div', 'dq-lgnow', null, { 'aria-label': '時間軸顏色說明' });
+    LG_ALL.filter(([cls]) => used.has(cls)).forEach(([cls, t]) => { const it = h('span', 'dq-lgi'); it.append(h('i', 'dq-sw ' + cls, null, { 'aria-hidden': 'true' }), h('span', null, t)); box.append(it); });
+    const lg = btn('dq-lgbtn', '全部顏色', () => { st.legendOpen = !st.legendOpen; render(); }, { id: 'dqLgBtn', 'aria-expanded': String(st.legendOpen), 'aria-controls': 'dqLegend' }); lg.disabled = false;
+    box.append(lg);
+    const wrap = h('div', 'dq-lgwrap'); wrap.append(box); if (st.legendOpen) wrap.append(legendEl());
+    return wrap;
+  }
+  const LG_ALL = [['tl-lg-plan', '班別（班表）'], ['tl-punch', '出勤'], ['tl-away', '在別店打卡（由那家店核定）'], ['tl-extra', '班表外多做（沒超過 8 小時，不用單）'], ['tl-otok', '加班（有單）'], ['tl-ot', '加班沒單（要補單）'],
+    ['tl-trip', '出差'], ['tl-missok', '忘打卡（已補單）'], ['tl-miss', '忘打卡（還沒補單）'], ['tl-short', '遲到、早退、缺勤'], ['tl-leave', '請假'], ['tl-comp', '補休'], ['tl-rest', '兩段班中間的空檔'], ['tl-lg-pend', '斜線＝單還在審']];
   function legendEl() {
     const box = h('div', 'dq-legend', null, { id: 'dqLegend', 'aria-label': '時間軸顏色說明' });
     [['tl-lg-plan', '班別（班表）'], ['tl-punch', '出勤'], ['tl-away', '在別店打卡（由那家店核定）'], ['tl-extra', '班表外多做（沒超過 8 小時，不用單）'], ['tl-otok', '加班（有單）'], ['tl-ot', '加班沒單（要補單）'],
@@ -1440,51 +1507,37 @@ export function renderQuick(ctx) {
     root.innerHTML = '';
     const stale = (!!st.peekAt && (st.loading || !!st.error)) || (st.loading && !!st.leaveWait);      // 正在顯示上次資料（或名單到了、假別額度還沒到）
     const s = st.loading && !stale ? null : secs();
-    const head = h('div', 'dq-head');
+    // 頁首一排（2026-12-15 重新設計）：門市｜‹ 日期 ›｜還剩 N 人沒核定｜本月還有 N 天沒核定｜（⋯）｜操作手冊。三顆膠囊拿掉；「顏色說明」移到表格下方；只看重點／全部展開與工時合計收進「⋯」
+    //   這一排放在 ctx.barEl（index.js 先放好的頁首，每次重畫整排重放），沒有 barEl（單獨呼叫）就放在自己裡面
+    st.range = st.date && st.emps.length ? sharedRange(st.emps.map((e) => modelOf(e, st.date, st.appr))) : null;      // 全店共用時間軸的範圍（當天所有人最早到最晚）
+    const head = ctx.barEl || h('div', 'dq-head');
+    head.innerHTML = ''; head.className = 'du-hdr dq-head dq-headslim';
     const hl = h('div'); hl.append(h('div', 'dq-store', S.all ? '全部門市' : (S.meta && S.meta.label) || (ctx.session && ctx.session.name) || ''), h('div', 'dq-title', st.date ? Q.dayLabel(st.date, todayNow()) : '考勤管理'));
-    const hr = h('div', 'dq-hright');
     const seg = h('div', 'dq-mode', null, { role: 'group', 'aria-label': '顯示方式' });
     [['只看重點', false], ['全部展開', true]].forEach(([t, d]) => { const b = btn('dq-modeb', t, () => { if (st.detail === d) return; st.detail = d; st.headMore = false; modePut(d); st.ui && Object.values(st.ui).forEach((u) => { u.fold = false; }); render(); }, { 'aria-pressed': String(st.detail === d), id: d ? 'dqModeDetail' : 'dqModeSimple' }); b.disabled = false; seg.append(b); });
-    const leftEl = h('div', 'dq-left', st.date && s ? '還剩 ' + s.left + ' 人' : '');
-    hr.append(seg, leftEl);
-    const slim = !st.detail;      // 只看重點＝瘦身版（2026-12-06 Eason 選設計 A）；全部展開＝接近改版前的完整畫面
-    root.classList.toggle('dq-slim', slim);
-    // 2026-11-15 Eason：不要黑底日期標題，前一天／日期／後一天放同一列：一條工具列＝這天（昨天…）＋日期切換＋還剩幾人＋簡潔／詳細；店名上方門市選單已經有，畫面上不再重複（留給讀螢幕的人）
+    const leftEl = h('div', 'dq-left', st.date && s ? '還剩 ' + s.left + ' 人沒核定' : '');
+    const slim = !st.detail;      // 只看重點＝瘦身版（2026-12-06 Eason 選設計 A）；全部展開＝每個人的手動修改都攤開
+    root.classList.toggle('dq-slim', slim); root.classList.add('dq-tbl');
     hl.className = 'dq-hleft'; hl.querySelector('.dq-store').classList.add('dq-sr');
-    const pillsEl = h('div', 'dq-pills');      // 三顆小膠囊：下面算好灰組人數後才填
-    if (slim) {
-      // 只看重點：頁首壓成一塊＝日期列＋還剩 N 人＋「⋯」（切換顯示方式、工時合計）；三顆膠囊；「本月還有 N 天沒核定」小標（點了展開提醒面板）＋「顏色說明」
-      head.classList.add('dq-headslim');
-      const row1 = h('div', 'dq-hrow1');
-      const moreB = btn('dq-hmore', '⋯', () => { st.headMore = !st.headMore; render(); }, { id: 'dqHeadMore', 'aria-label': '更多', 'aria-expanded': String(st.headMore), 'aria-controls': 'dqHeadMenu' }); moreB.disabled = false;
-      row1.append(hl, leftEl, moreB);
-      head.append(row1, navEl(), pillsEl);
-      const meta = h('div', 'dq-hmeta');
-      meta.append(pendEl);
-      if (st.date && s && st.people.length) {
-        const lg = btn('dq-lgbtn', '顏色說明', () => { st.legendOpen = !st.legendOpen; render(); }, { id: 'dqLgBtn', 'aria-expanded': String(st.legendOpen), 'aria-controls': 'dqLegend' }); lg.disabled = false;
-        meta.append(lg);
+    if (ctx.storeEl) { const sn = ctx.storeEl.querySelector('.du-store1n'); if (sn && S.meta && S.meta.label) sn.textContent = S.meta.label; head.append(ctx.storeEl); }
+    else head.append(h('div', 'du-store1', S.all ? '全部門市' : (S.meta && S.meta.label) || (ctx.session && ctx.session.name) || ''));
+    head.append(navEl(), hl.querySelector('.dq-title'), leftEl, pendEl, h('span', 'du-hsp'));
+    const moreB = btn('dq-hmore', '⋯', () => { st.headMore = !st.headMore; render(); }, { id: 'dqHeadMore', 'aria-label': '更多', title: '更多（顯示方式、工時合計）', 'aria-expanded': String(st.headMore), 'aria-controls': 'dqHeadMenu' }); moreB.disabled = false;
+    head.append(moreB);
+    if (EMBED) head.append(guideEl());
+    head.append(hl.querySelector('.dq-store'));
+    { const menu = h('div', 'dq-hmenu', null, { id: 'dqHeadMenu' });      // 收著時用 hidden（不顯示、讀螢幕也略過），不是不畫
+      menu.hidden = !st.headMore;
+      menu.append(seg);
+      if (st.date && s) {
+        const hs = T.hoursSummary(st.emps.map((e) => modelOf(e, st.date, st.appr)));
+        const wt = h('div', 'dq-hmw'); wt.append(h('span', 'dq-sumk', '排班工時｜實際工時｜請假時數'), h('span', 'dq-sumv', C.round2(hs.plan) + '｜' + C.round2(hs.work) + '｜' + C.round2(hs.leave) + ' 小時'));
+        menu.append(wt);
       }
-      head.append(meta);
-      { const menu = h('div', 'dq-hmenu', null, { id: 'dqHeadMenu' });      // 收著時用 hidden（不顯示、讀螢幕也略過），不是不畫
-        menu.hidden = !st.headMore;
-        menu.append(seg);
-        if (st.date && s) {
-          const hs = T.hoursSummary(st.emps.map((e) => modelOf(e, st.date, st.appr)));
-          const wt = h('div', 'dq-hmw'); wt.append(h('span', 'dq-sumk', '排班工時｜實際工時｜請假時數'), h('span', 'dq-sumv', C.round2(hs.plan) + '｜' + C.round2(hs.work) + '｜' + C.round2(hs.leave) + ' 小時'));
-          menu.append(wt);
-        }
-        head.append(menu); }
-      root.append(head);
-      root.append(rejectBar((date) => gotoDate(date)));      // 背景送出被打卡系統退回的（考勤副本，2026-11-14）
-      root.append(retEl);      // 人資退回（舊畫面搬來，2026-11-15）；本月待核定提醒已放進頁首
-    } else {
-      hl.append(navEl());
-      head.append(hl, hr);
-      root.append(head);
-      root.append(rejectBar((date) => gotoDate(date)));      // 背景送出被打卡系統退回的（考勤副本，2026-11-14）
-      root.append(retEl, pendEl);      // 人資退回、本月待核定提醒（舊畫面搬來，2026-11-15）
-    }
+      head.append(menu); }
+    if (!ctx.barEl) root.append(head);
+    root.append(rejectBar((date) => gotoDate(date)));      // 背景送出被打卡系統退回的（考勤副本，2026-11-14）
+    root.append(retEl);      // 人資退回（舊畫面搬來，2026-11-15）；本月待核定提醒已放進頁首
     if (st.loading && !stale) { root.append(h('div', 'card du-center', st.slowLoad ? (st.roSeen ? '還在讀取：這天的資料比較舊，要直接向打卡系統讀，最多約 15 秒…' : '還在讀取：這天的資料 Mac mini 沒有存，要直接向打卡系統讀，最多約 15 秒…') : '載入中…', { id: 'dqLoading' })); return; }
     if (st.error && !stale) { const c = h('div', 'card'); root.append(c); failBar(c, '考勤資料', st.error, load); return; }
     if (stale) {
@@ -1498,18 +1551,6 @@ export function renderQuick(ctx) {
     lvk.forEach((k) => gray.add(k));
 
     if (st.failed.length) failedStores(root, st.failed, load);
-    if (slim) {
-      if (st.date && s) {
-        const pill = (k, v, cls) => { const t = h('span', 'dq-pill ' + cls); t.append(h('span', 'dq-pk', k), h('b', 'dq-pv', v)); pillsEl.append(t); };
-        pill('要處理', String(s.abnormal.filter((p) => !gray.has(p.key)).length), 'bad');      // ＝下面「有異常 N 人，逐筆確認」那一組的人數；「現在不能核定」另有自己那一行
-        pill('可一鍵', gray.size && phase ? CK[phase][0] : String(s.ok.filter((p) => !gray.has(p.key)).length), 'ok');
-        if (st.waits !== null) pill('等補單', String(st.waits.length), 'warn');
-      }
-      if (st.date && s && st.people.length && st.legendOpen) root.append(legendEl());
-    } else {
-      if (st.date && s) root.append(summaryEl(s, gray, phase));
-      if (st.date && s && st.people.length) root.append(legendEl());
-    }
     { const ml = mirrorLine({ at: st.mirrorAt, stale: st.mirrorStale, ro: st.mirrorRo, feed: st.mirrorFeed, freshAt: st.freshAt, freshBusy: st.freshBusy, freshErr: st.freshErr, onFresh: freshNow, id: 'dqMirrorAt' }); if (ml) root.append(ml); }
     if (st.newerData) requestAnimationFrame(showNewer);
     if (S.leaveErr && s && leaveWaitKeys().size) {      // 額度讀不到：說清楚、可以重試（2026-11-19）
@@ -1521,12 +1562,21 @@ export function renderQuick(ctx) {
     if (st.toast) root.append(h('div', 'dq-toast', st.toast, { role: 'status' }));
     if (st.failLine) root.append(h('div', 'dq-fails', st.failLine, { role: 'alert' }));
     if (st.ckFail && st.date && s) root.append(ckFailEl());
-    // 只看重點：四個收合行（現在不能核定、未出勤、已核定、其他申請）集中放在最後，電腦版排成一列（.dq-folds）；每行 { id, text, open, set, body }
-    const folds = [];
-    const foldRow = (key, id, text, open, body, extra) => {
-      const tg = btn('dq-toggle dq-foldtg' + (extra ? ' ' + extra : ''), null, () => { const on = !open; if (key === 'block') st.blockOpen = on; else if (key === 'absent') st.absentOpen = on; else if (key === 'done') st.doneOpen = on; else st.showReq = on; foldPut(key, on); render(); }, { id, 'aria-expanded': String(open) });
+    // ===== 一張白底表（2026-12-15 重新設計）=====
+    // 欄位：同仁＋班別時段｜時間軸（全店共用一條，刻度只在表頭畫一次）｜核定時數｜手動修改。由上到下：要你處理 → 打卡和班表相符（一鍵核定在標題右側）→ 已核定 → 未出勤 → 現在不能核定 → 其他申請；0 筆的不畫。
+    //   全部門市：同一張表依門市分段、共用時間軸。每個人的列、按鈕、提醒都還是原本那些（cardEl／miniCard），只換排法。
+    const board = h('div', 'dq-board', null, { id: 'dqBoard' });
+    const sect = (cls) => h('div', 'dq-sectn' + (cls ? ' ' + cls : ''));
+    const foldHead = (key, id, text, open, extra) => {      // 收合列：同一顆切換鈕（id、展開狀態記在這台裝置都照舊），長得像表裡的一列標題
+      const tg = btn('dq-toggle dq-foldtg' + (extra ? ' ' + extra : ''), null, () => {
+        const on = !open;
+        // 外審 B3／N3：全部展開（詳細模式）的操作跟改前一樣——其他申請獨立展開收起、已核定只動記憶體裡的狀態、現在不能核定與未出勤本來就收不起；都不改寫「只看重點」模式存在這台裝置的展開偏好
+        if (st.detail) { if (key === 'req') st.showReq = on; else if (key === 'done') st.doneOpen = on; render(); return; }
+        if (key === 'block') st.blockOpen = on; else if (key === 'absent') st.absentOpen = on; else if (key === 'done') st.doneOpen = on; else st.showReq = on;
+        foldPut(key, on); render();
+      }, { id, 'aria-expanded': String(open) });
       tg.append(h('span', null, text), h('span', null, open ? '收起' : '›')); tg.disabled = false;
-      folds.push({ key, tg, body: open ? body : [] });
+      return tg;
     };
     // 全部門市：按門市分組，每家一個「一鍵核定」（第 3 項）；單一門市照舊
     const groups = [], blockedGroups = [];
@@ -1537,7 +1587,7 @@ export function renderQuick(ctx) {
     groups.forEach((g) => {
       const gs0 = S.all ? Q.sections(g.people) : s;
       if (S.all && !(gs0.ok.length || gs0.abnormal.length || gs0.blocked.length)) return;
-      if (S.all) root.append(h('div', 'dq-grp', g.name));
+      if (S.all) board.append(h('div', 'dq-grp', g.name));
       // 灰組（檢查中）：核定通過、有異常裡會被檢查影響的人，照原本順序放同一組；其他區照常、位置不動（2026-11-18）
       const ck = gs0.ok.concat(gs0.abnormal).filter((p) => gray.has(p.key));
       const gs = Object.assign({}, gs0, { ok: gs0.ok.filter((p) => !gray.has(p.key)), abnormal: gs0.abnormal.filter((p) => !gray.has(p.key)) });
@@ -1545,12 +1595,22 @@ export function renderQuick(ctx) {
       // A22：檢查中（run）灰組裡核定通過的人可以一起按；一鍵的人數＝這組核定通過（含灰組）；A23：全部門市只停用讀不到的那家
       const okN = UX.okAllList(gs0.ok, lvk).length, off = UX.okAllOff(st.failed, S.all, g.store);
       const go = (phase || 'run') === 'run' && ckRun.some((p) => p.status === 'ok') ? { n: okN, off, fn: () => approveAll(S.all ? g.store : undefined) } : null;
-      if (ckRun.length) { const cb = ckBox(ckRun, phase || 'run', go); root.append(cb.box, ...cb.cards); }
-      if (ckLv.length) { const cb = ckBox(ckLv, 'lv'); root.append(cb.box, ...cb.cards); }
+      if (ckRun.length) { const cb = ckBox(ckRun, phase || 'run', go); const sc = sect(); sc.append(cb.box, ...cb.cards); board.append(sc); }
+      if (ckLv.length) { const cb = ckBox(ckLv, 'lv'); const sc = sect(); sc.append(cb.box, ...cb.cards); board.append(sc); }
+      // 要你處理：依嚴重程度排（缺卡 → 缺勤沒單 → 假單對不上 → 單待審 → 加班 → 遲到；2026-11-15 開工確認），同級照原順序
+      const sorted = gs.abnormal.map((p, i) => [sevOf(p), i, p]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+      if (sorted.length) {
+        const sc = sect('dq-sect-todo');
+        sc.append(h('div', 'dq-sec dq-sech', '要你處理 ' + sorted.length + ' 人'));
+        sorted.forEach((p) => sc.append(cardEl(p)));
+        board.append(sc);
+      }
       if (gs.ok.length) {
+        const sc = sect('dq-sect-ok');
         const ok = h('div', 'dq-okbox');
-        const t = h('div', 'dq-oktop'); t.append(h('b', null, (e2eNoCore() ? '沒問題 ' : '核定通過 ') + gs.ok.length + ' 人'));
+        const t = h('div', 'dq-oktop'); t.append(h('b', null, (e2eNoCore() ? '沒問題 ' : '打卡和班表相符 ') + gs.ok.length + ' 人'));
         t.append(h('span', 'dq-sub', e2eNoCore() ? '打卡和班表差在 15 分鐘內' : st.ckFail ? '照班表算的時數，還沒跟打卡系統檢查' : '打卡＋單對得上、已先跟打卡系統檢查'));      // 照線上版 1a4899a1：只看重點也顯示這句（條件、字都不變）
+        const showOk = st.detail || st.okOpen;
         const names = h('div', 'dq-names');
         gs.ok.forEach((p, i) => {
           if (i) names.append('、');
@@ -1558,54 +1618,58 @@ export function renderQuick(ctx) {
           w.forEach((x) => nm.append(h('span', 'dq-warn', x)));
           names.append(nm);
         });
-        ok.append(t, names);
         const okb = btn('dq-ok-all', st.progress || '一鍵核定 ' + (go ? go.n : gs.ok.length) + ' 人', () => approveAll(S.all ? g.store : undefined));      // A22：灰組裡核定通過的人一起算
         if (off) { okb.disabled = true; okb.textContent = '有門市讀不到，先重新載入'; }      // A23：全部門市只停用讀不到的那家（單一門市照舊）
         // 2026-11-14「檢查中也可以先按」已由 2026-11-18 Eason 推翻：檢查中的人在灰組、鈕停用；這裡只剩檢查完（或讀不到、等太久解散後）的人
-        ok.append(okb);
-        const showOk = st.detail || st.okOpen;
         const okOpenB = btn('dq-okopen', showOk ? '收起逐筆' : '展開逐筆看時間軸', () => { st.okOpen = !showOk; if (st.detail && !st.okOpen) { st.detail = false; modePut(false); } render(); }, { id: 'dqOkOpen', 'aria-expanded': String(showOk) });
-        if (slim) t.append(okOpenB); else ok.append(okOpenB);      // 只看重點：連結放在標題右邊
-        root.append(ok);
-        if (showOk) gs.ok.forEach((p) => root.append(miniCard(p, '核定通過')));
+        t.append(okOpenB, okb);      // 一鍵核定放在這組標題右側
+        ok.append(t); if (!showOk) ok.append(names);
+        sc.append(ok);
+        if (showOk) gs.ok.forEach((p) => sc.append(miniCard(p, '')));
+        board.append(sc);
       }
-      // 有異常：依嚴重程度排（缺卡 → 缺勤沒單 → 假單對不上 → 單待審 → 加班 → 遲到；2026-11-15 開工確認），同級照原順序
-      const sorted = gs.abnormal.map((p, i) => [sevOf(p), i, p]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
-      if (sorted.length) {
-        root.append(h('div', 'dq-sec', '有異常 ' + sorted.length + ' 人，逐筆確認'));
-        sorted.forEach((p) => root.append(cardEl(p)));      // 只看重點的電腦版：卡片兩欄由 .dq.dq-slim 的 CSS grid 排（卡片仍直接放在 .dq 底下）
-      }
-      if (gs.blocked.length) {
-        if (slim) blockedGroups.push({ name: S.all ? g.name : '', list: gs.blocked });
-        else { root.append(h('div', 'dq-sec muted', '現在不能核定 ' + gs.blocked.length + ' 人')); gs.blocked.forEach((p) => root.append(cardEl(p))); }
-      }
+      if (gs.blocked.length) blockedGroups.push({ name: S.all ? g.name : '', list: gs.blocked });
     });
-    if (slim && blockedGroups.length) {      // 現在不能核定：收成一行（有人時字用深色提醒），點了展開，展開後內容照現行
-      const nb = blockedGroups.reduce((n, g) => n + g.list.length, 0);
-      foldRow('block', 'dqBlockToggle', '現在不能核定 ' + nb + ' 人', st.blockOpen, blockedGroups.flatMap((g) => (g.name ? [h('div', 'dq-grp', g.name)] : []).concat(g.list.map((p) => cardEl(p)))), 'dq-foldwarn');
+    // 已核定的人：精簡列（時間軸＋手動修改可重新核定）。舊畫面「依日期查看、重新送出核定」搬到這裡。電腦版與手機都預設收起（點開後記在這台裝置；原型電腦版畫成攤開，見與原型不同處第 13 條）
+    if (s.done.length) {
+      const sc = sect('dq-sect-done');
+      sc.append(foldHead('done', 'dqDoneToggle', '已核定 ' + s.done.length + ' 人', st.detail || st.doneOpen, 'dq-donetg'));
+      if (st.detail || st.doneOpen) {
+        sc.append(h('div', 'dq-done dq-donelist', s.done.map((p) => p.name + ' ' + C.round2(p.hours) + ' 小時').join('、')));
+        s.done.forEach((p) => { const e = empOf(p.key), ap = e && e.approved; sc.append(miniCard(p, p.kzMarked ? p.tag : (ap && ap.manager_name ? ap.manager_name + '核定' : '已核定'))); });      // 已認定曠職：右上角標「曠職」（句 15）
+      }
+      board.append(sc);
     }
-    if (st.waits !== null && st.date) { const ws = waitSection(); if (ws) root.append(ws); }
-    // 已核定的人：精簡卡（時間軸＋細調可重新核定）。舊畫面「依日期查看、重新送出核定」搬到這裡
-    if (s.done.length && slim) {      // 只看重點：一行只寫人數；點開才列名字與時數（原本寫在這一行的那句）＋每人一張卡
-      const doneCards = () => [h('div', 'dq-done dq-donelist', s.done.map((p) => p.name + ' ' + C.round2(p.hours) + ' 小時').join('、'))].concat(s.done.map((p) => { const e = empOf(p.key), ap = e && e.approved; return miniCard(p, p.kzMarked ? p.tag : '已核定 ' + C.round2(p.hours) + ' 小時' + (ap && ap.manager_name ? '（' + ap.manager_name + '）' : '')); }));
-      foldRow('done', 'dqDoneToggle', '已核定 ' + s.done.length + ' 人', st.doneOpen, st.doneOpen ? doneCards() : [], 'dq-donetg');
-    } else if (s.done.length) {
-      const showDone = st.detail || st.doneOpen;
-      root.append(btn('dq-toggle dq-donetg', null, () => { st.doneOpen = !showDone; render(); }, { id: 'dqDoneToggle' }));
-      root.lastChild.append(h('span', null, '已核定 ' + s.done.length + ' 人：' + s.done.map((p) => p.name + ' ' + C.round2(p.hours) + ' 小時').join('、')), h('span', null, showDone ? '收起' : '›'));
-      root.lastChild.disabled = false;
-      if (showDone) s.done.forEach((p) => { const e = empOf(p.key), ap = e && e.approved; root.append(miniCard(p, p.kzMarked ? p.tag : '已核定 ' + C.round2(p.hours) + ' 小時' + (ap && ap.manager_name ? '（' + ap.manager_name + '）' : ''))); });      // 已認定曠職：右上角標「曠職」（句 15）
-    }
-    const doneBits = s.skipped.map((p) => p.name + ' 先跳過').concat(st.extra);
-    if (doneBits.length) root.append(h('div', 'dq-done', '已處理：' + doneBits.join('、')));
-    if (s.skipped.length) root.append(btn('dq-unskip', '取消跳過 ' + s.skipped.length + ' 人，重新顯示', () => { skipDel(s.skipped.map((p) => skipKey(st.date, p.key))); recompute(); render(); }));
-    if (st.manual && st.date && !s.left && !doneBits.length && !s.readonly.length && !s.done.length) root.append(h('div', 'dq-done', '這天沒有要處理的人'));
-    if (s.readonly.length) { root.append(h('div', 'dq-sec muted', '只能看 ' + s.readonly.length + ' 人（不在你的核定名單）')); s.readonly.forEach((p) => root.append(miniCard(p, '只能看'))); }
-    // 未出勤（沒打卡、也沒排上班）：舊畫面有列，要能在細調核整天請假或出差（2026-11-15 e2e 抓到新頁漏了）
+    // 未出勤（沒打卡、也沒排上班）：一行列姓名與原因；要核整天請假或出差按「補請假或出差」展開（舊畫面有列，要能在手動修改核整天請假或出差；2026-11-15 e2e 抓到新頁漏了）
     const absent = st.people.filter((p) => p.status === 'absent');
-    const absentTxt = '未出勤 ' + absent.length + ' 人（沒打卡、沒排上班；要核整天請假或出差按手動修改）';
-    if (absent.length && slim) foldRow('absent', 'dqAbsentToggle', '未出勤 ' + absent.length + ' 人', st.absentOpen, st.absentOpen ? [h('div', 'dq-sec muted', absentTxt)].concat(absent.map((p) => miniCard(p, '未出勤'))) : []);      // 長說明移到展開後才顯示
-    else if (absent.length) { root.append(h('div', 'dq-sec muted', absentTxt)); absent.forEach((p) => root.append(miniCard(p, '未出勤'))); }
+    if (absent.length) {
+      const sc = sect('dq-sect-abs');
+      const ln = h('div', 'dq-absline');
+      const absOpen = st.detail || st.absentOpen, mob = isMobile();      // 手機（≤860px）預設收起：只有「未出勤 N 人　展開」，姓名與原因點開才有；電腦版一行列姓名與原因
+      ln.append(h('b', null, '未出勤 ' + absent.length + ' 人'));
+      if (!mob || absOpen) ln.append(h('span', 'dq-absnames', absent.map((p) => { const e = empOf(p.key); return p.name + ' ' + (e && e.plan && e.plan.work === false ? '排休' : '沒有班表'); }).join('、')));
+      const tg = foldHead('absent', 'dqAbsentToggle', mob ? (absOpen ? '收起' : '展開') : '補請假或出差', absOpen, 'dq-abstg'); tg.querySelector('span:last-child').remove();
+      if (mob) tg.setAttribute('aria-label', '補請假或出差');
+      if (!st.detail) ln.append(tg);      // 全部展開：改前沒有這顆鈕（內容本來就攤開），不畫按了不會動的鈕
+      sc.append(ln);
+      if (st.detail || st.absentOpen) { sc.append(h('div', 'dq-sec muted', '沒打卡、沒排上班；要核整天請假或出差按手動修改')); absent.forEach((p) => sc.append(miniCard(p, '未出勤'))); }
+      board.append(sc);
+    }
+    if (st.waits !== null && st.date) { const ws = waitSection(); if (ws) board.append(ws); }
+    if (blockedGroups.length) {      // 現在不能核定：收成一列（有人時字用深色提醒），點了展開，展開後內容照現行
+      const nb = blockedGroups.reduce((n, g) => n + g.list.length, 0);
+      const sc = sect('dq-sect-blk');
+      if (st.detail) sc.append(h('div', 'dq-sec muted', '現在不能核定 ' + nb + ' 人'));      // 全部展開：改前這一行是純標題、內容攤開、沒有收合鈕（二修 #3：不畫按了不會動的「收起」）
+      else sc.append(foldHead('block', 'dqBlockToggle', '現在不能核定 ' + nb + ' 人', st.blockOpen, 'dq-foldwarn'));
+      if (st.detail || st.blockOpen) blockedGroups.forEach((g) => { if (g.name) sc.append(h('div', 'dq-grp', g.name)); g.list.forEach((p) => sc.append(cardEl(p))); });
+      board.append(sc);
+    }
+    if (s.readonly.length) { const sc = sect(); sc.append(h('div', 'dq-sec muted', '只能看 ' + s.readonly.length + ' 人（不在你的核定名單）')); s.readonly.forEach((p) => sc.append(miniCard(p, '只能看'))); board.append(sc); }
+    const tail = [];      // 表格後面的說明列（已處理、取消跳過、全部核完、今天的出勤…）
+    const doneBits = s.skipped.map((p) => p.name + ' 先跳過').concat(st.extra);
+    if (doneBits.length) tail.push(h('div', 'dq-done', '已處理：' + doneBits.join('、')));
+    if (s.skipped.length) tail.push(btn('dq-unskip', '取消跳過 ' + s.skipped.length + ' 人，重新顯示', () => { skipDel(s.skipped.map((p) => skipKey(st.date, p.key))); recompute(); render(); }));
+    if (st.manual && st.date && !s.left && !doneBits.length && !s.readonly.length && !s.done.length) tail.push(h('div', 'dq-done', '這天沒有要處理的人'));
     if (!st.date && !st.failed.length && !st.capped) {
       // 月初：上個月的待核定還在讀、讀不到、或讀回來還有——都不能只說「都核定完了」（2026-11-20 驗收）；有人先跳過時照舊那句
       let pk = '', pn = 0;
@@ -1615,27 +1679,27 @@ export function renderQuick(ctx) {
         else if (S.pendPrev) { pn = C.pendGroups(S.pend || [], it => canWriteRow('hours', it.emp_id, it.store)).mine.filter(g => String(g.date).slice(0, 7) === S.pendPrev).length; if (pn) pk = 'has'; }
       }
       const note = C.prevNoteText(pk, pn);
-      if (pk === 'wait' || pk === 'has') root.append(h('div', 'dq-prevnote', note, { role: 'status' }));
-      else { root.append(h('div', 'dq-alldone', Q.allDoneText(st.skipN))); if (pk === 'miss') root.append(h('div', 'dq-prevnote', note, { role: 'status' })); }
-      if (st.todayView) root.append(todaySection());
+      if (pk === 'wait' || pk === 'has') tail.push(h('div', 'dq-prevnote', note, { role: 'status' }));
+      else { tail.push(h('div', 'dq-alldone', Q.allDoneText(st.skipN))); if (pk === 'miss') tail.push(h('div', 'dq-prevnote', note, { role: 'status' })); }
+      if (st.todayView) tail.push(todaySection());
     }
-    if (st.capped) root.append(h('div', 'dq-done', '還有更早的日期沒看完，按上方「前一天」繼續'));
+    if (st.capped) tail.push(h('div', 'dq-done', '還有更早的日期沒看完，按上方「前一天」繼續'));
 
-    // 其他申請：沒有掛在今天卡片上的待審申請
+    // 其他申請：沒有掛在今天卡片上的待審申請（0 筆不畫）
     const onCard = new Set(st.people.filter((p) => ['ok', 'abnormal', 'blocked'].includes(p.status)).map((p) => p.key));
     const others = st.pending.filter((it) => !it.self && !st.handled.has(hid(it)) && !(it.date === st.date && onCard.has(Q.keyOf(it))) && !(it.date < todayNow() && canWriteRow('hours', it.emp_id, it.store)) && Q.reqDecidable(it, canWriteRow));      // 過去日期、可核工時的人：申請要連同工時一起在那天的卡片處理，不能只核准申請
-    if (slim) {
-      foldRow('req', 'dqReqToggle', '其他申請 ' + others.length + ' 筆', st.showReq, st.showReq ? (others.length ? [] : [h('div', 'dq-done', '目前沒有其他待審申請')]).concat(others.map((it) => otherReqEl(it))) : []);
-      const fl = h('div', 'dq-folds');      // 四個收合行：手機一行一個、電腦版排成一列（展開的內容跨整列、放在列下面）
-      ['block', 'absent', 'done', 'req'].forEach((k) => folds.filter((f) => f.key === k).forEach((f) => { const w = h('div', 'dq-fold'); w.append(f.tg); if (f.body.length) { const bd = h('div', 'dq-foldbody'); bd.append(...f.body); w.append(bd); } fl.append(w); }));
-      root.append(fl);
-    } else {
-      const tg = btn('dq-toggle', null, () => { st.showReq = !st.showReq; render(); });
-      tg.append(h('span', null, '其他申請 ' + others.length + ' 筆'), h('span', null, st.showReq ? '收起' : '›'));
-      tg.disabled = false;
-      root.append(tg);
-      if (st.showReq) { if (!others.length) root.append(h('div', 'dq-done', '目前沒有其他待審申請')); others.forEach((it) => root.append(otherReqEl(it))); }
+    if (others.length) {
+      const sc = sect('dq-sect-req');
+      sc.append(foldHead('req', 'dqReqToggle', '其他申請 ' + others.length + ' 筆', st.showReq));      // 詳細模式也看 st.showReq（改前行為：可獨立展開收起）
+      if (st.showReq) others.forEach((it) => sc.append(otherReqEl(it)));
+      board.append(sc);
     }
+    if (board.children.length) {
+      board.prepend(axisEl());
+      root.append(board);      // 表放在提醒列（資料更新時間、額度讀不到、失敗名單…）後面、其他說明前面
+      const lg = legendNowEl(); if (lg) root.append(lg);
+    }
+    root.append(...tail);
 
     const foot = h('div', 'dq-foot');
     // 舊畫面只留系統管理員當緊急備用，到 FULL_UNTIL 為止（2026-11-15 Eason 定 14 天）

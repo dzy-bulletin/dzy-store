@@ -11,19 +11,19 @@ export function renderRoster(ctx) {
   // 非店長／人資／管理員：名冊與 LINE 綁定紀錄照常看，不顯示新增同仁與設離職／恢復
   el.innerHTML = `${dm ? `<div class="card" id="duAdd"><h2>新進同仁報到</h2>
     <div class="row"><a class="btn" id="aeDzy" href="${DZY_ORIGIN}/#/staff" target="_blank" rel="noopener">到管理系統新增（建議）</a></div>
-    <p class="hint">新同仁請在管理系統新增，會同時建好打卡帳號與管理系統帳號，本人當天就能認領。</p>
+    <p class="hint">在管理系統新增，會同時建好打卡與管理系統帳號，本人當天就能認領。</p>
     <details class="fb-box" id="aeFallback"><summary>管理系統連不上時才用（備案）</summary>
     <div class="note warn mt" id="aeWarn">這裡新增只會建打卡帳號；新人要等總部在管理系統建檔後才能認領帳號，請事後通知總部。</div>
     <div class="row mt"><input type="text" id="aeName" class="grow" placeholder="同仁姓名" autocomplete="off" maxlength="20" aria-label="同仁姓名"><button type="button" class="btn" id="aeBtn">建立帳號</button></div>
     <div class="du-msg" id="aeResult" hidden></div></details></div>` : ''}
     <div id="duRosterFail"></div>
     <div class="card" id="rosterCard"><h2>${dm ? '同仁異動' : '員工名冊'}</h2>
-    ${dm ? `<p class="hint">同仁離職就在這裡設為離職，他<b>立刻無法打卡</b>、也不再出現在核定清單；<b>過去的打卡紀錄與已核定的工時都會保留</b>。設錯可以按恢復。</p>
+    ${dm ? `<p class="hint">設為離職後<b>立刻無法打卡</b>、不再出現在核定清單；<b>過去的打卡紀錄與已核定工時都保留</b>，設錯可按恢復。</p>
     <div class="row"><select id="reSelect" class="grow" aria-label="選擇同仁"><option value="">選擇同仁…</option></select><button type="button" class="btn du-danger" id="reBtn" disabled>設為離職</button></div>` : '<p class="hint">新增同仁與設離職／恢復在職，要由店長、人資主管或管理員操作。</p>'}
     <div class="du-msg" id="reResult" hidden></div><div id="reInactive"></div></div>
     ${vo ? '' : `<div id="duLineFail"></div>
     <div class="card" id="lineBindCard"><h2>LINE 綁定紀錄</h2>
-    <p class="hint">同仁第一次用 LINE「鼎兆元打卡」打卡時，要<b>人在店裡</b>並輸入全名才能綁定。下面是最近 30 天的紀錄；<b>不是本人綁的請立刻按「解除」</b>，那位同仁下次打卡要重新輸入全名。</p>
+    <p class="hint">同仁第一次用 LINE「鼎兆元打卡」要<b>人在店裡</b>輸入全名綁定。最近 30 天的紀錄如下；<b>不是本人綁的請立刻按「解除」</b>，該同仁下次打卡要重新輸入全名。</p>
     <div class="du-msg" id="lbResult" hidden></div>
     <div class="row mt"><select id="bcSelect" class="grow" aria-label="選擇要產生綁定碼的同仁"><option value="">選擇同仁…</option></select><button type="button" class="btn" id="bcBtn">產生綁定碼</button></div>
     <p class="hint">綁定碼當天和隔天有效，請當面交給本人。已綁定的同仁不會產生新碼。</p>

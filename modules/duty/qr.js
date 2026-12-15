@@ -25,7 +25,7 @@ export function renderQr(ctx) {
   const box = h('div', 'du-qr-box', '產生中…', { id: 'duQrBox' });
   const count = h('div', 'du-qr-count', '', { id: 'duQrCount' });
   panel.append(h('h3', null, '打卡 QR', { id: 'duQrTitle' }),
-    h('div', 'du-qr-sub', '同仁定位抓不到時給他掃。\n請同仁用 LINE 掃描（LINE 主頁搜尋列旁的掃描圖示，或手機相機），掃完直接按上班／下班。\nQR 每 30 秒換一次，拍照傳出去也很快失效。'),
+    h('div', 'du-qr-sub', '同仁定位抓不到時給他掃：用 LINE 或手機相機掃，直接按上班／下班。QR 每 30 秒換一次，拍照傳出去也很快失效。'),
     box, count);
   el.innerHTML = ''; el.append(panel);
 

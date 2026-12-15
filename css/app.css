@@ -673,6 +673,8 @@ body.embed.embed-only.embed-tabs .embed-who{justify-content:flex-end}
 .dq-tm{display:flex;align-items:center;gap:8px;font-size:calc(14px * var(--fz))}
 .dq-tm span{min-width:5em;font-weight:700}
 .dq-tm input{min-height:44px;font-size:calc(16px * var(--fz))}
+/* 二修 #2：手機 320（嵌入內頁約 256px）手動修改的兩個時間欄只剩約 93px，「02:00 PM」被切成「02:0」。窄寬時縮欄內左右留白與間距（欄寬約 96px、可用字寬約 88px，放得下「02:00 PM」＋時鐘圖示），減號鈕仍 44px、不橫捲 */
+@media (max-width:430px){.dq-tbl .du-prow{gap:4px}.dq-tbl .du-prow input[type=time]{padding-left:4px;padding-right:2px}}
 .dq-acts{display:flex;flex-direction:column;gap:8px}
 .dq-acts.two{flex-direction:row}
 .dq-acts.two>button:first-child{flex:2}.dq-acts.two>button:last-child{flex:1}
@@ -1156,3 +1158,526 @@ body.embed .dq-toggle.dq-donetg{border-color:#a7f3d0}
   .dq-cbot:not(.dq-cbot-open)>.dq-acts{margin-left:auto}
   .dq-cbot>.dq-acts .dq-act{max-width:100%;white-space:normal}
 }
+
+/* ===== 考勤管理重新設計（2026-12-15，原型 考勤管理_改版原型.html；只改外觀與排列）=====
+   範圍：全部限定在考勤模組自己的節點——頁首 .du-hdr（index.js 在每個考勤分頁最上面放的一排）與核定工時表 .dq.dq-tbl（quick.js 根節點）。
+   排班管理、門市營運不會有這兩個 class，共用的既有規則（.card、.btn、.tabs、.embed-who…）一條都沒改。顏色用管理系統的 --dzy-* 變數（沒有時退回營運系統自己的變數），
+   字級一律 calc(px × var(--fz))；列印樣式照舊（不動 @media print）。 */
+.du-hdr,.dq-bodywrap{--dq-b:var(--dzy-brand,var(--red));--dq-bl:var(--dzy-brand-light,#fbe9e6);--dq-ink:var(--dzy-ink,var(--black));--dq-mut:var(--dzy-muted,var(--muted));--dq-line:var(--dzy-line,var(--line));--dq-ok:var(--dzy-ok,var(--ok));--dq-bad:var(--dzy-danger,var(--bad));--dq-wl:var(--dzy-warn-light,#fff4e5);--dq-w:var(--dzy-warn,#8a4f00)}
+.du-hdr{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 14px;color:var(--dq-ink);font-size:calc(15px * var(--fz))}
+body .du-hdr.dq-head.dq-headslim{background:none;color:var(--dq-ink);border:0;border-radius:0;box-shadow:none;padding:0;justify-content:flex-start;gap:8px 14px}
+@media (min-width:861px){body .du-hdr>*,body .du-hdr.dq-head.dq-headslim>*{order:0}body .du-hdr .dq-pend:not(.fold){order:10}body .du-hdr .dq-hmenu{order:11}}
+.du-hdr .du-hsp{flex:1 1 0;min-width:0}
+.du-hdr .du-store1{display:inline-flex;align-items:center;gap:12px;min-height:calc(38px * var(--fz));font-weight:700;margin:0}
+.du-hdr .du-store1sw,.du-hdr .du-guide,.du-hdr .du-ov-back{color:var(--dq-b);font-weight:600;white-space:nowrap;text-decoration:none}
+.du-hdr .du-store-bar{margin:0;flex-wrap:nowrap;gap:8px 12px}
+.du-hdr .du-store-bar .du-store1sw{flex:none;display:inline-flex;align-items:center;min-height:calc(38px * var(--fz))}      /* 外審 N2：選單旁的「換店」連結（只有選單換不到某幾家考勤店的人才有） */
+.du-hdr .du-store-bar select{min-width:calc(190px * var(--fz));min-height:calc(38px * var(--fz));border:1px solid #cfcfd6;border-radius:10px;background:#fff;font-weight:600;padding:0 10px}
+.du-hdr-hints{margin:-6px 0 10px;display:flex;flex-direction:column;gap:2px;color:var(--dq-mut)}      /* 外審 B1：「切換到上次選的門市中…」與「合併顯示 N 家門市 ？」不放進頁首那一排（放不下），放頁首下一列，看得到也點得到 */
+.du-hdr-hints .du-hint{flex-basis:auto;font-size:calc(13px * var(--fz))}
+.du-adminhint{margin:-6px 0 10px;color:var(--dq-mut);font-size:calc(13px * var(--fz))}
+body .du-hdr .dq-nav{flex:0 0 auto;max-width:none;margin:0;gap:6px;align-items:center}
+body .du-hdr .dq-navb{flex:none;min-width:calc(38px * var(--fz));min-height:calc(38px * var(--fz));padding:0 10px;border:1px solid #cfcfd6;border-radius:10px;background:#fff;font-size:calc(18px * var(--fz));line-height:1}
+body .du-hdr .dq-navb.dq-todaygo{font-size:calc(14px * var(--fz));font-weight:600}
+body .du-hdr .dq-navt{display:none}
+body .du-hdr .dq-date{flex:0 0 auto;width:calc(150px * var(--fz));min-height:calc(38px * var(--fz));font-weight:700;font-size:calc(16px * var(--fz));border:1px solid transparent;background:transparent;text-align:center;padding:0 4px}
+body .du-hdr .dq-date:hover,body .du-hdr .dq-date:focus{border-color:#cfcfd6;background:#fff}
+body .du-hdr .dq-title{order:0;flex:none;font-size:calc(14px * var(--fz));font-weight:500;color:var(--dq-mut);white-space:nowrap}
+body .du-hdr .dq-left{order:0;flex:none;color:var(--dq-mut);font-size:calc(14px * var(--fz));font-weight:500;margin:0}
+body .du-hdr .dq-pend{order:0;flex:0 1 auto;min-width:0}
+body .du-hdr .dq-pend:not(.fold){order:10;flex-basis:100%}
+body .du-hdr .dq-pend.fold .du-pa{margin:0;padding:calc(7px * var(--fz)) 14px;border-radius:10px;background:var(--dq-wl);border:0;color:var(--dq-w);font-weight:600}
+body .du-hdr .dq-hmore{order:0;width:auto;min-width:calc(38px * var(--fz));min-height:calc(38px * var(--fz));padding:0 10px;border-radius:10px;border:1px solid #cfcfd6;background:#fff;color:var(--dq-ink)}
+body .du-hdr .dq-hmore[aria-expanded=true]{background:var(--dq-bl);border-color:var(--dq-bl);color:var(--dq-b)}
+body .du-hdr .dq-hmenu{order:11;flex-basis:100%;border-top:1px solid var(--dq-line)}
+.embed-who-duty{position:absolute;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}      /* 外審 N4：不能 display:none（讀屏讀不到姓名・門市）；改成只給讀屏（同 .dq-sr 寫法），畫面沒有任何可見字 */
+body.embed-duty .topbar{padding-top:0;padding-bottom:0;min-height:0}
+
+/* 一張白底表 */
+.dq.dq-tbl{max-width:none;margin:0;display:flex;flex-direction:column;gap:12px}
+.dq.dq-tbl.dq-slim{display:flex;align-items:stretch;grid-template-columns:none}
+.dq-tbl .dq-board{--c1:200px;--c3:92px;--c4:140px;background:#fff;border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.05);overflow:clip}
+.dq-tbl .dq-ax,.dq-tbl .dq-card{display:grid;grid-template-columns:var(--c1) minmax(0,1fr) var(--c3) var(--c4);column-gap:20px;align-items:center;padding:0 20px}
+.dq-tbl .dq-ax{position:sticky;top:0;z-index:3;height:calc(34px * var(--fz));font-size:calc(12.5px * var(--fz));color:var(--dq-mut);background:#fafafb;border-bottom:1px solid var(--dq-line);font-variant-numeric:tabular-nums}
+.dq-tbl .dq-axt{position:relative;height:100%}
+.dq-tbl .dq-axt i{position:absolute;top:50%;font-style:normal;transform:translate(-50%,-50%);white-space:nowrap}
+.dq-tbl .dq-axt i.f{transform:translate(0,-50%)}
+.dq-tbl .dq-axt i.l{transform:translate(-100%,-50%)}
+.dq-tbl .dq-axh{text-align:right}
+.dq-tbl .dq-sectn+.dq-sectn,.dq-tbl .dq-grp+.dq-sectn{border-top:1px solid var(--dq-line)}
+.dq-tbl .dq-sectn{padding-bottom:6px}
+.dq-tbl .dq-sec{margin:0;padding:calc(16px * var(--fz)) 20px calc(6px * var(--fz));font-size:calc(16px * var(--fz));font-weight:700;color:var(--dq-ink)}
+.dq-tbl .dq-sec.muted{font-size:calc(13px * var(--fz));font-weight:500;color:var(--dq-mut);padding:6px 20px}
+.dq-tbl .dq-grp{margin:0;padding:calc(12px * var(--fz)) 20px;font-size:calc(14px * var(--fz));font-weight:700;color:var(--dq-mut);background:#fafafb;border-top:1px solid var(--dq-line);border-bottom:1px solid var(--dq-line)}
+/* 列 */
+.dq-tbl .dq-card{background:none;border:0;border-top:1px solid #eeeef1;border-radius:0;box-shadow:none;min-height:calc(60px * var(--fz));padding-top:10px;padding-bottom:6px;row-gap:2px;position:relative}
+.dq-tbl .dq-sec+.dq-card{border-top:0}
+.dq-tbl .dq-card.blocked{background:none}
+.dq-tbl .dq-card>*{grid-column:2 / -1;min-width:0}
+.dq-tbl .dq-card>.dq-fine,.dq-tbl .dq-card>.dq-sys{grid-column:1 / -1}
+.dq-tbl .dq-ctop{display:contents}
+.dq-tbl .dq-who{grid-column:1;grid-row:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}
+.dq-tbl .dq-name{font-weight:700;font-size:calc(15.5px * var(--fz));line-height:1.3}
+.dq-tbl .dq-plantxt{background:none;font-family:inherit;font-weight:400;font-size:calc(13px * var(--fz));color:var(--dq-mut);padding:0;white-space:normal}
+.dq-tbl .dq-tag{align-self:flex-start;margin-top:2px}
+.dq-tbl .dq-tlw{grid-column:2;grid-row:1}
+.dq-tbl .dq-hrs{grid-column:3;grid-row:1;text-align:right;min-width:0}
+.dq-tbl .dq-hv{font-size:calc(17px * var(--fz));font-weight:700;font-variant-numeric:tabular-nums}
+.dq-tbl .dq-mright{font-size:calc(12.5px * var(--fz));font-weight:400;color:var(--dq-mut);background:none;padding:0;display:block;text-align:right}
+.dq-tbl .dq-fcol{grid-column:4;grid-row:1;display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:2px}
+.dq-tbl .dq-cbot{grid-column:2 / -1;grid-row:2;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:2px 0 8px;min-width:0}
+.dq-tbl .dq-cbot.dq-cbot-open{flex-direction:column;align-items:stretch}
+.dq-tbl .dq-cbot>.dq-cleft{flex:1 1 280px;min-width:0;font-size:calc(14px * var(--fz))}
+.dq-tbl .dq-cbot>.dq-acts{flex:0 0 auto;margin-left:auto;display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-end;gap:8px;max-width:100%}
+.dq-tbl .dq-cbot.dq-cbot-open>.dq-acts{margin-left:0;justify-content:flex-start}
+.dq-tbl .dq-card>.dq-acts{grid-column:2 / -1;display:flex;justify-content:flex-end;gap:8px;padding:2px 0 8px}
+.dq-tbl .dq-chk{color:var(--dq-ok);font-weight:700}
+.dq-tbl .dq-chk.bad{color:var(--dq-bad)}
+.dq-tbl .dq-concl .dq-cnote{font-weight:600}
+.dq-tbl .dq-pendreqs .dq-rq{border:0;background:none;padding:0;box-shadow:none}
+.dq-tbl .dq-pendreqs .dq-rtop b,.dq-tbl .dq-pendreqs .dq-rtop .dq-rd{display:none}
+.dq-tbl .dq-morelist{grid-column:2 / -1;border-top:0;display:flex;flex-direction:row;flex-wrap:wrap;gap:6px 16px;padding:0 0 8px}
+.dq-tbl .dq-morelist .dq-act{min-height:calc(38px * var(--fz));border:1px solid #cfcfd6;border-radius:10px;background:#fff;padding:0 14px;font-weight:600}
+/* 按鈕層級：實心藍只留「一鍵核定」；核准、核定 N 小時＝淡藍底；退回＝白底；手動修改＝文字連結 */
+.dq-tbl .dq-act{min-height:calc(38px * var(--fz));padding:0 16px;border-radius:10px;font-weight:600;white-space:nowrap;border:1px solid #cfcfd6;background:#fff;color:var(--dq-ink);flex:none;width:auto}
+.dq-tbl .dq-act.primary{background:var(--dq-bl);border-color:var(--dq-bl);color:var(--dq-b)}
+.dq-tbl .dq-act.dq-rej{background:#fff;border-color:#cfcfd6;color:var(--dq-ink)}
+.dq-tbl .dq-act.dq-finebtn{background:none;border:0;color:var(--dq-b);padding:0;min-height:calc(34px * var(--fz));white-space:normal;text-align:right}
+.dq-tbl .dq-more{width:auto;min-width:calc(46px * var(--fz));min-height:calc(38px * var(--fz));padding:0 12px;border:1px solid #cfcfd6;border-radius:10px;background:#fff;font-size:calc(15px * var(--fz));font-weight:600}
+.dq-tbl .dq-fcol .dq-more{border:0;background:none;color:var(--dq-mut);min-height:calc(26px * var(--fz));padding:0}
+.dq-tbl .dq-more[aria-expanded=true]{background:var(--dq-bl);border-color:var(--dq-bl);color:var(--dq-b)}
+.dq-tbl .dq-ok-all{background:var(--dq-b);border:1px solid var(--dq-b);color:#fff;min-height:calc(38px * var(--fz));height:auto;min-width:0;padding:0 20px;border-radius:10px;font-weight:700;flex:none}
+.dq-tbl .dq-okbox{border:0;border-radius:0;background:none;box-shadow:none;padding:calc(16px * var(--fz)) 20px calc(4px * var(--fz));display:flex;flex-direction:column;gap:6px}
+.dq-tbl .dq-oktop{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.dq-tbl .dq-oktop b{font-size:calc(16px * var(--fz));color:var(--dq-ink)}
+.dq-tbl .dq-oktop .dq-sub{color:var(--dq-mut);font-size:calc(13px * var(--fz));margin-left:0}
+.dq-tbl .dq-oktop .dq-okopen{margin-left:auto;background:none;border:0;color:var(--dq-b);font-weight:600;min-height:calc(34px * var(--fz));padding:0}
+.dq-tbl .dq-names{font-size:calc(14px * var(--fz))}
+.dq-tbl .dq-warn{align-self:flex-start;font-size:calc(12px * var(--fz))}
+/* 收合列（已核定、現在不能核定、其他申請）、未出勤一行 */
+.dq-tbl .dq-sectn>.dq-toggle{width:100%;margin:0;border:0;border-radius:0;background:none;min-height:calc(46px * var(--fz));padding:calc(10px * var(--fz)) 20px;font-size:calc(16px * var(--fz));color:var(--dq-ink)}
+.dq-tbl .dq-sectn>.dq-toggle span:last-child{color:var(--dq-b);font-size:calc(14px * var(--fz));font-weight:600}
+.dq-tbl .dq-sectn>.dq-foldwarn{color:var(--dq-w)}
+.dq-tbl .dq-absline{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;padding:calc(14px * var(--fz)) 20px}
+.dq-tbl .dq-absline b{font-size:calc(16px * var(--fz))}
+.dq-tbl .dq-absnames{color:var(--dq-mut);font-size:calc(14px * var(--fz))}
+.dq-tbl .dq-absline .dq-abstg{margin:0 0 0 auto;width:auto;min-height:calc(34px * var(--fz));padding:0;background:none;border:0;color:var(--dq-b);font-size:calc(14px * var(--fz));font-weight:600}
+.dq-tbl .dq-donelist{padding:0 20px 6px;font-size:calc(13px * var(--fz));color:var(--dq-mut);background:none;border:0}
+.dq-tbl .dq-waits{padding:0 0 6px}
+/* 時間軸：每列不再各畫框與刻度，格線對齊表頭；時間數字用一般字體的等寬數字 */
+.dq-tbl .tl-track{--tl-mono:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Segoe UI",sans-serif;border:0;background:transparent;border-radius:0}
+.dq-tbl .tl-plab,.dq-tbl .tl-blab,.dq-tbl .tl-ann{font-variant-numeric:tabular-nums}
+.dq-tbl .tl-shared .tl-grid{top:0;bottom:0;background:#eeeef2}
+.dq-tbl .tl-slim .tl-track{height:calc(44px * var(--fz))}
+.dq-tbl .tl-slim .tl-track.tl-two{height:calc(56px * var(--fz))}
+.dq-tbl .tl-slim .tl-plan{top:calc(5px * var(--fz));bottom:calc(2px * var(--fz))}
+.dq-tbl .tl-slim .tl-punch,.dq-tbl .tl-slim .tl-dev,.dq-tbl .tl-slim .tl-track .tl-away{top:calc(10px * var(--fz))}
+.dq-tbl .tl-slim .tl-form{top:calc(7px * var(--fz));bottom:calc(14px * var(--fz))}
+.dq-tbl .tl-slim .tl-dot{top:calc(8px * var(--fz))}
+.dq-tbl .tl-slim .tl-ann{top:calc(0px * var(--fz))}
+/* 顏色說明：表格下方，只列當天有的，另留「全部顏色」 */
+.dq-lgwrap{margin-top:-2px}
+.dq-lgnow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;color:var(--dq-mut);font-size:calc(13px * var(--fz))}
+.dq-lgnow .dq-lgbtn{margin:0;min-height:calc(30px * var(--fz));padding:0;color:var(--dq-b);font-size:calc(13px * var(--fz))}
+.dq-lgwrap .dq-legend{margin-top:8px}
+
+/* 手機（860px 以下）：每個人一張「單一塊」——姓名／班別、時數、手動修改一行，時間軸整列、說明與按鈕在下；表頭刻度不畫、已核定與未出勤預設收起（quick.js） */
+@media (max-width:860px){
+  .du-hdr{gap:8px 10px;margin-bottom:10px}
+  body .du-hdr.dq-head.dq-headslim{gap:8px 10px}
+  .du-hdr .du-hsp{display:none}
+  .du-hdr .du-store-bar,.du-hdr .du-store1{flex:1 1 auto;min-width:0}
+  .du-hdr .du-store-bar select{width:100%;min-width:0;min-height:44px}
+  .du-hdr .du-store-bar .du-store1sw{min-height:44px}
+  body .du-hdr .dq-nav{order:5;flex:1 1 100%;justify-content:center}
+  body .du-hdr .dq-navb{min-width:44px;min-height:44px;flex:none}
+  body .du-hdr .dq-date{flex:1 1 auto;width:auto;max-width:220px;min-height:44px;font-size:calc(18px * var(--fz))}
+  body .du-hdr .dq-title{order:6;flex:1 1 100%;text-align:center}
+  body .du-hdr .dq-left{order:2;margin-left:auto}
+  body .du-hdr .dq-pend{order:7;flex:1 1 100%}
+  body .du-hdr .dq-pend.fold .du-pa{text-align:center;display:block}
+  body .du-hdr .dq-hmore{order:3;min-width:44px;min-height:44px}
+  body .du-hdr .du-guide{order:4;min-height:44px;display:inline-flex;align-items:center}
+  .dq-tbl .dq-board{--c1:auto;--c3:auto;--c4:auto;margin:0}
+  .dq-tbl .dq-ax{display:none}
+  .dq-tbl .dq-card{grid-template-columns:minmax(0,1fr) auto auto;column-gap:12px;padding:12px 16px 6px}
+  .dq-tbl .dq-card>*{grid-column:1 / -1}
+  .dq-tbl .dq-who{grid-column:1;flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
+  .dq-tbl .dq-who .dq-tag{flex-basis:auto}
+  .dq-tbl .dq-hrs{grid-column:2;grid-row:1;white-space:nowrap}
+  .dq-tbl .dq-hv::after{content:" 小時";font-weight:400;font-size:calc(13px * var(--fz));color:var(--dq-mut)}
+  .dq-tbl .dq-fcol{grid-column:3;grid-row:1;flex-direction:row;align-items:center;gap:4px}
+  .dq-tbl .dq-tlw{grid-column:1 / -1;grid-row:2}
+  .dq-tbl .dq-cbot{grid-column:1 / -1;grid-row:3;flex-direction:column;align-items:stretch;gap:8px}
+  .dq-tbl .dq-cbot>.dq-cleft{flex:none}
+  .dq-tbl .dq-cbot>.dq-acts{margin-left:0;justify-content:stretch;flex-wrap:nowrap;width:100%}
+  .dq-tbl .dq-cbot>.dq-acts .dq-act{flex:1 1 auto;min-height:44px;white-space:normal}
+  .dq-tbl .dq-cbot>.dq-acts .dq-act.dq-rej,.dq-tbl .dq-cbot>.dq-acts .dq-more{flex:0 0 auto}
+  .dq-tbl .dq-cbot>.dq-acts .dq-act.dq-rej{padding:0 18px}
+  .dq-tbl .dq-act,.dq-tbl .dq-more,.dq-tbl .dq-act.dq-finebtn,.dq-tbl .dq-morelist .dq-act{min-height:44px}
+  .dq-tbl .dq-act.dq-finebtn{padding:0 4px}
+  .dq-tbl .dq-fcol .dq-more{min-height:44px;min-width:44px}
+  .dq-tbl .dq-morelist{flex-direction:column;align-items:stretch}
+  .dq-tbl .dq-ok-all{min-height:44px;padding:0 18px}
+  .dq-tbl .dq-oktop .dq-okopen{min-height:44px}
+  .dq-tbl .dq-sectn>.dq-toggle{min-height:48px;padding:10px 16px}
+  .dq-tbl .dq-sec{padding-left:16px;padding-right:16px}
+  .dq-tbl .dq-okbox,.dq-tbl .dq-absline,.dq-tbl .dq-donelist,.dq-tbl .dq-grp{padding-left:16px;padding-right:16px}
+  .dq-tbl .dq-oktop{flex-wrap:wrap}
+  .dq-tbl .dq-oktop .dq-sub{flex-basis:100%;order:3}
+  .dq-tbl .dq-oktop .dq-okopen{order:2;margin-left:0}
+  .dq-tbl .dq-ok-all{order:1;margin-left:auto}
+  .dq-tbl .dq-oktop b{order:0}
+  .dq-tbl .dq-absline .dq-abstg{min-height:44px}
+  .dq-tbl .dq-lgnow .dq-lgbtn{min-height:44px;padding:0 8px}
+  body .du-hdr .dq-modeb{min-height:44px}
+}
+/* 861–1250px（含頁面左側選單、嵌入外框後內容窄）：表頭刻度隔一個寫一個，免得數字疊在一起；861–1100px 再把同仁、核定時數、手動修改三欄縮窄，時間軸才有 220px 以上（2026-12-15 e2e 抓到：861 寬時間軸被擠成 0） */
+@media screen and (min-width:861px) and (max-width:1250px){
+  .dq-tbl .dq-axt i:nth-child(even){display:none}
+}
+@media screen and (min-width:861px) and (max-width:1100px){
+  .dq.dq-tbl .dq-board{--c1:124px;--c3:58px;--c4:88px}
+  .dq.dq-tbl .dq-ax,.dq.dq-tbl .dq-card{column-gap:10px;padding-left:12px;padding-right:12px}
+}
+.dq-tbl .dq-okbox{align-items:stretch;text-align:left}
+.dq-tbl .dq-oktop{justify-content:flex-start;width:100%}
+.dq-tbl .dq-oktop .dq-ok-all{margin-left:12px}
+.dq-tbl .dq-tag{border-radius:calc(12px * var(--fz));line-height:1.35}
+.dq-tbl .dq-req-ok{background:var(--dq-bl);border:1px solid var(--dq-bl);color:var(--dq-b);min-height:calc(38px * var(--fz));border-radius:10px;font-weight:600;padding:0 16px;flex:none}
+.dq-tbl .dq-req-no{background:#fff;border:1px solid #cfcfd6;color:var(--dq-ink);min-height:calc(38px * var(--fz));border-radius:10px;font-weight:600;padding:0 16px;flex:none}
+.dq-tbl .dq-rq .dq-acts{display:flex;justify-content:flex-end;gap:8px}
+@media (max-width:860px){.dq-tbl .dq-req-ok,.dq-tbl .dq-req-no{min-height:44px}.dq-tbl .dq-rq .dq-acts{justify-content:stretch}.dq-tbl .dq-rq .dq-req-ok{flex:1}}
+@media (max-width:860px){
+  .dq-tbl .dq-who{display:block}
+  .dq-tbl .dq-who>*{display:inline-block;vertical-align:baseline}
+  .dq-tbl .dq-who .dq-tag{display:block;width:fit-content;margin-top:4px}
+  .dq-tbl .dq-who .dq-plantxt{margin-left:8px}
+}
+@media (max-width:420px){      /* 320 寬（含字體特大）：姓名欄不被時數與手動修改擠成一字一行——時數在右上、手動修改在它下面 */
+  .dq-tbl .dq-card{grid-template-columns:minmax(0,1fr) auto}
+  .dq-tbl .dq-who{grid-column:1;grid-row:1 / span 2}
+  .dq-tbl .dq-hrs{grid-column:2;grid-row:1}
+  .dq-tbl .dq-fcol{grid-column:2;grid-row:2;justify-content:flex-end}
+  .dq-tbl .dq-tlw{grid-row:3}
+  .dq-tbl .dq-cbot{grid-row:4}
+  .dq-tbl .dq-who .dq-tag{white-space:normal}
+}
+@media (max-width:860px){.dq-tbl .dq-who .dq-tag{max-width:100%}}      /* 標籤不被舊的 45% 上限擠成兩行（320＋字體特大「少下班卡」斷行） */
+
+/* ===== 階段 A 收尾（2026-12-15）：檢查中灰組、等同仁補單、其他申請、別家店打卡、今天的出勤、已核定列的窄欄 ===== */
+@media (min-width:861px){.dq-tbl .dq-board{--c3:112px;--c4:156px}}
+.dq-tbl .dq-mright{white-space:nowrap}
+.dq-tbl .dq-act.dq-finebtn{text-wrap:balance}
+/* 檢查中（灰組）：同一張表裡的一組，標題＋姓名一行，一鍵核定與展開在右 */
+.dq-tbl .dq-ckbox{border:0;border-radius:0;background:#f7f7f8;padding:calc(14px * var(--fz)) 20px;gap:6px 12px;flex-direction:row;flex-wrap:wrap;align-items:center}
+.dq-tbl .dq-ckbox .dq-cktop{flex:1 1 100%;justify-content:flex-start;gap:4px 12px}
+.dq-tbl .dq-ckbox .dq-cktop b{font-size:calc(16px * var(--fz));color:var(--dq-mut)}
+.dq-tbl .dq-ckbox .dq-cktop .dq-sub{color:var(--dq-mut);font-size:calc(13px * var(--fz));flex-basis:auto}
+.dq-tbl .dq-ckbox .dq-names{flex:1 1 100%;color:var(--dq-mut)}
+.dq-tbl .dq-ckall{height:auto;min-height:calc(38px * var(--fz));padding:0 20px;border-radius:10px;font-size:calc(15px * var(--fz));font-weight:700;background:var(--dq-b);border:1px solid var(--dq-b);flex:none}
+.dq-tbl .dq-ckall:disabled{background:#d9d9de;border-color:#d9d9de}
+.dq-tbl .dq-ckbox .dq-okopen{background:none;border:0;color:var(--dq-b);font-weight:600;min-height:calc(34px * var(--fz));padding:0;margin-left:auto}
+.dq-tbl .dq-ckcard{background:none}
+.dq-tbl .dq-ckfail,.dq-tbl .dq-fails,.dq-tbl .dq-toast{border-radius:10px}
+/* 等同仁補單：表裡的列（姓名＋事由｜日期與狀態｜看那天、不等了） */
+.dq-tbl .dq-waits{display:block;padding:0 0 6px}
+.dq-tbl .dq-wait{background:none;border:0;border-top:1px solid #eeeef1;border-left:0;border-radius:0;padding:12px 20px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;align-items:center}
+.dq-tbl .dq-wait>*{grid-column:1}
+.dq-tbl .dq-wait .dq-wtop{gap:4px 12px}
+.dq-tbl .dq-wait .dq-acts{grid-column:2;grid-row:1 / span 3;display:flex;flex-direction:row;gap:8px;justify-content:flex-end}
+.dq-tbl .dq-wait .dq-acts .dq-act{min-height:calc(38px * var(--fz))}
+.dq-tbl .dq-wait .dq-rd{color:var(--dq-mut);font-size:calc(13px * var(--fz))}
+.dq-tbl .dq-wtag{color:var(--dq-w);background:var(--dq-wl);border-radius:10px;padding:1px 8px}
+.dq-tbl .dq-wtag.ok{color:var(--dq-ok);background:#e3f2e9}
+/* 其他申請：每一筆是表裡的一列（同仁・單別・日期｜說明｜核准、退回） */
+.dq-tbl .dq-sect-req .dq-rq{background:none;border:0;border-top:1px solid #eeeef1;border-radius:0;padding:12px 20px;display:grid;grid-template-columns:var(--c1,200px) minmax(0,1fr) auto;gap:4px 20px;align-items:center}
+.dq-tbl .dq-sect-req .dq-rq>*{grid-column:2 / -1}
+.dq-tbl .dq-sect-req .dq-rq>.dq-rtop{grid-column:1;grid-row:1}
+.dq-tbl .dq-sect-req .dq-rq>.dq-rs{grid-column:2;grid-row:1}
+.dq-tbl .dq-sect-req .dq-rq>.dq-acts{grid-column:3;grid-row:1;display:flex;flex-direction:row;justify-content:flex-end;gap:8px}
+.dq-tbl .dq-sect-req .dq-rtop{flex-direction:column;align-items:flex-start;gap:2px}
+.dq-tbl .dq-rk{color:var(--dq-b)}
+.dq-tbl .dq-rd{color:var(--dq-mut)}
+/* 別家店打卡的捷徑卡（只在單一門市、有人在別家打卡時）：一條橫列，說明在左、前往在右 */
+.dq-tbl .du-else{margin:0;display:flex;flex-direction:column;gap:8px}
+.dq-tbl .du-else-card{background:#fff;border:1px dashed #cfcfd6;border-radius:12px;padding:10px 20px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px}
+.dq-tbl .du-else-card .du-name{font-weight:700;font-size:calc(15.5px * var(--fz))}
+.dq-tbl .du-else-card .du-else-hint{margin:0;flex:1 1 0;min-width:180px;color:var(--dq-mut)}
+.dq-tbl .du-else-card .du-fail-msg:empty{display:none}
+.dq-tbl .du-else-card .btn{min-height:calc(38px * var(--fz));border-radius:10px;padding:0 16px;font-weight:600;background:var(--dq-bl);border:1px solid var(--dq-bl);color:var(--dq-b)}
+/* 今天的出勤（只看）：自己一張白底表，列的欄位同上 */
+.dq-tbl .dq-today{background:#fff;border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.05);overflow:clip;padding-bottom:6px}
+.dq-tbl .dq-today>.dq-todayh .dq-sec{font-size:calc(15px * var(--fz))}
+.dq-tbl .dq-today>.dq-done{padding:8px 20px;background:none;border:0;color:var(--dq-mut);font-size:calc(14px * var(--fz))}
+.dq-tbl .dq-today{--c1:200px;--c3:112px;--c4:156px}
+.dq-tbl .dq-today .dq-card{display:grid;grid-template-columns:var(--c1) minmax(0,1fr) var(--c3) var(--c4);column-gap:20px;padding:10px 20px 6px;min-height:0}
+.dq-tbl .dq-today .dq-card>*{grid-column:1 / -1}
+.dq-tbl .dq-today .dq-who{grid-column:1;grid-row:1}
+.dq-tbl .dq-today .dq-tlw{grid-column:2;grid-row:1}
+.dq-tbl .dq-today .dq-ax{margin-top:6px}
+.dq-tbl .dq-today .dq-ctop>.dq-mright{grid-column:3;grid-row:1;text-align:right;align-self:center;white-space:nowrap}
+@media (max-width:860px){
+  .dq-tbl .dq-wait{grid-template-columns:minmax(0,1fr);padding:12px 16px}
+  .dq-tbl .dq-wait .dq-acts{grid-column:1;grid-row:auto}
+  .dq-tbl .dq-wait .dq-acts .dq-act{flex:1;min-height:44px}
+  .dq-tbl .dq-sect-req .dq-rq{grid-template-columns:minmax(0,1fr);padding:12px 16px}
+  .dq-tbl .dq-sect-req .dq-rq>*,.dq-tbl .dq-sect-req .dq-rq>.dq-rtop,.dq-tbl .dq-sect-req .dq-rq>.dq-rs,.dq-tbl .dq-sect-req .dq-rq>.dq-acts{grid-column:1;grid-row:auto}
+  .dq-tbl .dq-sect-req .dq-rtop{flex-direction:row;align-items:baseline;gap:4px 10px}
+  .dq-tbl .dq-sect-req .dq-rq>.dq-acts{justify-content:stretch}
+  .dq-tbl .dq-ckbox{padding:12px 16px}
+  .dq-tbl .dq-ckall{min-height:44px}
+  .dq-tbl .du-else-card{padding:10px 16px}
+  .dq-tbl .du-else-card .btn{min-height:44px}
+  .dq-tbl .dq-today .dq-card{grid-template-columns:minmax(0,1fr) auto;padding:12px 16px 6px}
+  .dq-tbl .dq-today .dq-who{grid-column:1;grid-row:1}
+  .dq-tbl .dq-today .dq-ctop>.dq-mright{grid-column:2;grid-row:1}
+  .dq-tbl .dq-today .dq-tlw{grid-column:1 / -1;grid-row:2}
+}
+
+/* ===== 階段 B：申請審核（2026-12-15）電腦版一張表：勾選｜同仁｜單別｜日期時段｜原因｜和打卡比對｜退回、核准；批次核准在右上；打卡紀錄與試算明細收進該列「明細」展開。
+   範圍限定 .du-rqtbl（request.js 的清單根節點）；核定工時卡片裡單張審核（.du-inreq）與其他頁都不受影響 ===== */
+.du-rqtbl{--rq-cols:24px minmax(72px,130px) calc(58px * var(--fz)) minmax(130px,1.1fr) minmax(84px,1fr) minmax(120px,1.2fr) max-content;--dq-b:var(--dzy-brand,var(--red));--dq-bl:var(--dzy-brand-light,#fbe9e6);--dq-ink:var(--dzy-ink,var(--black));--dq-mut:var(--dzy-muted,var(--muted));--dq-ok:var(--dzy-ok,var(--ok));--dq-bad:var(--dzy-danger,var(--bad));
+  display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;background:#fff;border:0;border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.05);padding:0;overflow:clip;color:var(--dq-ink)}
+.du-rqtbl>*{grid-column:1 / -1;min-width:0}
+.du-rqtbl>.du-rq-title{grid-column:1;grid-row:1;margin:0;padding:calc(16px * var(--fz)) 20px calc(10px * var(--fz));font-size:calc(17px * var(--fz));font-weight:700}
+.du-rqtbl>.du-rq-ronote{grid-column:1;grid-row:2;margin:0;padding:0 20px 8px;color:var(--dq-mut)}
+.du-rqtbl>.du-rq-batchwrap{grid-column:2;grid-row:1 / span 2;align-self:start;padding:calc(10px * var(--fz)) 20px 0;display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:min(520px,60vw)}
+.du-rqtbl .du-rq-batch{background:none;padding:0;margin:0}
+.du-rqtbl .du-rq-batchgo{min-height:calc(38px * var(--fz));border-radius:10px;padding:0 18px;font-weight:600;background:var(--dq-bl);border:1px solid var(--dq-bl);color:var(--dq-b);width:auto;flex:none}
+.du-rqtbl .du-rq-batchgo:disabled{opacity:.55}
+.du-rqtbl .du-rq-batchwrap .du-rq-sum,.du-rqtbl .du-rq-batchwrap .du-rq-msg{text-align:left;max-width:100%}
+.du-rq-th,.du-rqtbl .du-rq,.du-rqtbl .du-rq-grp .du-rq{display:grid;grid-template-columns:var(--rq-cols);column-gap:16px;align-items:center}
+.du-rq-th{padding:0 20px;height:calc(36px * var(--fz));background:#fafafb;border-top:1px solid #eeeef1;border-bottom:1px solid #eeeef1;font-size:calc(12.5px * var(--fz));color:var(--dq-mut);font-weight:500}
+.du-rq-th label{min-height:0;display:flex;align-items:center;font-size:0;gap:0}
+.du-rq-th .du-rq-all{width:20px;height:20px}
+.du-rqtbl .du-rq{border-top:1px solid #eeeef1;padding:12px 20px 10px;row-gap:6px}
+.du-rqtbl>.du-rq:first-of-type{border-top:0}
+.du-rqtbl .du-rq>*{grid-column:2 / -1;min-width:0}
+.du-rqtbl .du-rq-l1{display:contents}
+.du-rqtbl .du-rq-pick{grid-column:1;grid-row:1;width:20px;height:20px}
+.du-rqtbl .du-rq-who{grid-column:2;grid-row:1;display:flex;flex-direction:column;align-items:flex-start;gap:3px;font-size:calc(15.5px * var(--fz))}
+.du-rqtbl .du-rq-who .du-where,.du-rqtbl .du-rq-who .du-support{font-size:calc(11.5px * var(--fz))}
+.du-rqtbl .du-rq-l1>.du-rq-kind{grid-column:3;grid-row:1;justify-self:start;background:none;padding:0;border-radius:0;font-size:calc(14px * var(--fz));font-weight:500;color:var(--dq-ink)}
+.du-rqtbl .du-rq-kind.upper{background:#efe9fa;color:#5a3d9a;padding:2px 9px;border-radius:20px;font-size:calc(12px * var(--fz))}
+.du-rqtbl .du-rq-l1>.du-rq-date{display:none}
+.du-rqtbl .du-rq-in-grp .du-rq-l1>.du-rq-date{display:block;grid-column:4;grid-row:1;color:var(--dq-ink);font-size:calc(14px * var(--fz))}
+.du-rqtbl .du-rq>.du-rq-l2{grid-column:4 / 6;grid-row:1;display:grid;grid-template-columns:subgrid;column-gap:16px;margin:0;color:var(--dq-ink);font-size:calc(14px * var(--fz));line-height:1.5}
+.du-rqtbl .du-rq>.du-rq-l2[hidden]{display:none}
+.du-rqtbl .du-rq-l2>span{white-space:pre-line;min-width:0}
+.du-rqtbl .du-rq-l2 .du-nl{display:none}      /* 補休說明（「\n本月補休明細…」「\n補休：計時同仁沒有補休」）的換行要留著，跟改版前一樣（舊的 .du-rq-l2 是 pre-line，表格版誤寫成 normal 變成同一行空白） */
+.du-rqtbl .du-rq-l2 .du-rq-sm{grid-column:1;grid-row:1;font-variant-numeric:tabular-nums}
+.du-rqtbl .du-rq-l2 .du-rq-rs{grid-column:2;grid-row:1 / span 2}
+.du-rqtbl .du-rq-l2 .du-rq-sd{grid-column:1;grid-row:2;color:var(--dq-mut);font-size:calc(12.5px * var(--fz))}
+.du-rqtbl .du-rq-l2 .du-rq-sm:only-child{grid-column:1 / -1}
+.du-rqtbl .du-rq.done>.du-rq-l2{grid-column:2 / -1;display:block;white-space:pre-line}
+.du-rqtbl .du-rq-cmp{grid-column:6;grid-row:1;display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
+.du-rqtbl .du-rq-cmp .du-rq-ottag{margin:0;font-size:calc(13px * var(--fz));font-weight:700;padding:1px 8px}
+.du-rqtbl .du-rq-evid{background:none;padding:0;margin:0;font-size:calc(13px * var(--fz));color:var(--dq-mut);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:pre-line}
+.du-rqtbl .du-rq.open .du-rq-evid{-webkit-line-clamp:unset;display:block;overflow:visible}
+.du-rqtbl .du-rq-grp:not(.done) .du-rq-evid.du-rq-grp-ev:not([hidden]){display:block;-webkit-line-clamp:unset;overflow:visible}      /* 外審 B2：成組申請的打卡紀錄掛在組框上、沒有「明細」可展開，不截斷（與改前一致） */
+.du-rqtbl .du-rq-tg{font:inherit;font-size:calc(13px * var(--fz));color:var(--dq-b);background:none;border:0;padding:0;min-height:calc(24px * var(--fz));font-weight:600;cursor:pointer}
+.du-rqtbl .du-rq-ot-d{display:none}
+.du-rqtbl .du-rq.open .du-rq-ot-d{display:block}
+.du-rqtbl .du-rq-in-grp .du-rq-ot-d:not([hidden]){display:block}      /* 同一次送出的組：列上沒有「明細」鈕（組框自己列一次打卡紀錄），出勤試算框那一列（其餘列本來就 hidden）直接攤開，不然組裡的試算看不到 */
+.du-rqtbl .du-rq>.du-rq-acts{grid-column:7;grid-row:1;display:flex;flex-direction:row;flex-wrap:nowrap;justify-content:flex-end;align-items:center;gap:8px}
+.du-rqtbl .du-rq-acts .btn{flex:none;min-width:0;min-height:calc(38px * var(--fz));border-radius:10px;padding:0 16px;font-weight:600}
+.du-rqtbl .du-rq-acts .du-rq-no{order:1;background:#fff;border:1px solid #cfcfd6;color:var(--dq-ink)}
+.du-rqtbl .du-rq-acts .du-rq-ok{order:2;background:var(--dq-bl);border:1px solid var(--dq-bl);color:var(--dq-b)}
+.du-rqtbl .du-rq-acts .du-rq-att{order:0}
+.du-rqtbl .du-rq-acts .du-rq-upper,.du-rqtbl .du-rq-acts .du-ro{order:0;white-space:nowrap}
+.du-rqtbl .du-rq-warn{margin:0;border-radius:10px}
+.du-rqtbl .du-rq-reason{grid-column:2 / -1;margin:0}
+.du-rqtbl .du-rq-msg{margin:0}
+.du-rqtbl .du-rq-img,.du-rqtbl .du-rq-file{grid-column:2 / -1}
+/* 同一次送出的兩（多）段：框留著，裡面每段是一列、同一組欄位 */
+.du-rqtbl .du-rq-grp{display:block;border:0;border-top:1px solid #eeeef1;border-left:4px solid #e6c36a;border-radius:0;margin:0;padding:8px 20px 12px;background:#fffaf0}
+.du-rqtbl .du-rq-grp .du-rq{border-top:1px dashed #e6d3a8;padding:10px 0 8px}
+.du-rqtbl .du-rq-grp .du-rq:first-child{border-top:0}
+.du-rqtbl .du-rq-grp .du-rq-gbtn{width:auto;min-height:calc(38px * var(--fz));border-radius:10px;padding:0 16px;font-weight:600;background:var(--dq-bl);border:1px solid var(--dq-bl);color:var(--dq-b)}
+.du-rqtbl .du-rq-grp .du-rq-grp-ev,.du-rqtbl .du-rq-grp .du-rq-grp-info{margin-left:calc(28px + 16px)}
+.du-rqtbl .du-rq-grp .du-rq-in-grp>.du-rq-pick{align-self:center}
+/* 申請審核表要的最小寬度約 760px，改版後（2026-12-15 嵌入 1068 寬修正）依「實際放得下多寬」分開轉一塊一筆：
+   ・一般頁（左邊有營運系統自己的選單，內容寬＝視窗寬－約 312px）：視窗 1085 以下轉（1100 寬時內容 788）；1280 寬內容 968，是表格、右緣不被切。
+   ・嵌入管理系統（內容寬＝視窗寬－約 60px）：視窗 900 以下轉（約 840 內容）；管理系統內 1384 寬瀏覽器＝1068 寬嵌入區，是完整表格。
+   ・手機（≤860）兩者都在上面的範圍內，照舊一塊一筆。 */
+@media (max-width:1085px){
+  body:not(.embed) .du-rqtbl{display:block}
+  body:not(.embed) .du-rqtbl>.du-rq-title{padding:14px 16px 6px}
+  body:not(.embed) .du-rqtbl>.du-rq-ronote{padding:0 16px 8px}
+  body:not(.embed) .du-rqtbl>.du-rq-batchwrap{max-width:none;padding:6px 16px 10px;align-items:stretch}
+  body:not(.embed) .du-rqtbl .du-rq-batchgo{width:100%;min-height:44px}
+  body:not(.embed) .du-rq-th{display:flex;height:auto;padding:0 16px}      /* 一塊一筆時表頭只留「全選」（原本整排隱藏＝手機沒有全選可按） */
+  body:not(.embed) .du-rq-th>span{display:none}
+  body:not(.embed) .du-rq-th label{font-size:calc(14px * var(--fz));gap:10px;min-height:44px;color:var(--dq-ink)}
+  body:not(.embed) .du-rqtbl .du-rq,body:not(.embed) .du-rqtbl .du-rq-grp .du-rq{grid-template-columns:28px minmax(0,1fr) auto;padding:12px 16px;column-gap:10px;align-items:start}
+  body:not(.embed) .du-rqtbl .du-rq>*{grid-column:1 / -1}
+  body:not(.embed) .du-rqtbl .du-rq-pick{grid-column:1;grid-row:1;align-self:center}
+  body:not(.embed) .du-rqtbl .du-rq-who{grid-column:2;grid-row:1;flex-direction:row;flex-wrap:wrap;align-items:baseline}
+  body:not(.embed) .du-rqtbl .du-rq-l1>.du-rq-kind{grid-column:3;grid-row:1;align-self:center}
+  body:not(.embed) .du-rqtbl .du-rq-in-grp .du-rq-l1>.du-rq-date{grid-column:1 / -1;grid-row:2}
+  body:not(.embed) .du-rqtbl .du-rq>.du-rq-l2{grid-column:1 / -1;grid-row:2;display:block}
+  body:not(.embed) .du-rqtbl .du-rq-l2>span{display:block}
+  body:not(.embed) .du-rqtbl .du-rq-cmp{grid-column:1 / -1;grid-row:3}
+  body:not(.embed) .du-rqtbl .du-rq>.du-rq-acts{grid-column:1 / -1;grid-row:4;justify-content:stretch}
+  body:not(.embed) .du-rqtbl .du-rq-acts .btn{flex:1 1 0;min-height:44px}
+  body:not(.embed) .du-rqtbl .du-rq-tg{min-height:44px;min-width:44px}
+  body:not(.embed) .du-rqtbl .du-rq-grp{padding:8px 16px 12px}
+  body:not(.embed) .du-rqtbl .du-rq-grp .du-rq-grp-ev,body:not(.embed) .du-rqtbl .du-rq-grp .du-rq-grp-info{margin-left:0}
+  body:not(.embed) .du-rqtbl .du-rq-grp .du-rq-gbtn{width:100%;min-height:44px}
+}
+@media (max-width:900px){
+  body.embed .du-rqtbl{display:block}
+  body.embed .du-rqtbl>.du-rq-title{padding:14px 16px 6px}
+  body.embed .du-rqtbl>.du-rq-ronote{padding:0 16px 8px}
+  body.embed .du-rqtbl>.du-rq-batchwrap{max-width:none;padding:6px 16px 10px;align-items:stretch}
+  body.embed .du-rqtbl .du-rq-batchgo{width:100%;min-height:44px}
+  body.embed .du-rq-th{display:flex;height:auto;padding:0 16px}      /* 一塊一筆時表頭只留「全選」（原本整排隱藏＝手機沒有全選可按） */
+  body.embed .du-rq-th>span{display:none}
+  body.embed .du-rq-th label{font-size:calc(14px * var(--fz));gap:10px;min-height:44px;color:var(--dq-ink)}
+  body.embed .du-rqtbl .du-rq,body.embed .du-rqtbl .du-rq-grp .du-rq{grid-template-columns:28px minmax(0,1fr) auto;padding:12px 16px;column-gap:10px;align-items:start}
+  body.embed .du-rqtbl .du-rq>*{grid-column:1 / -1}
+  body.embed .du-rqtbl .du-rq-pick{grid-column:1;grid-row:1;align-self:center}
+  body.embed .du-rqtbl .du-rq-who{grid-column:2;grid-row:1;flex-direction:row;flex-wrap:wrap;align-items:baseline}
+  body.embed .du-rqtbl .du-rq-l1>.du-rq-kind{grid-column:3;grid-row:1;align-self:center}
+  body.embed .du-rqtbl .du-rq-in-grp .du-rq-l1>.du-rq-date{grid-column:1 / -1;grid-row:2}
+  body.embed .du-rqtbl .du-rq>.du-rq-l2{grid-column:1 / -1;grid-row:2;display:block}
+  body.embed .du-rqtbl .du-rq-l2>span{display:block}
+  body.embed .du-rqtbl .du-rq-cmp{grid-column:1 / -1;grid-row:3}
+  body.embed .du-rqtbl .du-rq>.du-rq-acts{grid-column:1 / -1;grid-row:4;justify-content:stretch}
+  body.embed .du-rqtbl .du-rq-acts .btn{flex:1 1 0;min-height:44px}
+  body.embed .du-rqtbl .du-rq-tg{min-height:44px;min-width:44px}
+  body.embed .du-rqtbl .du-rq-grp{padding:8px 16px 12px}
+  body.embed .du-rqtbl .du-rq-grp .du-rq-grp-ev,body.embed .du-rqtbl .du-rq-grp .du-rq-grp-info{margin-left:0}
+  body.embed .du-rqtbl .du-rq-grp .du-rq-gbtn{width:100%;min-height:44px}
+}
+
+.du-rq-mine{background:#fff;border:0;border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.05);padding:calc(14px * var(--fz)) 20px}
+.du-rq-mine .du-rq-acts-self{justify-content:flex-start}
+.du-rq-mine .du-rq-acts-self .btn{flex:none;min-height:calc(38px * var(--fz));border-radius:10px;padding:0 16px}
+.du-rq-mine .du-rq-acts-self .du-rq-no{order:1}
+.du-rq-mine .du-rq-acts-self .du-rq-ok{order:2}
+.du-rqtbl .du-rq-in-grp .du-rq-tg{display:none}
+.du-rqtbl .du-rq-grp{--rq-cols:24px minmax(72px,176px) calc(58px * var(--fz)) minmax(130px,1.1fr) minmax(84px,1fr) minmax(120px,1.2fr) max-content}      /* 二修 #1：成組申請每段列的第 2 欄是「第 N 段 11:00–14:00」（比一般同仁名字長），欄寬上限放到 176px，不再壓到後面的「加班」（改前 0 相交）；放不下時（欄位被擠到最小）在空白處換行，也不重疊 */
+.du-rqtbl .du-rq-in-grp .du-rq-name{white-space:normal;overflow-wrap:anywhere}      /* 二修 #1：「第 N 段 11:00–14:00」放不下欄寬時在空白處換行，不再壓到後面的「加班」（改前 0 相交） */
+
+/* ===== 階段 B：其他分頁（申請單總表、核定紀錄、打卡 QR、裝置核准、員工名冊、公告）套同一套表格與按鈕層級（2026-12-15）。全部限定在 .dq-bodywrap（考勤模組根節點）、只改畫面（@media screen），列印不動 ===== */
+@media screen{
+  .dq-bodywrap .card,.dq-bodywrap .sm-bar{background:#fff;border:0;border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+  .dq-bodywrap .btn:not(.ghost):not(.du-danger):not(.sm-checkbtn){background:var(--dq-bl);border:1px solid var(--dq-bl);color:var(--dq-b);border-radius:10px;font-weight:600}
+  .dq-bodywrap .btn.ghost{background:#fff;border:1px solid #cfcfd6;color:var(--dq-ink);border-radius:10px;font-weight:600}
+  .dq-bodywrap .btn:disabled{opacity:.55}
+  /* 設為離職：紅字白底，仍然要確認（按了還是會跳確認，程式沒動） */
+  .dq-bodywrap #reBtn,.dq-bodywrap .btn.du-danger{background:#fff;border:1px solid var(--dq-bad);color:var(--dq-bad);border-radius:10px;font-weight:600}
+  /* 申請單總表：篩選收成一排、四張彩色頂線的統計卡改成一行數字 */
+  .dq-bodywrap .sm-filters{flex-wrap:nowrap;gap:10px 12px;align-items:flex-end;overflow-x:auto}
+  .dq-bodywrap .sm-f input[type=search]{min-width:11em}
+  .dq-bodywrap .sm-f select,.dq-bodywrap .sm-f input{min-height:calc(38px * var(--fz));border:1px solid #cfcfd6;border-radius:10px}
+  .dq-bodywrap .sm-tots{display:flex;flex-wrap:wrap;gap:6px 28px;margin:0 0 12px;padding:10px 4px}
+  .dq-bodywrap .sm-tot{background:none;border:0;border-radius:0;padding:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
+  .dq-bodywrap .sm-tot-n{font-size:calc(18px * var(--fz))}
+  .dq-bodywrap .sm-tot-l{color:var(--dq-mut)}
+  .dq-bodywrap .sm-tblwrap{border:0;border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+  .dq-bodywrap .sm-tbl th{background:#fafafb;color:var(--dq-mut);font-weight:500}
+  .dq-bodywrap .sm-checkbtn{border-radius:10px;border-color:#cfcfd6}
+  /* 表格細部（申請單總表、核定紀錄、補休明細）：表頭小灰字、列線淡、數字等寬、時間與動作不折行、看歷史／作廢縮小 */
+  .dq-bodywrap .sm-tbl th,.dq-bodywrap .sm-comp-tb th{font-size:calc(12px * var(--fz-tbl,var(--fz)));letter-spacing:.02em;border-bottom:1px solid #e9e9ee}
+  .dq-bodywrap .sm-tbl td,.dq-bodywrap .sm-comp-tb td{border-bottom:1px solid #f0f0f3;font-variant-numeric:tabular-nums}
+  .dq-bodywrap .sm-tbl tbody tr:last-child td,.dq-bodywrap .sm-comp-tb tbody tr:last-child td{border-bottom:0}
+  .dq-bodywrap .sm-tbl tbody tr:hover td{background:#fafafc}
+  .dq-bodywrap .al-row td:first-child,.dq-bodywrap .al-row td:nth-child(3){white-space:nowrap}
+  .dq-bodywrap .al-row .btn.al-hist,.dq-bodywrap .sm-tbl .sm-void{min-height:calc(30px * var(--fz));padding:2px 10px;font-size:calc(12.5px * var(--fz))}
+  .dq-bodywrap .sm-comp-tb th{background:#fafafb;border-bottom:1px solid #e9e9ee}
+  .dq-bodywrap .sm-comp-tb tr.neg td:first-child{box-shadow:inset 3px 0 0 var(--dq-bad);border-left:0}
+  .dq-bodywrap .sm-top{margin-bottom:12px}
+  /* 補休明細的長說明：畫面上收成一行（文字一字沒改，列印與 Excel 照舊），點「看完整說明」才展開 */
+  .dq-bodywrap .sm-comp-notebox{display:flex;gap:10px;align-items:baseline;margin-bottom:8px}
+  .dq-bodywrap .sm-comp-note{flex:1;min-width:0;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .dq-bodywrap .sm-comp-note.open{white-space:normal;overflow:visible}
+  .dq-bodywrap .sm-comp-notebox .sm-comp-more{flex:none;border:0;background:none;color:var(--dq-b);font:inherit;font-weight:600;cursor:pointer;padding:6px 0;min-height:calc(32px * var(--fz))}
+  .dq-bodywrap .sm-comp-notebox:has(.open){flex-direction:column;align-items:flex-start;gap:2px}
+  /* 打卡 QR、裝置核准、公告、員工名冊：說明縮成單行小字，卡片內距收緊 */
+  .dq-bodywrap .du-qr-page{border:0;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+  .dq-bodywrap .du-qr-sub{white-space:normal;text-align:center;line-height:1.5}
+  .dq-bodywrap .du-dev{background:#fff;border:0;border-left:4px solid var(--dq-warn,#e0a020);box-shadow:0 1px 2px rgba(0,0,0,.05);border-radius:14px}
+  .dq-bodywrap .du-dev .row .btn{flex:none;min-width:calc(96px * var(--fz))}
+  .dq-bodywrap .card .hint{margin-top:2px}
+  .dq-bodywrap .du-item{border-top:1px solid #f0f0f3}
+  .dq-bodywrap .du-item .btn.sm{min-height:calc(32px * var(--fz))}
+}
+@media screen and (max-width:860px){
+  .dq-bodywrap .sm-filters{flex-wrap:wrap;overflow-x:visible}
+  .dq-bodywrap .sm-tots{gap:6px 18px}
+  .dq-bodywrap .btn{min-height:44px}
+  /* 補休明細（手機）：數字與單位不拆開，只在空白處斷行 */
+  .dq-bodywrap .sm-comp-tb td{word-break:keep-all;overflow-wrap:normal}
+  .dq-bodywrap .sm-comp-notebox{gap:6px}
+  /* 核定紀錄（手機）：一筆一塊、欄名在左、沒有內容的「看歷史」格不佔位 */
+  .dq-bodywrap .sm-tbl{min-width:0 !important}
+  .dq-bodywrap .al-row td:not([data-l])::before{content:none}
+  .dq-bodywrap .al-row td.al-c-act:empty{display:none}
+  .dq-bodywrap .al-row td:first-child,.dq-bodywrap .al-row td:nth-child(3){white-space:normal}
+  .dq-bodywrap .al-detail td{display:block}
+}
+
+/* ===== 嵌入區 1068 寬（＝管理系統裡瀏覽器 1384 寬）是電腦版的主要尺寸（2026-12-15 工程師 G）=====
+   管理系統左側選單佔約 316px，嵌入框在 1384 寬的瀏覽器只有約 1068 寬；舊規則把 861–1100 當窄版把同仁欄擠到 124px、標籤被 45% 上限壓成 1–2 個字寬。
+   改法：嵌入（body.embed）的欄寬依字體倍率放大（--fz），標籤與班表時段不再被壓；頁首用兩行小字把「昨天…」與「還剩 N 人」疊在一起，一排放完。
+   一般頁（左邊有營運系統自己的選單）維持原本的小欄寬，只修標籤。全部限定在 .dq-tbl／.du-hdr，排班管理、門市營運不會有。 */
+.dq-tbl .dq-who .dq-tag{max-width:100%;white-space:normal}      /* 舊的 .dq-ctop .dq-tag 45% 上限在表格版沒意義，標籤要用整個同仁欄寬 */
+.dq-tbl .dq-who .dq-tag.wait{white-space:nowrap}
+.dq-tbl .dq-ax>*{white-space:nowrap}
+.dq-tbl .dq-hrs .dq-mright,.dq-tbl .dq-today .dq-ctop>.dq-mright{max-width:none}      /* 舊的 45% 上限會把「門市營運系統核定」「未出勤」壓成 1–2 個字寬一行 */
+.dq-tbl .dq-sect-req .dq-rtop .dq-rd{margin:0;align-self:flex-start;text-align:left}
+.dq-tbl .dq-act,.dq-tbl .dq-req-ok,.dq-tbl .dq-req-no,.dq-tbl .dq-rq .dq-acts .btn{white-space:nowrap}
+@media screen and (min-width:861px) and (max-width:1250px){
+  body.embed .dq.dq-tbl .dq-board{--c1:calc(190px * var(--fz));--c3:calc(84px * var(--fz));--c4:calc(104px * var(--fz))}
+  body.embed .dq.dq-tbl .dq-ax,body.embed .dq.dq-tbl .dq-card{column-gap:12px;padding-left:16px;padding-right:16px}
+  body.embed .dq.dq-tbl .dq-mright{white-space:normal}
+  body.embed .dq-tbl .dq-sect-req .dq-rq{grid-template-columns:var(--c1,190px) minmax(0,1fr) auto;column-gap:12px;padding-left:16px;padding-right:16px}
+  /* 頁首：門市｜‹ 日期 ›｜（昨天…／還剩 N 人 疊兩行）｜本月還有 N 天｜⋯｜操作手冊 一排放完 */
+  body.embed .du-hdr.dq-headslim{display:grid;grid-template-columns:auto auto auto auto minmax(0,1fr) auto auto;grid-template-areas:"store nav title pend . more guide" "store nav left pend . more guide";column-gap:12px;row-gap:0;align-items:center}
+  body.embed .du-hdr.dq-headslim>.du-store1,body.embed .du-hdr.dq-headslim>.du-store-bar{grid-area:store}
+  body.embed .du-hdr.dq-headslim>.dq-nav{grid-area:nav}
+  body.embed .du-hdr.dq-headslim>.dq-title{grid-area:title;align-self:end;justify-self:start;font-size:calc(13px * var(--fz))}
+  body.embed .du-hdr.dq-headslim>.dq-left{grid-area:left;align-self:start;justify-self:start;font-size:calc(13px * var(--fz))}
+  body.embed .du-hdr.dq-headslim>.dq-pend.fold{grid-area:pend}
+  body.embed .du-hdr.dq-headslim>.dq-hmore{grid-area:more}
+  body.embed .du-hdr.dq-headslim>.du-guide{grid-area:guide}
+  body.embed .du-hdr.dq-headslim>.du-hsp{display:none}
+  body.embed .du-hdr.dq-headslim>.dq-pend:not(.fold),body.embed .du-hdr.dq-headslim>.dq-hmenu{grid-area:auto;grid-column:1 / -1}
+  body.embed .du-hdr.dq-headslim>.dq-title,body.embed .du-hdr.dq-headslim>.dq-left,body.embed .du-hdr.dq-headslim>.du-guide{white-space:nowrap}
+  body.embed .du-hdr .dq-date{width:calc(132px * var(--fz))}
+  body.embed .du-hdr .dq-pend.fold .du-pa{padding-left:10px;padding-right:10px;white-space:nowrap}
+}
+@media screen and (min-width:861px) and (max-width:1000px){
+  body.embed .dq.dq-tbl .dq-board{--c1:calc(150px * var(--fz));--c3:calc(64px * var(--fz));--c4:calc(92px * var(--fz))}
+}
+/* 字體特大（--fz 1.3）放不下一排時：第一排門市＋日期＋說明，第二排「本月還有 N 天…」，操作手冊靠右；字一律橫的 */
+@media screen and (min-width:861px) and (max-width:1250px){
+  body.embed[data-fz="3"] .du-hdr.dq-headslim{grid-template-columns:auto auto minmax(0,1fr) auto auto;grid-template-areas:"store nav title more guide" "store nav left more guide" "pend pend pend pend pend"}
+  body.embed[data-fz="3"] .du-hdr.dq-headslim>.dq-pend.fold{margin-top:8px}
+}
+
+/* 申請單總表（2026-12-15 嵌入 1068 寬）：篩選一排放完、下拉與輸入框的字不被截；底部明細表欄名不直排（太窄時表格在自己的框裡橫捲，整頁不橫捲）。字體大（--fz>1）放不下一排時才換行，但每個欄位仍完整 */
+@media screen and (min-width:861px){
+  .dq-bodywrap .sm-filters{flex-wrap:wrap;gap:8px 6px;overflow:visible}      /* 店名短（常見）時一排放完；店名很長放不下時，最後一欄整齊換到第二排，不會超出卡片 */
+  .dq-bodywrap .sm-f{flex:0 0 auto}
+  .dq-bodywrap .sm-f select,body.embed .dq-bodywrap .sm-filters .sm-f select{width:auto;min-width:0;padding-left:8px;padding-right:2px;font-size:calc(13px * var(--fz))}
+  .dq-bodywrap .sm-f select#smStatus{width:calc(150px * var(--fz))}      /* 下拉裡最長那句「全部（含待審、退回、取消、作廢）」點開才看得到全文；收著時只放得下「已核准（含已核定）」 */
+  .dq-bodywrap .sm-f input[type=search],body.embed .dq-bodywrap .sm-filters .sm-f input[type=search]{min-width:0;width:calc(186px * var(--fz));padding-left:8px;padding-right:6px;font-size:calc(12.5px * var(--fz))}      /* body.embed 的 input 字級規則（embed-dzy.css）優先度較高，要一併寫 */
+  .dq-bodywrap .sm-f .sm-checks{flex-wrap:nowrap;gap:4px 6px}
+  .dq-bodywrap .sm-f .sm-store-one{white-space:nowrap;font-size:calc(13.5px * var(--fz))}
+  .dq-bodywrap .sm-chk{white-space:nowrap;font-size:calc(13px * var(--fz));gap:4px}
+  .dq-bodywrap .sm-bar{padding-left:16px;padding-right:16px}
+  .dq-bodywrap .sm-tblwrap{overflow-x:auto}
+  .dq-bodywrap .sm-tbl th{white-space:normal;word-break:keep-all;overflow-wrap:normal}
+  .dq-bodywrap .sm-tbl td.sm-c-time{white-space:nowrap}      /* 「18:00–20:00」不被攔腰斬斷 */
+  .dq-bodywrap .sm-tbl td.sm-c-emp,.dq-bodywrap .sm-tbl th.sm-c-emp{min-width:calc(76px * var(--fz))}
+  .dq-bodywrap .sm-tbl td.sm-c-by{min-width:calc(56px * var(--fz))}
+}
+
+/* 手機 320：申請審核「看附件」鈕字不折兩行；示範橫幅（只有示範模式才有）窄時換行而不是溢出——只限考勤嵌入（body.embed-duty），別的模組的橫幅不動（2026-12-15 工程師 G） */
+.du-rqtbl .du-rq-acts .btn{white-space:nowrap}
+body:not(.embed) .du-rqtbl .du-rq-acts .du-rq-att,body.embed .du-rqtbl .du-rq-acts .du-rq-att{flex:0 0 auto}
+body.embed-duty .demo-bar{height:auto;min-height:30px;line-height:1.35;padding:5px 12px;overflow-wrap:anywhere}

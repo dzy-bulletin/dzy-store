@@ -8,7 +8,7 @@ import { xLine } from './mirror-line.js';      // 從副本給時的「資料更
 export function renderNotice(ctx) {
   const el = ctx.el;
   el.innerHTML = `<div id="duNtFail"></div><div class="card" id="noticeCard"><h2>店內公告</h2>
-    <p class="hint">發布後<b>馬上</b>出現在同仁打卡頁的最上方。多則會每 5 秒輪流顯示，最多顯示 <b id="ntMaxShow">5</b> 則（新的優先）。</p>
+    <p class="hint">發布後<b>馬上</b>出現在同仁打卡頁最上方，多則每 5 秒輪流，最多 <b id="ntMaxShow">5</b> 則（新的優先）。</p>
     <textarea id="ntText" class="du-textarea" maxlength="120" rows="3" aria-label="公告內容" placeholder="例如：9/1 起中午休息時間為 12:00–13:00，休息不用打卡。"></textarea>
     <div class="row mt"><label for="ntEnds" class="du-lb">顯示到</label><input type="date" id="ntEnds"><span class="du-count-n" id="ntCount">0 / 120</span></div>
     <div class="row mt"><button type="button" class="btn" id="ntBtn">發布公告</button><span class="hint" style="margin:0">日期留空＝一直顯示，直到手動下架</span></div>

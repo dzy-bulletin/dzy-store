@@ -4,6 +4,8 @@
 import { S, call, setStore, h, failBar, multiStores, rememberOne, pickedStore, tipText, reqTodo } from './state.js';
 import { ssoSwitch, setSession, toSession } from '../../js/auth.js';
 import { api } from '../../js/api.js';
+import { EMBED } from '../../js/config.js';
+import { canSwitchStore, dutyStores } from './dq-head.js';
 
 function loadStores() {
   if (S.stores) return Promise.resolve(S.stores);
@@ -79,9 +81,10 @@ export function renderOverview(ctx) {
 export function storeBar(ctx) {
   const el = ctx.el;
   el.innerHTML = '';
-  const bar = h('div', 'du-store-bar');
-  bar.append(h('label', null, '正在看的門市', { for: 'duStoreSel' }));
-  const sel = h('select', null, null, { id: 'duStoreSel' });
+  const bar = h('div', 'du-store-bar');      // 2026-12-15 頁首一排：這條放在頁首（S.storeEl）、不再佔一整列；「正在看的門市」字樣只留給讀螢幕的人
+  S.storeEl = bar;
+  bar.append(h('label', 'dq-sr', '正在看的門市', { for: 'duStoreSel' }));
+  const sel = h('select', null, null, { id: 'duStoreSel', 'aria-label': '門市' });
   sel.append(h('option', null, S.stores ? '請選門市…' : '讀取中…', { value: '' }));
   for (const st of S.stores || []) {
     const o = h('option', null, st.name + '（' + st.code + '）', { value: st.code });
@@ -95,7 +98,6 @@ export function storeBar(ctx) {
   };
   bar.append(sel);
   bar.append(h('a', 'du-ov-back', '← 回各店總覽', { href: '#/duty/overview' }));
-  el.append(bar);
   if (!S.stores) loadStores().then(() => { if (sel.isConnected) ctx.rerender(); }, e => { if (sel.isConnected) { const f = h('div'); el.append(f); failBar(f, '門市清單', e, () => ctx.rerender()); } });
   if (!S.asStore) {
     const c = h('div', 'card');
@@ -103,7 +105,7 @@ export function storeBar(ctx) {
     el.append(c);
     return null;
   }
-  bar.append(h('div', 'du-hint', '你正以管理者身分看「' + S.asName + '」：在這裡核定、核准或修改，會直接寫進該店的打卡系統。'));
+  el.append(h('div', 'du-hint du-adminhint', '你正以管理者身分看「' + S.asName + '」：在這裡核定、核准或修改，會直接寫進該店的打卡系統。'));      // 長提醒不放進頁首那一排，另起一小行
   const body = h('div');
   el.append(body);
   return body;
@@ -115,9 +117,11 @@ const AUTO_TRIED = new Set();      // 這次開頁已經自動切過的店（切
 export function personStoreBar(ctx) {
   const s = ctx.session, list = multiStores(s), el = ctx.el;
   el.innerHTML = '';
-  const bar = h('div', 'du-store-bar');
-  bar.append(h('label', null, '正在看的門市', { for: 'duStoreSel' }));
-  const sel = h('select', null, null, { id: 'duStoreSel' });
+  const bar = h('div', 'du-store-bar');      // 2026-12-15 頁首一排：放在頁首（S.storeEl），不再獨佔一列
+  S.storeEl = bar;
+  const hints = h('div', 'du-hdr-hints');      // 提醒與「？」說明放頁首下一列（2026-12-15 外審 B1：頁首一排放不下，原本整個藏掉＝按鈕看不到）
+  bar.append(h('label', 'dq-sr', '正在看的門市', { for: 'duStoreSel' }));
+  const sel = h('select', null, null, { id: 'duStoreSel', 'aria-label': '門市' });
   sel.append(h('option', null, '全部門市（' + list.length + ' 家）', { value: 'ALL' }));
   const opts = list.some(x => x.code === s.code) ? list : [{ code: s.code, name: s.name }, ...list];
   for (const st of opts) sel.append(h('option', null, st.name, { value: st.code }));
@@ -141,12 +145,15 @@ export function personStoreBar(ctx) {
   if (want && want !== s.code && list.some(x => x.code === want) && !AUTO_TRIED.has(want)) {
     AUTO_TRIED.add(want);
     sel.value = want;
-    bar.append(h('div', 'du-hint', '切換到上次選的門市中…', { id: 'duStoreAuto' }));
+    hints.append(h('div', 'du-hint', '切換到上次選的門市中…', { id: 'duStoreAuto' }));
     switchTo(want);
   }
   bar.append(sel);
-  el.append(bar);
-  if (S.all) { const t = h('div', 'du-hint'); t.append(tipText('合併顯示 ' + list.length + ' 家門市', '每位同仁標出打卡地點。打卡 QR、公告、員工名冊、裝置核准、新增同仁這些整店功能，請切到單一門市。')); bar.append(t); }
+  // 外審 N2：選單只列 attStores（有考勤名單的店），session.stores（有考勤功能的店）可能多出幾家＝選單換不到。改前嵌入的「換店」連結（候選＝stores 去掉 duty:false）換得到，
+  // 所以有缺口的人在選單旁保留同一個連結（#embedSwitch → #/switch，行為與改前相同）；沒有缺口的人不顯示（維持「移除重複換店列」）。缺口的店不塞進選單（選單選店走考勤全店邏輯與記住門市，語意不同）
+  if (EMBED && canSwitchStore(s)) { const have = new Set(opts.map(x => x.code)); if (dutyStores(s).some(x => !have.has(x.code))) bar.append(h('a', 'du-store1sw', '換店', { href: '#/switch', id: 'embedSwitch' })); }
+  if (S.all) { const t = h('div', 'du-hint'); t.append(tipText('合併顯示 ' + list.length + ' 家門市', '每位同仁標出打卡地點。打卡 QR、公告、員工名冊、裝置核准、新增同仁這些整店功能，請切到單一門市。')); hints.append(t); }
+  if (hints.childNodes.length) el.append(hints);
   const body = h('div');
   el.append(body);
   return body;

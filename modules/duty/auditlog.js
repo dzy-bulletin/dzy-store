@@ -113,7 +113,7 @@ function drawOut(out) {
   { const xl = xLine(st.data, 'alAt', MONTH_TAIL); if (xl) out.append(xl); }
   const rows = filterLog(st.log, st.f);
   const top = h('div', 'sm-top');
-  top.append(h('span', 'hint', '共 ' + rows.length + ' 筆・依時間新到舊。「看歷史」會展開同一件事的前後紀錄。'));
+  top.append(h('span', 'hint', '共 ' + rows.length + ' 筆・新到舊；「看歷史」展開同一件事的前後紀錄'));
   const msg = h('div', 'sm-msg', '', { role: 'status' });
   const ex = h('button', 'btn ghost', '匯出 Excel', { type: 'button', id: 'alExport' });
   ex.disabled = !rows.length; ex.onclick = () => exportXlsx(rows, ex, msg);
@@ -129,15 +129,15 @@ function drawOut(out) {
   const body = h('tbody');
   for (const e of rows) {
     const tr = h('tr', 'al-row');
-    tr.append(h('td', null, tsLabel(e.at)));
-    if (S.all) tr.append(h('td', null, e.storeName || ''));
-    const who = h('td'); who.append(document.createTextNode(e.name + (e.emp_id ? '（' + e.emp_id + '）' : '')), h('div', 'sm-muted', shortDate(e.date)));
-    tr.append(who, h('td', null, ACTION_LABEL[e.action] || e.action), h('td', null, contentOf(e) || '—'), h('td', null, byText(e)));
+    tr.append(h('td', null, tsLabel(e.at), { 'data-l': '時間' }));
+    if (S.all) tr.append(h('td', null, e.storeName || '', { 'data-l': '門市' }));
+    const who = h('td', null, null, { 'data-l': '同仁・日期' }); who.append(document.createTextNode(e.name + (e.emp_id ? '（' + e.emp_id + '）' : '')), h('div', 'sm-muted', shortDate(e.date)));
+    tr.append(who, h('td', null, ACTION_LABEL[e.action] || e.action, { 'data-l': '動作' }), h('td', null, contentOf(e) || '—', { 'data-l': '內容' }), h('td', null, byText(e), { 'data-l': '核定人' }));
     const k = (e.store || '') + '|' + e.ref;
     const same = st.log.filter(x => (x.store || '') === (e.store || '') && x.ref === e.ref);
-    const cell = h('td');
+    const cell = h('td', 'al-c-act');
     if (same.length > 1) {
-      const b = h('button', 'btn ghost al-hist', st.open.has(k) ? '收起' : '看歷史', { type: 'button', 'aria-expanded': st.open.has(k) ? 'true' : 'false' });
+      const b = h('button', 'btn ghost al-hist', st.open.has(k) ? '收起' : '看歷史', { type: 'button', title: '展開同一件事的前後紀錄', 'aria-expanded': st.open.has(k) ? 'true' : 'false' });
       b.onclick = () => { if (st.open.has(k)) st.open.delete(k); else st.open.add(k); drawOut(out); };
       cell.append(b);
     }

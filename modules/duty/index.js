@@ -1,4 +1,4 @@
-import { S, reset, refreshReqBadge, dutyManager, dutyHours, multiStores, allModeOf, setAll, viewNoHoursStore, cancelSyncWaits, NET_MSG_DUTY } from './state.js';
+import { S, h, reset, refreshReqBadge, dutyManager, dutyHours, multiStores, allModeOf, setAll, viewNoHoursStore, cancelSyncWaits, NET_MSG_DUTY } from './state.js';
 import { renderOverview, storeBar, personStoreBar } from './overview.js';
 import { renderApprove } from './approve.js';
 import { renderDevice } from './device.js';
@@ -9,6 +9,7 @@ import { renderSummary } from './summary.js';
 import { renderAuditLog } from './auditlog.js';
 import { renderQr } from './qr.js';
 import { api } from '../../js/api.js';
+import { plainStoreEl, fillBar } from './dq-head.js';
 import { busy, setMsg } from '../../js/ui.js';
 import { getSession, moduleResetKey } from '../../js/auth.js';
 
@@ -17,7 +18,8 @@ const KEY = 'dzystore_dutyok';
 const flag = () => { try { return sessionStorage.getItem(KEY) || ''; } catch (e) { return ''; } };
 const setFlag = v => { try { if (v) sessionStorage.setItem(KEY, v); else sessionStorage.removeItem(KEY); } catch (e) {} };
 
-const TABS = [{ id: 'approve', label: '核定工時' }, { id: 'request', label: '申請審核' }, { id: 'qr', label: '打卡 QR' }, { id: 'device', label: '裝置核准' }, { id: 'roster', label: '員工名冊' }, { id: 'notice', label: '公告' }, { id: 'summary', label: '申請單總表' }, { id: 'auditlog', label: '核定紀錄' }];
+// 分頁順序（2026-12-15 重新設計）：核定工時、申請審核、申請單總表、核定紀錄、打卡 QR、裝置核准、員工名冊、公告（分頁 id 不變，只換順序；沒權限的照舊少）
+const TABS = [{ id: 'approve', label: '核定工時' }, { id: 'request', label: '申請審核' }, { id: 'summary', label: '申請單總表' }, { id: 'auditlog', label: '核定紀錄' }, { id: 'qr', label: '打卡 QR' }, { id: 'device', label: '裝置核准' }, { id: 'roster', label: '員工名冊' }, { id: 'notice', label: '公告' }];
 
 export default {
   id: 'duty',
@@ -43,15 +45,23 @@ export default {
     S.tabNow = ctx.tab;
     if (ctx.tab !== 'approve') S.dqFull = false;        // 離開核定工時分頁：手機回來時一律是一頁核定，完整頁只算那一次
     S.admin = ctx.session.role === 'admin';
+    // 頁首一排（2026-12-15 重新設計）：main 裡先放一條頁首（門市欄＋操作手冊；核定工時分頁由 quick.js 接手加上日期等），下面才是分頁內容
+    ctx.el.innerHTML = '';
+    const barEl = h('div', 'du-hdr'), bodyEl = h('div', 'dq-bodywrap');
+    ctx.el.append(barEl, bodyEl);
+    ctx = Object.assign({}, ctx, { el: bodyEl, barEl });
+    S.storeEl = null;
     if (S.admin) {
-      if (ctx.tab === 'overview') return renderOverview(ctx);
+      if (ctx.tab === 'overview') { barEl.remove(); return renderOverview(ctx); }
       const body = storeBar(ctx);                       // 還沒選門市：只畫選單與說明
+      fillBar(ctx, S.storeEl);
       if (!body) return;
-      ctx = Object.assign({}, ctx, { el: body });
+      ctx = Object.assign({}, ctx, { el: body, storeEl: S.storeEl });
     }
     const multi = !S.admin && multiStores(ctx.session).length > 0;
     setAll(multi && allModeOf(ctx.session));            // 換模式就整包重來
-    if (multi) ctx = Object.assign({}, ctx, { el: personStoreBar(ctx) });
+    if (multi) { ctx = Object.assign({}, ctx, { el: personStoreBar(ctx) }); ctx.storeEl = S.storeEl; fillBar(ctx, S.storeEl); }
+    else if (!S.admin) { ctx.storeEl = plainStoreEl(ctx, (S.meta && S.meta.label) || ctx.session.name); fillBar(ctx, ctx.storeEl); }
     if ((ctx.tab === 'device' || ctx.tab === 'notice' || ctx.tab === 'qr') && viewNoHoursStore(ctx.session)) ctx = Object.assign({}, ctx, { tab: 'approve' });
     if (ctx.tab === 'notice' && !dutyManager(ctx.session)) ctx = Object.assign({}, ctx, { tab: 'approve' });
     if (ctx.tab === 'qr' && (!dutyManager(ctx.session) || !dutyHours(ctx.session) || S.all)) ctx = Object.assign({}, ctx, { tab: 'approve' });

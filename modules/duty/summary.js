@@ -368,7 +368,10 @@ function compDraw(box) {
     const f = h('div', 'du-fail'); f.append(h('span', 'du-fail-msg', '補休明細讀不到：' + (v.err.message || '網路或伺服器忙碌')), b); box.append(f); return;
   }
   if (v.status === 'none') { box.append(h('div', 'sm-muted', v.noneText)); if (v.failed.length) box.append(compMissBar(box, v.failed)); return; }
-  box.append(h('div', 'sm-muted sm-comp-note', COMP_CARD_NOTE));
+  // 長說明（2026-12-15 改版）：畫面上收成一行、點「看完整說明」才展開；文字本身一字不改（列印、Excel 共用同一份）
+  { const nt = h('div', 'sm-muted sm-comp-note', COMP_CARD_NOTE), tg = h('button', 'sm-comp-more', '看完整說明', { type: 'button', 'aria-expanded': 'false' });
+    tg.onclick = () => { const on = nt.classList.toggle('open'); tg.textContent = on ? '收起說明' : '看完整說明'; tg.setAttribute('aria-expanded', on ? 'true' : 'false'); };
+    const w = h('div', 'sm-comp-notebox'); w.append(nt, tg); box.append(w); }
   if (v.failed.length) box.append(compMissBar(box, v.failed));
   const multi = v.groups.length > 1 || S.all;
   v.groups.forEach(g => {

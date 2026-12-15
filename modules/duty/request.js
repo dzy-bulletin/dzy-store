@@ -34,14 +34,18 @@ export function renderRequest(ctx) {
         return c;
       };
       if (!items.length) { box.append(h('div', 'card du-center', r.failed && r.failed.length ? '讀得到的門市目前沒有待審的申請。' : '目前沒有待審的申請。')); const m = mineCard(); if (m) box.append(m); return; }
-      const card = h('div', 'du-rq-list');
+      const card = h('div', 'du-rq-list du-rqtbl');      // 2026-12-15 重新設計：電腦版一張表（勾選｜同仁｜單別｜日期時段｜原因｜和打卡比對｜退回、核准），手機一列一塊；只換排法，判斷與送出一字不動
       const title = h('div', 'du-rq-title', todoN ? '待審申請 ' + todoN + ' 筆（最舊的在上面）' : '目前沒有要你審的申請');
       card.append(title);
       if (roN) card.append(h('div', 'du-rq-ronote', '另有 ' + roN + ' 筆只能看，不算在待審數字裡'));
-      card.append(buildBatchBar(card, title));
+      const bwrap = buildBatchBar(card, title);
+      card.append(bwrap);      // 批次核准鈕在表的右上；「全選」勾選框放進表頭第一格
+      const th = h('div', 'du-rq-th', null, { 'aria-hidden': 'false' });
+      th.append(bwrap.__lab, h('span', null, '同仁'), h('span', null, '單別'), h('span', null, '日期時段'), h('span', null, '原因'), h('span', null, '和打卡比對'), h('span'));
+      card.append(th);
       // 同一次送出（2026-11-18 一次填兩段）：同店、同組別、同人、同日、而且都按得下去的兩張框成一組；沒有組別標記的舊資料照舊一張一張列
       groupPairs(items, reqCanDecide).forEach(g => card.append(g.type === 'group' ? buildGroup(g.items, card, title) : buildItem(g.it, card, title)));
-      if (!card.querySelector('.du-rq-pick')) { const bw = card.querySelector('.du-rq-batchwrap'); if (bw) bw.hidden = true; }      // 全是唯讀（只看）：沒有批次核准列
+      if (!card.querySelector('.du-rq-pick')) { const bw = card.querySelector('.du-rq-batchwrap'); if (bw) bw.hidden = true; th.querySelector('label').hidden = true; }      // 全是唯讀（只看）：沒有批次核准列
       box.append(card);
       syncBatch(card);
       const m = mineCard(); if (m) box.append(m);
@@ -97,6 +101,7 @@ function refreshTitle(card, title) {
   title.textContent = left ? '待審申請 ' + left + ' 筆（最舊的在上面）' : '待審申請都處理完了';
   setReqBadge(left);
   const bar = card.querySelector('.du-rq-batch'); if (bar && !left) bar.hidden = true;
+  if (!left) { const al = card.querySelector('.du-rq-th label'); if (al) al.hidden = true; }      // 外審 N5：全部處理完沒有可勾選的申請，表頭的「全選」框一併藏掉（改前此時看不到全選）
 }
 function syncBatch(card) {
   const picks = [...card.querySelectorAll('.du-rq-pick')], on = picks.filter(x => x.checked).length;
@@ -125,7 +130,7 @@ function buildBatchBar(card, title) {
   const btn = h('button', 'du-rq-batchgo btn', '核准勾選的 0 筆', { type: 'button' }); btn.disabled = true;
   const msg = h('div', 'du-rq-msg'); msg.setAttribute('role', 'status');
   const sum = h('div', 'du-rq-warn du-rq-sum'); sum.hidden = true; sum.setAttribute('role', 'status');      // A19：勾選區上方摘要列
-  bar.append(lab, btn); wrap.append(sum, bar, msg);
+  bar.append(btn); wrap.append(sum, bar, msg); wrap.__lab = lab;      // lab（全選）由呼叫端放進表頭；其他不動
   all.onchange = () => { card.querySelectorAll('.du-rq-pick').forEach(x => { x.checked = all.checked; }); syncBatch(card); };
   btn.onclick = async () => {
     const picked = [...card.querySelectorAll('.du-rq')].filter(el => { const c = el.querySelector('.du-rq-pick'); return c && c.checked; });
@@ -281,26 +286,45 @@ function buildItem(it, card, title, onDone) {
   const upOn = it.upper === true && (it.kind !== 'miss' || isProxy);      // 忘刷單歸打卡店店長（2026-11-04），打卡端的「部門同仁／值班主管本人」標記不套用
   const pick = h('input', 'du-rq-pick', null, { type: 'checkbox', 'aria-label': '勾選 ' + it.name + ' ' + it.summary });
   pick.onchange = () => syncBatch(card);
-  if (canDecide && card) who.append(pick);
+  const tbl = !!card;      // 申請審核分頁的表格列（核定工時卡片裡的單張審核沒有 card，照舊）
   const sup = supportTag(it);      // 支援（原單位）
   const nameEl = h('span', 'du-rq-name', it.name), dateEl = h('span', 'du-rq-date', shortDate(it.date));
-  who.append(h('span', 'du-rq-kind ' + (REQ_KIND_LABEL[it.kind] ? it.kind : ''), REQ_KIND_LABEL[it.kind] || it.kind), nameEl, ...(sup ? [sup] : []), ...(upOn && canDecide ? [h('span', 'du-rq-kind upper', upperLabel(it))] : []), ...(it.storeName ? [h('span', 'du-where', '打卡地點：' + it.storeName, { 'data-where': it.store })] : []));
-  const otTg = otTagEl(h, it.ot_check); if (otTg) who.append(otTg);      // 時數對不上／相符／僅供參考
-  l1.append(who, dateEl);
-  const l2Text = () => it.summary + (it.reason ? '\n原因：' + it.reason : '') + compBalanceNote(leaveFor(it.store), it) + '\n送出：' + tsLabel(it.created_at);
-  const l2 = h('div', 'du-rq-l2', l2Text());
-  el.__l2 = () => { l2.textContent = l2Text(); };      // 額度晚到再補餘額字樣（2026-12-10）
+  const kindEl = h('span', 'du-rq-kind ' + (REQ_KIND_LABEL[it.kind] ? it.kind : ''), REQ_KIND_LABEL[it.kind] || it.kind);
+  const tagEls = [...(sup ? [sup] : []), ...(upOn && canDecide ? [h('span', 'du-rq-kind upper', upperLabel(it))] : []), ...(it.storeName ? [h('span', 'du-where', '打卡地點：' + it.storeName, { 'data-where': it.store })] : [])];
+  const otTg = otTagEl(h, it.ot_check);      // 時數對不上／相符／僅供參考
+  if (tbl) { who.append(nameEl, ...tagEls); l1.append(...(canDecide ? [pick] : []), who, kindEl, dateEl); }
+  else { if (canDecide && card) who.append(pick); who.append(kindEl, nameEl, ...tagEls); if (otTg) who.append(otTg); l1.append(who, dateEl); }
+  // 說明三段（文字與串起來的結果跟以前一字不差）：日期時段｜原因＋額度餘額｜送出時間；表格版各佔一格
+  const fillL2 = () => {
+    l2.textContent = '';
+    l2.append(h('span', 'du-rq-sm', it.summary));
+    const bal = compBalanceNote(leaveFor(it.store), it), rs = (it.reason ? '\n原因：' + it.reason : '') + bal;
+    // 每格開頭那個換行（跟舊版串成一整段文字時的分行用）包成 .du-nl：表格版／一塊一筆的格子裡不顯示（不然格子最上面多一行空白），其餘位置照舊是換行；文字（textContent）一字不變，格子裡面的換行（原因與補休說明之間）照舊
+    const cell = (cls, txt) => { const e = h('span', cls); if (txt.charAt(0) === '\n') { e.append(h('span', 'du-nl', '\n'), document.createTextNode(txt.slice(1))); } else e.textContent = txt; return e; };
+    if (rs) l2.append(cell('du-rq-rs', rs));
+    l2.append(cell('du-rq-sd', '\n送出：' + tsLabel(it.created_at)));
+  };
+  const l2 = h('div', 'du-rq-l2');
+  fillL2();
+  el.__l2 = fillL2;      // 額度晚到再補餘額字樣（2026-12-10）
   el.append(l1, l2);
   const ev = punchEvidence(it);
   const evEl = ev ? h('div', 'du-rq-evid', ev) : null;
-  if (evEl) el.append(evEl);
+  let cmp = null;
+  if (tbl) { cmp = h('div', 'du-rq-cmp'); if (otTg) cmp.append(otTg); if (evEl) cmp.append(evEl); el.append(cmp); }      // 和打卡比對一格：時數對不上／相符＋打卡紀錄（太長收兩行，展開看全部）
+  else if (evEl) el.append(evEl);
   const ew = elsewhereText(it);
   const ewEl = ew ? h('div', 'du-rq-warn du-rq-else', '⚠ ' + ew) : null;
   if (ewEl) el.append(ewEl);
   XT.xoverLines(it).forEach(t => el.append(h('div', 'du-rq-warn du-xover', '⚠ ' + t)));      // 這段時間在別家有打卡／已核定（2026-12-10 第 4 題 A：只在審單卡片提醒，不擋核准）
   const xAfter = (decision) => { const t = decision === 'approve' ? XT.xoverAfterText(it, it.storeName) : ''; return t ? '\n' + t : ''; };      // 核准後多一句：別家那天已標成要重核
   const otEl = otBoxEl(h, it.ot_check);      // 當天出勤試算框（只提示，不擋核准）
-  if (otEl) el.append(otEl);
+  if (otEl) { if (tbl) otEl.classList.add('du-rq-ot-d'); el.append(otEl); }      // 表格版：試算明細收進該列展開（「明細」鈕）
+  if (tbl && (evEl || otEl)) {
+    const tg = h('button', 'du-rq-tg', '明細', { type: 'button', 'aria-expanded': 'false', title: '展開打卡紀錄與出勤試算明細' });
+    tg.onclick = () => { const on = el.classList.toggle('open'); tg.setAttribute('aria-expanded', String(on)); tg.textContent = on ? '收起' : '明細'; };
+    (cmp || el).append(tg);
+  }
   el.__parts = { nameEl, dateEl, l2, evEl, ewEl, otEl, name0: nameEl.textContent, date0: dateEl.textContent };      // 同一次送出的組框要換掉其中幾行（見 buildGroup），拆組時還原
   const wl = reqWarnLines(it);                    // 事假前一天／出差前一週／本月事假第 3 次起／本月第 N 次忘刷（2026-11-06，提醒不擋）
   if (wl.length) el.append(h('div', 'du-rq-warn', wl.map(w => '⚠ ' + w).join('\n') + '（提醒，不影響核准）'));
