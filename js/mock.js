@@ -1154,14 +1154,14 @@ function dutyDo(d, action, b) {
         }
       }
       if (probs.length) {
-        const hint = emp.no_line ? '這位同仁沒綁 LINE，請店長在考勤管理「代開申請」，送總監層級審核。' : '請同仁在 LINE「加班請假」補申請；超過 4 天（11/28 以前 11 月的日子不限）請店長在考勤管理「代開申請」，送總監層級審核。';
+        const hint = emp.no_line ? '這位同仁沒綁 LINE，請店長在考勤管理「代開申請」，送總監層級審核。' : '請同仁在 LINE「加班請假」補申請；超過 4 天請店長在考勤管理「代開申請」，送總監層級審核（當月的請假、出差，同仁自己也能補）。';
         return Object.assign(fail('BAD_INPUT', '這天還不能核定：' + probs.map(p => p.text).join('；') + '。' + hint), { probs, need: { ot_hours: otNeed, ot_have: otHave, leave_hours: gap }, need_doc: true });
       }
     } else if (Array.isArray(d.ftEmps) && d.ftEmps.includes(emp.emp_id) && pl0 && pl0.day_type === 'W') {
       let wk = trip; periods.forEach(p => { const [a, c] = [p.start, p.end].map(t => +t.slice(0, 2) * 60 + +t.slice(3)); wk += ((c <= a ? c + 1440 : c) - a) / 60; });
       const lv = d.reqs.filter(r => r.emp_id === emp.emp_id && r.date === date && r.status === 'approved' && r.kind === 'leave').reduce((a, r) => a + (Number(r.hours) || 0), 0);
       const sum = Math.round((wk + lv) * 100) / 100;
-      if (sum < 7.995 && !isVoteDay(date)) return Object.assign(fail('BAD_INPUT', '這天還不能核定：正職上班日要滿 8 小時（上班 ' + Math.round((wk - trip) * 100) / 100 + '＋出差 ' + trip + '＋假單 ' + lv + '＝' + sum + ' 小時），還差 ' + Math.round((8 - sum) * 100) / 100 + ' 小時，要有已核准的假單或補休單。請同仁在 LINE「加班請假」補申請；超過 4 天（11/28 以前 11 月的日子不限）請店長在考勤管理「代開申請」，送總監層級審核。'),
+      if (sum < 7.995 && !isVoteDay(date)) return Object.assign(fail('BAD_INPUT', '這天還不能核定：正職上班日要滿 8 小時（上班 ' + Math.round((wk - trip) * 100) / 100 + '＋出差 ' + trip + '＋假單 ' + lv + '＝' + sum + ' 小時），還差 ' + Math.round((8 - sum) * 100) / 100 + ' 小時，要有已核准的假單或補休單。請同仁在 LINE「加班請假」補申請；超過 4 天請店長在考勤管理「代開申請」，送總監層級審核（當月的請假、出差，同仁自己也能補）。'),
         { probs: [{ rule: 'ft8', text: '正職上班日要滿 8 小時，還差 ' + Math.round((8 - sum) * 100) / 100 + ' 小時' }], need: { leave_hours: Math.round((8 - sum) * 100) / 100 }, need_doc: true });
     }
     let hours, status;
@@ -1346,7 +1346,7 @@ function dutyDo(d, action, b) {
     log.sort((a, c) => (a.at < c.at ? 1 : a.at > c.at ? -1 : 0));
     return ok({ ym, items, leaves, log: log.filter(e => e.at), unmatched: leaves.filter(x => !x.emp_id).length, ...(d.monthXAt ? { mirror_x_at: d.monthXAt } : {}) });      // monthXAt：e2e 用，模擬從副本給（伺服器 mirror_x_at）
   }
-  if (action === 'mgr_req_proxy') {              // Requests.gs mgr_req_proxy：超過 7 天才能代開，一律送總監層級審；原因必填
+  if (action === 'mgr_req_proxy') {              // Requests.gs mgr_req_proxy：超過 4 天才能代開（當月的請假、出差同仁自己也能補），一律送總監層級審；原因必填
     const emp = d.roster.find(r => r.emp_id === b.emp_id); if (!emp) return fail('NOT_FOUND', '名冊裡找不到這位同仁，請重新整理。');
     const reason = String(b.reason ?? '').trim().slice(0, 100);
     if (!reason) return fail('BAD_INPUT', '代開要寫原因');

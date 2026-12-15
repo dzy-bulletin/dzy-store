@@ -1275,11 +1275,11 @@ function buildCard(emp, date, bopt) {
   diffIn.addEventListener('input', () => queueCheck());
   card.addEventListener('emp-approved', () => { if (recentEl) recentEl.hidden = true; });      // 送出成功：剛有異動的提示收掉
   card.addEventListener('emp-approved', () => { preBox.hidden = true; submit.classList.remove('du-submit-warn'); verdict.hidden = true; setEdit(true); });
-  /* 超過幾天同仁自己補不了單、才給代開（同打卡端 Requests.gs reqPastLimit_，2026-11-14 Eason）：
-     請假／加班／出差／忘打卡都是 4 天（忘打卡 2026-11-14 由 7 改 4）；11/28 以前 11 月的日子同仁都能自己補，不出現代開（打卡端會再判，沒到期限回「請同仁自己申請」）。 */
+  /* 超過 4 天才給主管代開（同打卡端 Requests.gs reqPastLimit_，2026-11-14 Eason）；主管代開門檻各單種都是 4 天（忘打卡 2026-11-14 由 7 改 4）。
+     同仁自補期限：請假（全假別）、出差＝當月 1 日以後或 4 天內（取寬），加班、忘打卡＝4 天內，已認定曠職的同仁補不了；11/28 以前 11 月的日子同仁都能自己補，不出現代開（打卡端會再判，沒到期限回「請同仁自己申請」）。 */
   const PROXY_AFTER_DAYS = 4;
   const proxyOpen = (dt) => !(C.taipeiToday() <= '2026-11-28' && dt >= '2026-11-01') && dt < C.addDaysStr(C.taipeiToday(), -PROXY_AFTER_DAYS);
-  // 主管代開加班／忘打卡單（2026-11-06 核定綁定申請單）：核定被擋「缺單」、而且那天超過 7 天（同仁自己補不了）才出現；送總監層級審
+  // 主管代開加班／忘打卡單（2026-11-06 核定綁定申請單）：核定被擋「缺單」、而且那天超過 4 天（同仁自己補不了）才出現；送總監層級審
   let proxyBox = null;
   const proxyForm = (d, noLine, why0) => {
     if (proxyBox) proxyBox.remove();
@@ -1382,7 +1382,7 @@ function buildCard(emp, date, bopt) {
     if (dirMe && readOnly) proxyBox.classList.add('du-dirproxy');      // 只看名單的總監：lockBody 不鎖這張表
     proxyBox.append(h('div', 'du-proxy-lead', dirMe && !noLine
       ? '你是總監層級，幫同仁開單不受 ' + PROXY_AFTER_DAYS + ' 天限制。開的單要由另一位總監層級主管或系統管理員核准（你自己不能核准）。' + (emp.approved ? '這天已核定過：單子核准後要重新核定。' : '')
-      : (noLine ? '這位同仁沒綁 LINE，自己補不了單。' : '這天已超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單。') + '可以幫同仁開單，幫同仁開的單要由總監（品牌總監／廚藝總監；總部是人資主管）核准。'),
+      : (noLine ? '這位同仁沒綁 LINE，自己補不了單。可以幫同仁開單。' : '這天已超過 ' + PROXY_AFTER_DAYS + ' 天，主管可以幫同仁開單（當月的請假、出差，同仁也能自己到 LINE 補）。') + '幫同仁開的單要由總監（品牌總監／廚藝總監；總部是人資主管）核准。'),
       h('div', 'du-proxy-row', null), why, go);
     proxyBox.children[1].append(kind, mt, lt, hr, plPick, pl, la, a, lb, b);
     rowsX.forEach(r => { proxyBox.insertBefore(r.row, why); }); proxyBox.insertBefore(add2, why); proxyBox.insertBefore(segSum, why);
@@ -1390,7 +1390,7 @@ function buildCard(emp, date, bopt) {
     result.after(proxyBox);
   };
 
-  // 打卡端擋下時給主管下一步：差 30 分鐘以上打開原因欄；「這天還不能核定」且可代開（沒綁 LINE 或超過 7 天）打開代開表單。前景失敗、背景被退回共用（2026-11-14）
+  // 打卡端擋下時給主管下一步：差 30 分鐘以上打開原因欄；「這天還不能核定」且可代開（沒綁 LINE 或超過 4 天）打開代開表單。前景失敗、背景被退回共用（2026-11-14）
   // 回 true＝已打開可以直接處理的欄位（不用重新載入）
   function failHelp(msg, approveDate) {
     if (/薪資已鎖定/.test(msg)) {                        // 薪資鎖月（2026-11-15）：下一步是到薪資頁解鎖，重新載入這天沒有用，不給那顆鈕

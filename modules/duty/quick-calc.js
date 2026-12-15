@@ -10,7 +10,7 @@ import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12
 
 export const OK_MAX_H = 8;           // 一鍵核定的班表時數上限（Eason 定案）
 export const DIFF_MIN = 30;          // 核定和打卡差達這個分鐘數，伺服器要原因（規則 4）
-export const PROXY_AFTER_DAYS = 4;   // 超過 4 天同仁自己補不了單，才給主管代開（同 approve.js；2026-11-14 忘打卡由 7 改 4，11/28 以前 11 月的日子不限）
+export const PROXY_AFTER_DAYS = 4;   // 超過 4 天，主管才給代開（同 approve.js；2026-11-14 忘打卡由 7 改 4，11/28 以前 11 月的日子不限）。同仁自補期限：請假（全假別）、出差＝當月 1 日以後或 4 天內（取寬）；加班、忘打卡＝4 天內；已認定曠職的同仁補不了
 export const REASONS = ['配合營運調整上下班時間', '臨時調班', '主管同意', '打卡機問題'];
 // 總監層級代開不受 4 天限制（2026-12-01 Eason「都照推薦」）：classify 的 inp.director＝true（quick.js 依 session.dutyDirector）才用這兩句
 export const DIR_TEXT = {
@@ -30,14 +30,14 @@ export const isTripPlan = (plan) => !!plan && plan.work === true && (plan.trip =
 // 新字（網頁專用，伺服器不讀；曠職原有的句子仍在 kuangzhi-text.js 一字不改）。每一句另有候選版本，見 PR 說明的候選表
 export const TRIP_TEXT = {
   noteSelf: '這天班表排出差。請同仁到 LINE 開出差單；有進辦公室上班的話，請同仁補忘打卡單',                                                          // 取代「請該同仁到 LINE 補忘打卡單」
-  noteOld: '這天班表排出差。超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單，請主管幫同仁開出差單；有進辦公室上班的話，改開忘打卡單',               // 取代「超過 N 天，同仁自己補不了單，可以由主管幫同仁開單」
+  noteOld: '這天班表排出差。超過 ' + PROXY_AFTER_DAYS + ' 天：主管可以幫同仁開出差單（當月的同仁也能自己到 LINE 補，已認定曠職的除外）；有進辦公室上班的話，改開忘打卡單',               // 取代「超過 N 天，同仁自己補不了單，可以由主管幫同仁開單」
   noteNoLine: '這天班表排出差。同仁沒綁 LINE，自己補不了單，請主管幫同仁開出差單；有進辦公室上班的話，改開忘打卡單',                                // 取代「同仁沒綁 LINE，自己補不了單，可以由主管幫同仁開單」
-  notePersonOld: '這天班表排出差。超過 ' + PROXY_AFTER_DAYS + ' 天，幫同仁開出差單要用個人帳號登入（門市帳號不能開）',                                 // 取代「超過 N 天；幫同仁開單要用個人帳號登入（門市帳號不能開）」
+  notePersonOld: '這天班表排出差。超過 ' + PROXY_AFTER_DAYS + ' 天：主管可以幫同仁開出差單，但要用個人帳號登入（門市帳號不能開）；當月的同仁也能自己到 LINE 補',                                 // 取代「超過 N 天；幫同仁開單要用個人帳號登入（門市帳號不能開）」
   notePersonNoLine: '這天班表排出差。同仁沒綁 LINE，幫同仁開出差單要用個人帳號登入（門市帳號不能開）',                                             // 取代「同仁沒綁 LINE；幫同仁開單要用個人帳號登入（門市帳號不能開）」
   noteNoProxy: '這天班表排出差。請同仁到 LINE 開出差單；同仁沒綁 LINE，請按「手動修改」幫同仁開出差單',                                            // 取代「請同仁到 LINE 補忘打卡單；同仁沒綁 LINE，請按「手動修改」幫同仁開單」
   btnProxy: '主管幫同仁開出差單',                                                                                                             // 取代「主管幫同仁開忘打卡單」
   kzSelf: '班表排的是出差，同仁這天沒有打卡也沒有出差單。請同仁到 LINE 開出差單；確定同仁沒去出差、也沒來上班，才認定曠職。',                    // 取代 KT.TEXT.selfNote
-  kzLate: '班表排的是出差，超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單。請先幫同仁開出差單；確定同仁沒去出差、也沒來上班，才認定曠職。',        // 取代 KT.TEXT.late
+  kzLate: '班表排的是出差，超過 ' + PROXY_AFTER_DAYS + ' 天：主管可以先幫同仁開出差單（當月的同仁也能自己到 LINE 補，已認定曠職的就補不了）；確定同仁沒去出差、也沒來上班，才認定曠職。',        // 取代 KT.TEXT.late
   skipKz: '先跳過，等同仁開出差單',                                                                                                            // 疑似曠職卡新增的「先跳過」（讓「認定曠職」不是第一個鈕）
 };
 

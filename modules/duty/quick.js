@@ -948,7 +948,7 @@ export function renderQuick(ctx) {
       return afterChange();
     }
     if (a.id === 'kz') return kzMark(p, a);
-    if (a.id === 'proxy') {                                   // 超過 7 天：主管代開忘打卡單（沿用 approve.js 既有 mgr_req_proxy）
+    if (a.id === 'proxy') {                                   // 超過 4 天：主管代開忘打卡單（沿用 approve.js 既有 mgr_req_proxy）
       if (!u.proxyOpen) {
         u.proxyOpen = true; u.msg = ''; u.pa = u.pa || a.defStart; u.pb = u.pb || a.defEnd;
         if (a.kindDef === 'trip') u.pk = u.pk || 'trip';      // 出差班（2026-11-30）：單別預設出差單（時數、地點主管自己填）；忘打卡單從下拉改選
@@ -1225,7 +1225,7 @@ export function renderQuick(ctx) {
     if (u.proxyOpen) {
       const a = p.actions.find((x) => x.id === 'proxy');
       const box = h('div', 'dq-proxy');
-      box.append(h('div', 'dq-ask', '同仁自己補不了單（超過 4 天或沒綁 LINE）。幫同仁開的單要由總監核准。'));
+      box.append(h('div', 'dq-ask', '主管幫同仁開單（超過 4 天或沒綁 LINE 時可用）。幫同仁開的單要由總監核准。'));
       const tripKind = !!a && a.kindDef === 'trip';      // 出差班的代開：多一個單別下拉（出差單／忘打卡單），預設出差單
       const asTrip = tripKind && (u.pk || 'trip') === 'trip';
       if (tripKind) {
