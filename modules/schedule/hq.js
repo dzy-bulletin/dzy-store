@@ -69,16 +69,22 @@ export const HQ_LEAVES = ['特', '事', '補'];
 // 門市班（總部出差＋門市班，2026-11-07）：每家門市一組 optgroup，值「S:門市代號.班別」；ot＝休息日加班那一組（值「O:門市代號.班別」，2026-11-20）
 export const storeGroups = (stores, prefix, ot) => (stores || []).map((x) => `<optgroup label="${esc(x.name)}（門市${ot ? '・休息日加班' : ''}）">${x.shifts.map((s) => `<option value="${prefix}${esc(s.id)}">${esc(x.name)} ${esc(shiftCode(s.name))} ${esc(timeText(s))}${ot ? '（休息日加班）' : ''}</option>`).join('')}</optgroup>`).join('');
 export const isExt = (id) => typeof id === 'string' && id.indexOf('.') > 0;
-export function cellOptions(shifts, cur, withClear, stores) {
+// noRH＝這天是平日國定假日／補假日、而且伺服器開關開著（selfLoad／fixedLoad 回 holNoRH）：不列例假、休息日、休息日加班（伺服器存檔照樣擋；
+//   原本就排成這幾種的格子照列原值，畫面才看得到。Eason 2026-11-23）
+export function cellOptions(shifts, cur, withClear, stores, noRH) {
+  const keep = (v) => !noRH || v === cur;
   const o = shifts.map((s) => `<option value="S:${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('')
     + storeGroups(stores, 'S:')
-    + '<option value="H">休息日</option>'
-    + shifts.map((s) => `<option value="O:${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}（休息日加班）</option>`).join('')
-    + storeGroups(stores, 'O:', true)      // 總部同仁休息日去門市支援加班（2026-11-20 Eason）：存 {t:'H', s:'門市代號.班別'}，格子顯示門市班名＋橘色「休加」
-    + '<option value="R">例假</option>' + LEAVES.filter(([k]) => HQ_LEAVES.includes(k)).map(([k, l]) => `<option value="L:${k}">${l}</option>`).join('') + '<option value="L:國">國定假日假</option>'      // 假別順序同門市（rules.js LEAVES）；目前只開特休、事假、補休（2026-12-01 Eason「先給我事假就好」），之後要加就在 HQ_LEAVES 補代號
+    + (keep('H') ? '<option value="H">休息日</option>' : '')
+    + shifts.filter((s) => keep('O:' + s.id)).map((s) => `<option value="O:${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}（休息日加班）</option>`).join('')
+    + (!noRH || /^O:.+\./.test(cur || '') ? storeGroups(stores, 'O:', true) : '')      // 總部同仁休息日去門市支援加班（2026-11-20 Eason）：存 {t:'H', s:'門市代號.班別'}，格子顯示門市班名＋橘色「休加」
+    + (keep('R') ? '<option value="R">例假</option>' : '') + LEAVES.filter(([k]) => HQ_LEAVES.includes(k)).map(([k, l]) => `<option value="L:${k}">${l}</option>`).join('') + '<option value="L:國">國定假日假</option>'      // 假別順序同門市（rules.js LEAVES）；目前只開特休、事假、補休（2026-12-01 Eason「先給我事假就好」），之後要加就在 HQ_LEAVES 補代號
     + (withClear ? '<option value="CLEAR">清空</option>' : '');
   return cur ? o.replace(`value="${esc(cur)}"`, `value="${esc(cur)}" selected`) : o;
 }
+
+/** 平日（週一到週五）的國定假日或補假日，而且伺服器開關開著：D＝selfLoad／fixedLoad 的回應（holidays 是「日期→名稱」，已含補假） */
+export const noRHAt = (D, d) => !!(D && D.holNoRH && D.holidays && D.holidays[d]) && weekday(d) >= 1 && weekday(d) <= 5;
 
 /** 月曆（日～六）；editable＝每格是可點的按鈕。cells: {date: {t,s?,l?,pending?}}；issue: {date: 'block'|'warn'} */
 export function calHtml(month, cells, shiftMap, holidays, opt) {

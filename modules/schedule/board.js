@@ -4,11 +4,12 @@ import { timeText, segsOf, shiftMinutes, shiftCode, cellShift, cellShiftIds, isE
 import { api } from '../../js/api.js';
 import { S, canEdit, loadAnnual, load, mutate, saveCellOpt, savesPending, writesIdle, movePeriod, WD, md, hm, DAY_LABEL, LEAVE_LABEL, call } from './state.js';
 import { weekday, periodEnd, todayTaipei, addDays } from './period.js';
-import { termAt, ptHolMove, LEAVES, NOTE_COLORS } from './rules.js';
+import { termAt, ptHolMove, LEAVES, NOTE_COLORS, noRHDay } from './rules.js';
 import { stHidden, setStHidden, stToggleHtml } from './stview.js';
 import { setupChecklist, inputGoTabs, GO_LABEL } from './checklist.js';
 import { getSession, ssoSwitch, setSession, toSession } from '../../js/auth.js';
 import { EMBED, ONLY } from '../../js/config.js';
+import { movedNote } from './holsub.js';
 import { importButtons, bindImport } from './importui.js';
 import { onPick, saveNotice, markFails } from './autosave.js';
 import { startTiming } from './timing.js';
@@ -251,7 +252,7 @@ export function renderBoard(ctx) {
   if (view === 'grid') {
     const nW = Math.ceil(D.dates.length / 7);
     const wkRow = `<tr class="sc-wk"><th class="sc-name" rowspan="2">同仁</th>${Array.from({ length: nW }, (_, i) => { const n = Math.min(7, D.dates.length - i * 7); return `<th class="sc-wkh w0" colspan="${n}" scope="colgroup">第 ${i + 1} 週<span>${md(D.dates[i * 7])}–${md(D.dates[i * 7 + n - 1])}</span></th>`; }).join('')}<th class="sc-offh" rowspan="2">休假<small>天</small></th><th class="sc-hrh" rowspan="2">時數</th></tr>`;
-    const th = D.dates.map((d, i) => { const w = weekday(d), hol = D.holidays.days[d], g = !hol && govOff(d); return `<th class="sc-dh${isWe(d) ? ' we' : ''}${hol ? ' hol' : ''}${w0(i)}" title="${esc(hol || (g ? g + '（行政院人事行政總處辦公日曆，非勞基法國定假日）' : ''))}">${dayLab(d)}<small>${hol ? '國定' : g ? '補假' : WD[w]}</small></th>`; }).join('');
+    const th = D.dates.map((d, i) => { const w = weekday(d), hol = D.holidays.days[d], g = !hol && govOff(d); return `<th class="sc-dh${isWe(d) ? ' we' : ''}${hol ? ' hol' : ''}${w0(i)}" title="${esc(hol || (g ? g + '（行政院人事行政總處辦公日曆，非勞基法國定假日）' : movedNote(D.holidays, d)))}">${dayLab(d)}<small>${hol ? '國定' : g ? '補假' : WD[w]}</small></th>`; }).join('');
     const rows = staff.map((st) => {
       const tds = D.dates.map((d, i) => {
         const c = cellsOf(st)[d];
@@ -343,7 +344,7 @@ export function renderBoard(ctx) {
     body = `<div class="sc-dayview"><div class="sc-days">${chipsHtml}</div>
       <div class="sc-dgrid">${card('e', '早班', isEarly)}${card('l', '晚班', isLate)}${card('o', '其他班別', null)}
       <section class="sc-grp sc-grp-off" data-grp="off"><h3>沒排班 <b>${OFF.length}</b> 人</h3>${OFF.join('') || '<p class="sc-none">沒有人</p>'}</section>
-      <section class="sc-grp sc-grp-sum"><h3>當天 <small>${md(d)}（${WD[weekday(d)]}）</small>${hol ? `<span class="tag">${esc(hol)}</span>` : ''}<span class="sc-need" id="scDayHours">總工時 ${hrTxt(dayMin(d))} 小時</span></h3>
+      <section class="sc-grp sc-grp-sum"><h3>當天 <small>${md(d)}（${WD[weekday(d)]}）</small>${hol ? `<span class="tag">${esc(hol)}</span>` : movedNote(D.holidays, d) ? `<span class="tag">${esc(movedNote(D.holidays, d))}</span>` : ''}<span class="sc-need" id="scDayHours">總工時 ${hrTxt(dayMin(d))} 小時</span></h3>
         <div class="sc-dtags">${dayTags}</div>
         <div class="sc-dnotes" id="scDayNotes">${NOTE_KINDS.map(([k, label]) => `<div class="sc-dnote${noteOf(d, k) ? ' has' : ''}"><b>${label}</b><span id="scDayNote-${k}"${noteStyle(noteColor(d, k))}>${noteOf(d, k) ? esc(noteOf(d, k)) : '（沒有）'}</span></div>`).join('')}
           ${canLock ? `<button type="button" class="btn ghost sm" id="scDayNoteEdit" data-note="${d}">寫備註</button>` : ''}</div>
@@ -386,16 +387,19 @@ export function renderBoard(ctx) {
       // 計時同仁從 T02 起也可移到同期別天（Eason 2026-11-28；T01 以前計時只能排在國定假日當天）
       const kindNow = (termAt(D.terms, S.sel.emp, S.sel.date) || {}).kind;
       const moveOk = kindNow === 'ft' || (kindNow === 'pt' && ptHolMove(D.dates[0]));
-      const guoOk = !!D.holidays.days[S.sel.date] || (moveOk && D.dates.some((d) => D.holidays.days[d]));
-      const otOpts = activeShifts.map((s) => `<option value="S:${esc(s.id)}:H">${esc(shiftCode(s.name))}（休息日出勤）</option>`).join('');
+      // 平日國定假日／補假日（伺服器開關開著，load 回 meta.holNoRH；Eason 2026-11-23）：不列例假、休息日、休息日出勤，國定假日假一律可選（伺服器存檔照樣擋；原本就是例休的格子照列原值）
+      const noRH = !!D.meta.holNoRH && noRHDay(D.holidays, S.sel.date);
+      const keepRH = (v) => !noRH || v === cur;
+      const guoOk = !!D.holidays.days[S.sel.date] || (moveOk && D.dates.some((d) => D.holidays.days[d])) || noRH;
+      const otOpts = activeShifts.filter((s) => keepRH(`S:${s.id}:H`)).map((s) => `<option value="S:${esc(s.id)}:H">${esc(shiftCode(s.name))}（休息日出勤）</option>`).join('');
       // 支援其他門市的班：每家店一組（只列使用中的班；原本排的那班已停用照列，才選得到原值）
       const xList = (x) => x.shifts.filter((s) => s.active || s.id === c.shift_id || s.id === c.shift2_id);
       const xW = extStores.map((x) => `<optgroup label="支援 ${esc(x.name)}">${xList(x).map((s) => `<option value="S:${esc(s.id)}">${esc(x.name)} ${esc(shiftCode(extLocalName(s)))} ${esc(timeText(s))}</option>`).join('')}</optgroup>`).join('');
-      const xH = extStores.map((x) => `<optgroup label="支援 ${esc(x.name)}（休息日出勤）">${xList(x).map((s) => `<option value="S:${esc(s.id)}:H">${esc(x.name)} ${esc(shiftCode(extLocalName(s)))}（休息日出勤）</option>`).join('')}</optgroup>`).join('');
+      const xH = noRH && !/^S:.+:H$/.test(cur) ? '' : extStores.map((x) => `<optgroup label="支援 ${esc(x.name)}（休息日出勤）">${xList(x).map((s) => `<option value="S:${esc(s.id)}:H">${esc(x.name)} ${esc(shiftCode(extLocalName(s)))}（休息日出勤）</option>`).join('')}</optgroup>`).join('');
       // 休息日加班只能改回休息日或換一個休息日出勤的班（伺服器同樣擋，Eason 2026-10-11）
       const opts = c.day_type === 'H' && c.shift_id ? otOpts + xH + '<option value="H">休息日</option>'
         : activeShifts.map((s) => `<option value="S:${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('') + xW + otOpts + xH
-        + '<option value="R">例假（一週一天，不能排班）</option><option value="H">休息日（可以加班）</option>' + LEAVES.map(([k, l]) => `<option value="L:${k}">${l}</option>`).join('')
+        + (keepRH('R') ? '<option value="R">例假（一週一天，不能排班）</option>' : '') + (keepRH('H') ? '<option value="H">休息日（可以加班）</option>' : '') + LEAVES.map(([k, l]) => `<option value="L:${k}">${l}</option>`).join('')
         + (guoOk ? '<option value="L:國">國定假日假</option>' : '') + '<option value="CLEAR">清空</option>';
       // 第二班（2026-11-07 Eason：同一天可再選一個既有班別；只能手動加，自動排班不會排）：第一格選了班別才能選
       const firstIsShift = cur.startsWith('S:');

@@ -2,7 +2,7 @@
 // 規格 docs/schedule-hq/spec.md §3、§5、§10.1。資料一律整包重讀（selfLoad 回來的就是最新的狀態、版本與檢查結果），畫面不自己拼。
 import { esc, busy, confirmBox } from '../../js/ui.js';
 import { timeText, shiftCode } from './hours.js';
-import { call, serial, calHtml, resultsHtml, issueMap, cellOptions, cellOfValue, valueOfCell, secondHtml, isExt, md, defaultSelfPeriod, WD } from './hq.js';
+import { call, serial, calHtml, resultsHtml, issueMap, cellOptions, cellOfValue, valueOfCell, secondHtml, isExt, md, defaultSelfPeriod, WD, noRHAt } from './hq.js';
 import { weekday, periodOf, periodNo, periodStart, periodEnd, periodDates, shiftPeriod, parseLabel, diffDays, todayTaipei, addDays } from './period.js';
 import { canEdit } from './state.js';
 import { kindBox, bindKind } from './fixed.js';
@@ -207,7 +207,7 @@ function drawSelf(ctx) {
 
   if (H.sel && editable) {
     el.insertAdjacentHTML('beforeend', `<div class="card sc-editor" id="hqEditor"><b>${md(H.sel)}（${WD[weekday(H.sel)]}）${D.holidays[H.sel] ? esc(D.holidays[H.sel]) : ''}</b>
-      <div class="row mt"><select id="hqCellSel" aria-label="這一天要選什麼">${cellOptions(shiftsFor(cells[H.sel]), valueOfCell(cells[H.sel] || {}), !dirMe, D.stores)}</select>${slotExtra(cells[H.sel] || {}, '')}${secondHtml(shiftsFor(cells[H.sel]), (cells[H.sel] || {}).s2, valueOfCell(cells[H.sel] || {}), 'hqCellSel2', D.stores)}${slotExtra(cells[H.sel] || {}, '2')}
+      <div class="row mt"><select id="hqCellSel" aria-label="這一天要選什麼">${cellOptions(shiftsFor(cells[H.sel]), valueOfCell(cells[H.sel] || {}), !dirMe, D.stores, noRHAt(D, H.sel))}</select>${slotExtra(cells[H.sel] || {}, '')}${secondHtml(shiftsFor(cells[H.sel]), (cells[H.sel] || {}).s2, valueOfCell(cells[H.sel] || {}), 'hqCellSel2', D.stores)}${slotExtra(cells[H.sel] || {}, '2')}
       <button type="button" class="btn" id="hqCellOk">套用</button><button type="button" class="btn ghost" id="hqCellX">取消</button></div></div>`);
   }
   const q = (s) => el.querySelector(s);

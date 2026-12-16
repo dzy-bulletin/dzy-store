@@ -13,29 +13,40 @@ export function setHooks(h) { hooks = { ...hooks, ...h }; }
 // opts.netMsg：連不上時顯示的話（預設 NET_MSG）
 // opts.keepalive：頁面／iframe 在請求途中被拆掉也讓瀏覽器把它送完（嵌入登出用，2026-11-20）
 // opts.read：這支 POST 其實是讀取（例如考勤的讀取動作），新路出事時可以放心用舊路重送一次。GET 與 body.peek===true 自動算讀取
+// opts.timeoutMs：等這麼久還沒回來就放棄（AbortController；2026-11-23 考勤核定送出與重讀用），丟 .code='TIMEOUT'（.message＝opts.timeoutMsg）；逾時不換路重送
 export async function api(method, path, body, tokenOverride, opts) {
   const token = tokenOverride || hooks.getToken();
-  let res;
+  const toMs = opts && opts.timeoutMs > 0 ? opts.timeoutMs : 0;
+  let res, timedOut = false;
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;      // 送出時瀏覽器就已離線：請求不可能送到（出錯時標 notSent；其他連不上分不出有沒有送到，仍當結果不確定）
   try {
     if (MOCK) {
       const { handle } = await whileLeaving(import('./mock.js'));
-      res = await handle(method, path, body, token);
+      const p = handle(method, path, body, token);
+      res = toMs ? await Promise.race([p, new Promise((_, rej) => setTimeout(() => { timedOut = true; rej(Object.assign(new Error('timeout'), { timeout: true })); }, toMs))]) : await p;
     } else {
       const isRead = method === 'GET' || !!(opts && opts.read) || !!(body && body.peek === true);
       res = await viaGateway(isRead, async base => {
-        const r = await fetch(base + path, {
-          method,
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-          body: method === 'GET' ? undefined : JSON.stringify(body || {}),
-          ...(opts && opts.keepalive ? { keepalive: true } : {}),
-        });
-        const j = await r.json();
-        return { value: j, fault: isGatewayError(r.status, j) };
+        const ac = toMs ? new AbortController() : null;
+        const t = ac ? setTimeout(() => { timedOut = true; ac.abort(); }, toMs) : null;
+        try {
+          const r = await fetch(base + path, {
+            method,
+            headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+            body: method === 'GET' ? undefined : JSON.stringify(body || {}),
+            ...(opts && opts.keepalive ? { keepalive: true } : {}),
+            ...(ac ? { signal: ac.signal } : {}),
+          });
+          const j = await r.json();
+          return { value: j, fault: isGatewayError(r.status, j) };
+        } catch (e) { if (timedOut) e.timeout = true; throw e; }
+        finally { if (t) clearTimeout(t); }
       });
     }
   } catch (e) {
-    const err = new Error((opts && opts.netMsg) || NET_MSG);
-    err.code = 'NETWORK';
+    const err = new Error(timedOut ? ((opts && opts.timeoutMsg) || (opts && opts.netMsg) || NET_MSG) : ((opts && opts.netMsg) || NET_MSG));
+    err.code = timedOut ? 'TIMEOUT' : 'NETWORK';
+    if (!timedOut && offline) err.notSent = true;
     throw err;
   }
   return settle(res, path, token);
@@ -121,6 +132,7 @@ async function viaGateway(isRead, req) {
   const base = gateway.apiBase();
   let first, err;
   try { first = await req(base); } catch (e) { err = e; }
+  if (err && err.timeout) throw err;                 // 自己設的逾時：不換路、不重送（寫入可能已經進去了；讀取再等一輪太久）
   const failed = !!err || first.fault;
   if (!failed || !gateway.isNew(base)) { if (err) throw err; return first.value; }
   let down = true;                                   // 櫃台自己回 502 GATEWAY＝確定故障

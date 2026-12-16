@@ -1,6 +1,6 @@
 // 自動排班假後端（示範模式 ?mode=mock 與 e2e 用）。動作名稱、回傳形狀、版本與鎖定規則照 server/schedule.js；
 // 檢查與自動排班直接用同一份 rules.js／auto.js。e2e 可用 window.__E2E_DATA.schedule = { pubFail: true } 模擬送 LINE 失敗。
-import { checkPeriod, comboError, orderTwo, minutesOf, NOTE_COLORS, ptGuoDays, ptGuoMap, ptGuoSwap } from '../modules/schedule/rules.js';
+import { checkPeriod, comboError, orderTwo, minutesOf, NOTE_COLORS, ptGuoDays, ptGuoMap, ptGuoSwap, holRHError } from '../modules/schedule/rules.js';
 import { autoSchedule } from '../modules/schedule/auto.js';
 import { periodDates, periodOf, todayTaipei, addDays, weekday, parseLabel, shiftPeriod } from '../modules/schedule/period.js';
 import { shiftMinutes, breakOk, normSegs, cellShift, cellShiftIds, isExtId } from '../modules/schedule/hours.js';
@@ -8,6 +8,8 @@ import { whileLeaving } from './leaving.js';
 import { hqAction, seedHq, putDay, stationNeedFor, publishPeriod, hasActiveDay, mockSupport } from './mock-schedule-hq.js';
 
 const E2E = () => (typeof window !== 'undefined' && window.__E2E_DATA) || {};
+// 平日國定假日／補假日不能排例休（同 server/schedule.js 開關 SCHED_HOL_NO_RH）：e2e 用 window.__E2E_DATA.schedule = { holNoRH: true } 打開；沒設＝關（跟原本一樣）
+const holNoRH = () => !!(E2E().schedule && E2E().schedule.holNoRH);
 const ok = (data) => ({ ok: true, data: data === undefined ? {} : data });
 const fail = (error, message) => ({ ok: false, error, message });
 let HOL = null;
@@ -118,6 +120,7 @@ function ctxOf(st, period, hol, code) {
   for (const e in st.pins) for (const d in st.pins[e]) if (dates.includes(d)) (pins[e] = pins[e] || {})[d] = st.pins[e][d];
   const ctx = { period, shifts: st.shifts, staff: st.staff, terms: st.terms, days: st.days, actuals: st.actuals, demand: demandFor(st, dates), pins, pairs: st.pairs, holidays: hol, monthOtMin: {}, stations: st.stations, stationNeed: stationNeedFor(st, dates) };
   if (code !== undefined && mockPtGuo(st, code, period)) ctx.ptGuo = { on: true };      // 開關關＝不加欄位（同 server buildCtx）
+  if (holNoRH()) ctx.holNoRH = true;      // 開關關＝不加欄位（同 server buildCtx）
   return ctx;
 }
 
@@ -218,7 +221,7 @@ async function scheduleRun(action, me, b, db, s, hooks) {
       for (const m of Object.values(days)) for (const c of Object.values(m)) for (const id of [c.shift_id, c.shift2_id]) if (isExtId(id)) extCodes.add(id.slice(0, id.indexOf('.')));
       const pickX = (y) => Object.assign({ id: y.id, name: y.name, start: y.start, end: y.end, break_min: y.break_min, color: y.color, active: y.active, store: y.store, local: y.local }, y.segs ? { segs: y.segs } : {});
       return ok({ period, dates, today: todayTaipei(), editFrom: editFrom(), store: me.code,
-        meta: { version: r.version, locked: !!r.locked, locked_at: r.locked_at, locked_by: r.locked_by, needs_recheck: !!r.needs_recheck, publication: pubs.length ? pubs[pubs.length - 1] : null, clockAlias, lineFrom: '2026-11-01', ...(ctx.ptGuo ? { ptGuo: true } : {}) },
+        meta: { version: r.version, locked: !!r.locked, locked_at: r.locked_at, locked_by: r.locked_by, needs_recheck: !!r.needs_recheck, publication: pubs.length ? pubs[pubs.length - 1] : null, clockAlias, lineFrom: '2026-11-01', ...(ctx.ptGuo ? { ptGuo: true } : {}), ...(holNoRH() ? { holNoRH: true } : {}) },
         ...(ctx.ptGuo ? { ptGuoDays: ptGuoMap(Object.assign({}, ctx, { days: chkDays, staff: supStaff })) } : {}),
         shifts: Object.values(st.shifts).sort((a, x) => a.sort - x.sort), staff: supStaff, terms: st.terms, days, support, actuals: st.actuals, demand: ctx.demand, demandTpl: tpl, demandOverrides: ov,
         pins: ctx.pins, pairs: st.pairs, months, cfg: st.cfg, holidays: hol, monthOtMin: {}, results: checkPeriod(Object.assign(ctx, { days: chkDays, awayDays, support, staff: supStaff, shifts: Object.assign({}, st.shifts, extAll) })), awayDays, roster: { synced: clockAlias !== null },
@@ -267,6 +270,7 @@ async function scheduleRun(action, me, b, db, s, hooks) {
           cell.xst2 = isExtId(cell.shift2_id) && c.xst2 !== undefined ? c.xst2 || null : undefined;
         }
         const err = comboError(cell, hol, c.date); if (err) return fail('BAD_INPUT', err);
+        const hr = holNoRH() ? holRHError(cell, hol, c.date, sf.name) : null; if (hr) return fail('BAD_INPUT', hr);      // 同 server/schedule.js saveDays（示範後端不做跨店例外）
         const shiftsAll = Object.assign({}, st.shifts, extAll);
         if (cell.shift2_id) {                                     // 一天兩班（同 server/schedule.js saveDays）
           if (!shiftsAll[cell.shift2_id]) return fail('BAD_INPUT', '第二班的班別不存在');
@@ -440,8 +444,17 @@ async function scheduleRun(action, me, b, db, s, hooks) {
         if (ps && ps !== row.pref_shift && !(st.shifts[ps] && st.shifts[ps].active)) return fail('BAD_INPUT', '優先班別不存在或已停用');
         row.pref_shift = ps;
       }
+      const wasHL = [row.hire_date || null, row.leave_date || null];
       Object.assign(row, { hire_date: x.hire_date || null, leave_date: x.leave_date || null, birthday: x.birthday || null, phone: x.phone || null });
-      return ok({ emp_id: e, station_filled: filled });
+      // 示範模式照伺服器：日期真的改了，今天起不在職、還沒鎖定的上班格（W＋班別）與指定一起清；回清了幾格
+      let cleared = 0;
+      if (wasHL[0] !== row.hire_date || wasHL[1] !== row.leave_date) {
+        const today = todayTaipei(), off = (d) => (row.hire_date && d < row.hire_date) || (row.leave_date && d > row.leave_date);
+        const open = (d) => { const per = periodOf(d); return per && !(st.periods[per] || {}).locked; };
+        for (const d of Object.keys(st.days[e] || {}).sort()) { const c = st.days[e][d]; if (d >= today && off(d) && open(d) && c.day_type === 'W' && c.shift_id) { delete st.days[e][d]; cleared++; } }
+        for (const d of Object.keys(st.pins[e] || {})) if (d >= today && off(d) && open(d)) delete st.pins[e][d];
+      }
+      return ok({ emp_id: e, station_filled: filled, cleared });
     }
     case 'addHire': {   // 照 server/schedule.js addHire：先檢查欄位與同名 → 有打卡的店代建打卡帳號（假出勤核定名冊）→ 寫排班資料
       const h = b.hire || {};

@@ -277,8 +277,8 @@ function elsewhereText(it) { return it && Array.isArray(it.elsewhere) && it.else
 function proxyLabel(it) { const n = String(it.proxy_by || '').replace(/（[^（）]*）\s*$/, '').trim(); return (n || '主管') + '幫開'; }
 
 // 核定工時卡片裡審申請（2026-11-14 考勤管理好上手第 2 項）：同一個元件，不放勾選（批次留在申請審核分頁），核准／退回完成後通知卡片
-export function buildReqItem(it, onDone) { return buildItem(it, null, null, onDone); }
-function buildItem(it, card, title, onDone) {
+export function buildReqItem(it, onDone, onBusy) { return buildItem(it, null, null, onDone, onBusy); }      // onBusy(true/false)：審單前後通知（一頁核定「一次只處理一筆」，2026-11-23）；onBusy(true) 回 false＝別的一筆還在處理中，不開始
+function buildItem(it, card, title, onDone, onBusy) {
   const el = h('div', 'du-rq'); el.dataset.reqId = String(it.id); el.__req = it; if (it.store) el.dataset.store = it.store;
   const l1 = h('div', 'du-rq-l1'), who = h('span', 'du-rq-who');
   const isProxy = it.upper_kind === 'director' || !!it.proxy_by;      // 主管代開（2026-11-06）：只有總監層級能核，伺服器給 can_decide
@@ -361,7 +361,7 @@ function buildItem(it, card, title, onDone) {
   el.append(acts);
   const msg = h('div', 'du-rq-msg'); msg.setAttribute('role', 'status'); el.append(msg);
   let reason = null;
-  const say = (cls, text) => { msg.className = 'du-rq-msg ' + cls; msg.textContent = text; };
+  const say = (cls, text) => { delete msg.dataset.holdMsg; msg.className = 'du-rq-msg ' + cls; msg.textContent = text; };
 
   async function decide(decision) {
     const body = { id: it.id, decision, store: it.store };
@@ -408,6 +408,7 @@ function buildItem(it, card, title, onDone) {
   }
   el.__say = say;                                 // 批次核准被擋（例：薪資鎖月）時把原因寫在這一筆上
   el.__markDone = text => { el.textContent = ''; el.classList.add('done'); el.append(h('div', 'du-rq-l2', text)); if (el.__grp) el.__grp(); };   // 單筆與批次共用；在組框裡的通知組框重算（只剩一張就拆組）
-  ok.onclick = () => decide('approve'); no.onclick = () => decide('reject');
+  const run = async (d) => { if (onBusy && onBusy(true) === false) { say('bad', '✕ 前一筆還在處理中（送出或送出後重新讀取），請等它完成再按'); msg.dataset.holdMsg = '1'; return; } try { await decide(d); } finally { if (onBusy) onBusy(false); } };
+  ok.onclick = () => run('approve'); no.onclick = () => run('reject');
   return el;
 }

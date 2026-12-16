@@ -444,6 +444,7 @@ function classifyRaw(inp) {
   // 休息日／例假出勤要在班表文字標出來（2026-11-15 Eason）；放在已核定分支之前，已核定的人也要標（2026-11-17 Eason：吳佳宜 11/1 已核定卡片看不出是休息日加班）
   if (pv.mode === 'plan' && emp.plan && (emp.plan.day_type === 'H' || emp.plan.day_type === 'R')) base.planText += '（' + (emp.plan.day_type === 'R' ? '例假出勤' : '休息日加班') + '：整天算加班，要有加班單）';
   if (emp.approved) {
+    base.doneBefore = true;      // 已核定（2026-11-23）：就算被列回異常區，也不送出前檢查（checkTargets／precheckItem 看這個旗標）
     // 已認定曠職（伺服器附 kz.m：開關開、個人登入；句 14、15）：標籤「曠職」、核定 0 小時，重新核定照「手動修改（重新核定）」（第 12 題 A）
     //   ①（2026-11-28）認定後這天才出現打卡（伺服器 kz.p：這家 kzPunched 或其他帳號 kzOthers.xpunch，跟按下認定時擋「有打卡」同一個判斷）：
     //   列進待處理、給「手動修改」；不自動撤銷曠職、不改薪資（曠職照認定，直到主管重新核定）。字＝主管定案版本一（字檔 KT.TEXT.punchAfter）
@@ -760,14 +761,14 @@ export function timedLeaveCheck(inp) {
 /** 會被打卡系統檢查影響的人：核定通過＋有異常裡沒有待審單、不是「核准單，核定」的人（quick.js checkOk 與灰色「檢查中」群組共用） */
 export function checkTargets(people) {
   const s = sections(people);
-  return s.ok.concat(s.abnormal.filter((p) => !p.pendReq && !p.hasPend && !(p.actions || []).some((a) => a.decide)));      // hasPend：還沒核定、有待審單（2026-11-18 第 7 題）
+  return s.ok.concat(s.abnormal.filter((p) => !p.doneBefore && !p.pendReq && !p.hasPend && !(p.actions || []).some((a) => a.decide)));      // hasPend：還沒核定、有待審單（2026-11-18 第 7 題）
 }
 /**
  * 送去只檢查的那一筆（mgr_approve_check items[]）：p＝classify 結果、emp＝mgr_day 那一列、core＝corePeriods 結果（可為 null）。
  * 時段用打卡＋單算好的（core）；有 Q2 假別列就帶上 leaves 與 late_min ''（同手動修改卡片）。前端先擋（noCheck）、或沒有東西可送 → null（不檢查、照原本分類）。
  */
 export function precheckItem(p, emp, core) {
-  if (!p || !emp || p.noCheck) return null;
+  if (!p || !emp || p.noCheck || p.doneBefore) return null;      // 已核定的人：前端重算的時段沒有出差／假別列、也沒有主管手調，拿去檢查沒有意義（2026-11-23）
   if (core && !core.periods.length) core = null;      // 上班時段全被假單蓋掉（2026-11-18）：當成算不出時段，照原本
   const a0 = Array.isArray(p.actions) && p.actions[0] && p.actions[0].id !== 'full' ? p.actions[0] : null;
   const base = (a0 && a0.payload) || p.payload || p.ft8Check;      // ft8Check：這家不滿 8、改之前不擋的卡照舊送原本按鈕的內容（2026-11-25，見 classify）

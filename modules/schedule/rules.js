@@ -69,6 +69,16 @@ export function termAt(terms, emp, date) {
 export const isHoliday = (hol, d) => !!(hol && hol.days && hol.days[d]);
 /** 國定假日或補假（holidays.json 的 days＋gov.off）的名稱；不是回 ''。總部自填／央廚固定排班用（門市排班的補假另有一套 C7 規則） */
 export const holName = (hol, d) => (hol && ((hol.days && hol.days[d]) || (hol.gov && hol.gov.off && hol.gov.off[d]))) || '';
+/** 平日（週一到週五）的國定假日或補假日（holidays.json 的 days＋gov.off，跟 holName 同一份；同 server/sched-alerts.js isWeekdayHoliday）：
+ *  這些日子不能排成例假（R）或休息日（H）（Eason 2026-11-23：「國定假日假就是國定假日假，不能排定是例假或休假。」範圍＝平日國定假日＋補假日，週末的國定假日不受限；擋在存檔時）。
+ *  伺服器開關 SCHED_HOL_NO_RH 開著才用（server/schedule.js holNoRH）；關著時呼叫端不會傳 ctx.holNoRH，規則完全照舊 */
+export const noRHDay = (hol, d) => { const w = weekday(d); return w >= 1 && w <= 5 && !!holName(hol, d); };
+/** 平日國定假日／補假日排成例假或休息日（含休息日出勤）：回錯誤字串，其他回 null。who＝同仁姓名（可省略）。
+ *  ⚠ 文字待主管確認（2026-11-23 草擬，PR 說明列了兩個版本，這是推薦版） */
+export function holRHError(c, hol, d, who) {
+  if (!c || (c.day_type !== 'R' && c.day_type !== 'H') || !noRHDay(hol, d)) return null;
+  return `${who ? who + ' ' : ''}${md(d)}（${holName(hol, d)}）是平日的國定假日或補假日，不能排成例假或休息日；請改排上班，或選「國定假日假」`;
+}
 /** 排班用的「假日」：六日（行政院補班的週六除外）、國定假日、補假，跟班表淡紅底同一套（board.js isWe）（2026-10-28 Eason：國定假日算假日） */
 export const isRedDay = (hol, d) => {
   const w = weekday(d), gov = (hol && hol.gov) || {};
@@ -336,6 +346,9 @@ export function checkPeriod(ctx) {
       if (!c) continue;
       const err = comboError(c, hol, d);
       if (err) { add('V0', 'block', e, d, `${who} ${md(d)}：${err}`); continue; }
+      // 平日國定假日／補假日排成例假或休息日（開關開著才看）：擋在存檔時，這裡只對「開關打開前就存進去的格子」出黃字提醒、不擋鎖定；
+      //   自動排班把 H1 當「擋」（auto.js hard）。同一天在別家店有班（ctx.elsewhere，T02 起）的不算：他那天在上班，這家只能標休
+      if (ctx.holNoRH && !(ctx.elsewhere && ctx.elsewhere[e] && ctx.elsewhere[e][d])) { const hr = holRHError(c, hol, d, who); if (hr) add('H1', 'warn', e, d, hr); }
       if (c.day_type === 'W' && !c.shift_id) add('V1', 'block', e, d, `${who} ${md(d)} 是工作日但沒有排班`);
       if (c.shift_id && !ctx.shifts[c.shift_id]) add('V0', 'block', e, d, `${who} ${md(d)} 的班別已不存在`);
       const e2 = twoError(ctx.shifts, c);
@@ -600,6 +613,7 @@ export function checkSelfMonth(ctx) {
       if (!c) continue;
       const err = comboError(c, hol, d);
       if (err) { add('V0', 'block', e, d, `${who} ${md(d)}：${err}`); continue; }
+      if (ctx.holNoRH) { const hr = holRHError(c, hol, d, who); if (hr) add('H1', 'warn', e, d, hr); }      // 同 checkPeriod H1：開關打開前存的格子只提醒
       if (c.day_type === 'W' && !c.shift_id) add('V1', 'block', e, d, `${who} ${md(d)} 是工作日但沒有選班別`);
       if (c.shift_id && !shifts[c.shift_id]) add('V0', 'block', e, d, `${who} ${md(d)} 的班別已不存在`);
       const e2 = twoError(shifts, c);

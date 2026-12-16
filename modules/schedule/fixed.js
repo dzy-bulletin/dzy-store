@@ -3,7 +3,7 @@
 // 廠長改格子立即生效，系統約 1 分鐘內合併重送 LINE。2026-10-27 Eason 改「央廚用 T01」：畫面跟門市排班一樣 ‹ T01 › 一期 28 天，跨月那欄標月份。
 import { esc, busy, confirmBox } from '../../js/ui.js';
 import { timeText, shiftCode } from './hours.js';
-import { call, serial, cellInfo, cellOptions, cellOfValue, valueOfCell, otTag, md, resultsHtml, WD } from './hq.js';
+import { call, serial, cellInfo, cellOptions, cellOfValue, valueOfCell, otTag, md, resultsHtml, WD, noRHAt } from './hq.js';
 import { weekday, periodOf, periodNo, periodStart, periodEnd, periodDates, shiftPeriod, parseLabel, label, todayTaipei, addDays } from './period.js';
 import { stHidden, setStHidden, stToggleHtml } from './stview.js';
 import { moduleResetKey } from '../../js/auth.js';
@@ -132,7 +132,7 @@ function drawFixed(ctx) {
   if (F.sel && D.canEdit) {
     const st = D.staff.find((x) => x.emp_id === F.sel.emp), c = (D.cells[F.sel.emp] || {})[F.sel.date];
     el.insertAdjacentHTML('beforeend', `<div class="card sc-editor" id="fxEditor"><b>${esc(st ? st.name : '')}　${md(F.sel.date)}（${WD[weekday(F.sel.date)]}）</b>
-      <div class="row mt"><select id="fxCellSel" aria-label="這一格要排什麼">${cellOptions(D.shifts, valueOfCell(c), true)}</select>
+      <div class="row mt"><select id="fxCellSel" aria-label="這一格要排什麼">${cellOptions(D.shifts, valueOfCell(c), true, undefined, noRHAt(D, F.sel.date))}</select>
       <button type="button" class="btn" id="fxCellOk">套用</button><button type="button" class="btn ghost" id="fxCellX">取消</button></div>
       ${c && c.s && (stActive.length || c.w) ? `<div class="row mt"><label for="fxStationSel">工作站</label><select id="fxStationSel" aria-label="這一格的工作站"><option value="">不選</option>${
         stList.filter((x) => x.active || x.id === c.w).map((x) => `<option value="${esc(x.id)}"${x.id === c.w ? ' selected' : ''}>${esc(x.name)}${x.active ? '' : '（已停用）'}</option>`).join('')}</select>

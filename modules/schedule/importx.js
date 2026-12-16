@@ -2,7 +2,7 @@
 // 這支只放純函式（不碰畫面、不碰 XLSX 元件）：讀表格 → 認日期與姓名 → 每格寫法翻成班表格子 → 對照現有班表算出要寫哪些格。
 // 寫入照舊走 saveDays（伺服器所有檢查都還在）；這裡先用同一套規則（rules.js comboError／orderTwo／employed）把會被擋的格子挑出來列給店長看，
 // 不讓整批存檔因為一格失敗。Excel 空白格＝清空、檔案裡沒列到的同仁不動（開工單兩題照推薦）。
-import { comboError, orderTwo, employed, LEAVES } from './rules.js';
+import { comboError, orderTwo, employed, LEAVES, holRHError } from './rules.js';
 import { shiftCode, segsOf, isExtId } from './hours.js';
 
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
@@ -343,7 +343,7 @@ export function buildPlan(D, parsed, picks) {
       const wasOt = old && old.day_type === 'H' && old.shift_id;
       if (wasOt && (cell.clear || cell.day_type !== 'H')) { reject('原本是休息日加班（要付加班費），只能改回休息日'); continue; }
       if (!cell.clear) {
-        const err = comboError(cell, D.holidays, d);
+        const err = comboError(cell, D.holidays, d) || (D.meta && D.meta.holNoRH ? holRHError(cell, D.holidays, d) : null);      // 平日國定假日／補假日排例休（開關開著）：先列出來，伺服器存檔照樣擋
         if (err) { reject(err); continue; }
         if (cell.shift2_id) { const o = orderTwo(shiftMap, cell); if (o.err) { reject(o.err); continue; } cell = Object.assign({ day_type: o.cell.day_type, shift_id: o.cell.shift_id, shift2_id: o.cell.shift2_id }); }
         if (cell.shift_id && !employed(known, d)) { reject('這天不在職（還沒報到或已離職），不能排班'); continue; }

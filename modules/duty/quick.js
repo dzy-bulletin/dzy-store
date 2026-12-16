@@ -1,7 +1,7 @@
 // 考勤管理「手機一頁核定」（核定工時分頁在手機寬度 ≤860px 的新畫面；規格 docs/duty-quick/requirements.md，2026-11-09 Eason 定案）。
 // 一頁完成：沒問題的人一鍵核定、有異常的人一人一張卡按一下完成、少打卡又沒單的人先擋住。舊畫面（approve.js）完整保留當退路。
 // 規則都在 quick-calc.js（純函式，有單元測試）；這裡只負責讀資料、畫畫面、依序呼叫既有的 mgr_approve／mgr_req_decide／mgr_req_proxy。
-import { S, cancelSyncWaits, call, callAll, h, failBar, failedStores, supportTag, loadLeave, staleLeave, leaveFor, canWriteRow, brk, brkOf, dutyManager, dutyHours, viewNoHoursStore, snapLabel, checkOnce, reqShown, dropChecks, readPend, pendTake, pendDrop } from './state.js';
+import { S, cancelSyncWaits, call, callAll, writesSettled, carry, UNSURE_MSG, h, failBar, failedStores, supportTag, loadLeave, staleLeave, leaveFor, canWriteRow, brk, brkOf, dutyManager, dutyHours, viewNoHoursStore, snapLabel, checkOnce, reqShown, dropChecks, readPend, pendTake, pendDrop } from './state.js';
 import { dirProxyHere } from './state.js';      // 總監代開不受 4 天限制（2026-12-01，另起一行）
 import { isSyncCancelled } from './sync-wait.js';      // 資料更新中被取消（換頁、換日期）：不顯示結果（2026-11-21）
 import * as T from './timeline-calc.js';
@@ -155,7 +155,9 @@ export function renderQuick(ctx) {
     // fineEls＝細調卡片本身（重畫時搬回去，裡面填到一半的欄位不會不見）；waits＝等同仁補單（伺服器記，null＝讀不到或還沒上線）
     detail: modeGet(), fine: new Set(), fineEls: new Map(), fineNew: [], waits: null, elsewhere: [], mirrorAt: 0, mirrorRo: false, mirrorFeed: false, freshAt: 0, freshBusy: false, freshErr: false, okOpen: true, doneOpen: foldOn('done', false), openKey: null, blockOpen: foldOn('block', false), absentOpen: foldOn('absent', false), legendOpen: false, headMore: false,
     // 檢查完才顯示時數（2026-11-18，docs/approve-once/）：checking＝正在跟打卡系統只檢查；ckKeys＝這次送去檢查的人；ckFail＝'fail' 讀不到、'slow' 等超過 CHECK_WAIT_MS 先照班表顯示
-    checking: false, ckKeys: null, ckFail: '' };
+    checking: false, ckKeys: null, ckFail: '',
+    // 一次只處理一筆（2026-11-23 #382 第三輪，見 holdOn）：holds＝正在處理的那一筆（卡片或核定後重讀的記號 → 次數）；navAfter＝處理中按的換日期，放開時才換
+    holds: new Map(), navAfter: null, holdRendered: false };
   const U = (k) => st.ui[k] || (st.ui[k] = {});
   const empOf = (key) => st.emps.find((e) => Q.keyOf(e) === key);
   const emp0 = (p) => empOf(p.key) || {};
@@ -189,7 +191,7 @@ export function renderQuick(ctx) {
     //   看不到＝留在「未滿 8 小時（待確認）」（副本看得到別家有打卡還沒核定＝寫這個原因；其他＝只寫營運系統看不到，不猜原因），只有手動修改、先跳過
     //   這家的合計口徑同打卡端 reqFt8_：上班（這次送檢查的時段）＋出差（登記的出差）＋這家這天已核准的假單（不看登記，送檢查的內容可能沒帶假別）
     //   只在打卡系統這次會檢查滿 8 時（C.ft8Live：個人登入＋正職上班日，支援帳號看原單位；#409 審查第 2、3 項）
-    const own8 = u.pass && !u.failed ? C.ft8GuardOwn(emp, C.sumPeriods((u.pass.payload && u.pass.payload.periods) || []).total,
+    const own8 = u.pass && !u.failed && !emp.approved ? C.ft8GuardOwn(emp, C.sumPeriods((u.pass.payload && u.pass.payload.periods) || []).total,
       ((u.pass.payload && u.pass.payload.leaves) || []).filter((x) => x && x.type === '出差')
         .concat(((approved && approved[key]) || []).filter((r) => r && r.kind === 'leave' && r.status !== 'pending' && Number(r.hours) > 0).map((r) => ({ type: String(r.leave_type || '假'), hours: Number(r.hours) }))), date) : null;      // date：投票日不檢查不滿 8（2026-11-29）
     const seen8 = own8 && own8.gap ? C.ft8Seen(emp, own8.sum) : null;
@@ -197,7 +199,7 @@ export function renderQuick(ctx) {
       Object.assign(p, { status: 'abnormal', tag: C.FT8_WAIT_TAG, note: C.ft8GuardNote(own8.sum, seen8.why), ft8Wait: own8.sum, ft8Guard: seen8.why, hours: null, payload: null,
         ft8Base: p.ft8Base || { hours: C.round2(own8.work + own8.trip), payload: u.pass.payload },
         actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
-    } else if (u.pass && !u.failed && !p.noCheck && !p.pendReq && !p.hasPend && !e2eNoCore() && (p.status === 'ok' || p.status === 'abnormal')) {      // noCheck＝不送檢查的卡（已核定但加班單比核定多等）：同一天重讀時舊的 u.pass 不能把他升進一鍵核定（2026-11-23）；已核定又有待審單：維持「有待審單」（2026-11-16）；還沒核定、有待審單（hasPend）也不升（2026-11-18 第 7 題，第二道）
+    } else if (u.pass && !u.failed && !emp.approved && !p.noCheck && !p.pendReq && !p.hasPend && !e2eNoCore() && (p.status === 'ok' || p.status === 'abnormal')) {      // noCheck＝不送檢查的卡（已核定但加班單比核定多等）：同一天重讀時舊的 u.pass 不能把他升進一鍵核定（2026-11-23）；已核定又有待審單：維持「有待審單」（2026-11-16）；還沒核定、有待審單（hasPend）也不升（2026-11-18 第 7 題，第二道）
       const cards = u.cards && u.cards.length ? u.cards : null;
       const act = { id: 'plan', label: '核定 ' + C.round2(u.pass.hours) + ' 小時' + (cards ? '（選原因）' : ''), primary: true, hours: u.pass.hours, payload: u.pass.payload, askReason: !!cards, cards };
       Object.assign(p, cards ? { status: 'abnormal', tag: '要選原因', note: '打卡跟核定差超過 30 分鐘：' + cards.map(cardLabel).join('、') }
@@ -206,7 +208,7 @@ export function renderQuick(ctx) {
       // 這家自己不滿 8、打卡系統說可以、營運系統也看得到夠（2026-11-25 第 4 題＋裁示 A）：核定通過的卡多一行「連同同一天別家已滿 8 小時」（照這次送檢查的時段＋假別算這家；其他人沒有這一行）
       if (!cards && seen8 && seen8.ok) p.ft8Pass = C.ft8PassText();
       if (C.cap10On(emp)) Q.cap10Mark(emp, p);      // 單日滿 10 小時新定義（2026-11-23）：紅字改照打卡系統算的時數＋登記的請假重判；開關關著＝照舊（紅字留在換之前的判斷）
-    } else if ((u.need || u.needMgr) && !p.pendReq && !p.hasPend && !e2eNoCore() && p.status === 'abnormal') {      // 不會過：寫出要補齊的單，不再給「選原因」（2026-11-14 不再靠寫原因放行）
+    } else if ((u.need || u.needMgr) && !emp.approved && !p.pendReq && !p.hasPend && !e2eNoCore() && p.status === 'abnormal') {      // 不會過：寫出要補齊的單，不再給「選原因」（2026-11-14 不再靠寫原因放行）
       // 核定登記假別（needMgr，2026-11-18）是主管在手動修改裡做的事，不寫成「請同仁補…」；同時缺同仁的單時兩句都寫
       const mgrOnly = !!u.needMgr && !u.need;
       // 打卡系統「正職上班日要滿 8 小時」「兩家上班合計…」的原句照原文顯示（2026-11-25），不接在「要補齊：」後面變成「請同仁補正職上班日…」；其餘要補的單照舊
@@ -287,30 +289,63 @@ export function renderQuick(ctx) {
     const f = fresh ? { fresh: true } : {};
     const [rq, pd] = await Promise.all([rd('mgr_req_day', Object.assign({ date }, f)), rd('mgr_req_pending', f)]);
     if (((rq && rq.failed) || []).length || ((pd && pd.failed) || []).length) throw new Error('部分門市讀不到');
-    return { appr: apprFrom(rq), pending: Array.isArray(pd && pd.items) ? pd.items : [] };
+    return { appr: apprFrom(rq), pending: Array.isArray(pd && pd.items) ? pd.items : [], stale: !!((rq && rq.mirror_stale) || (pd && pd.mirror_stale)) };
   }
-  async function refreshReqs() { const r = await readReqs(st.date); st.appr = r.appr; st.pending = r.pending; }
+  async function refreshReqs() { const r = await readReqs(st.date); st.appr = r.appr; st.pending = r.pending; if (r.stale && !S.all) st.reqStale = true; }      // 讀到副本舊值就記旗標（2026-11-23），送出前才會直接問打卡
+  // 剛剛在這一頁核定成功的人（2026-11-23，交叉審查 #372 第二輪）：之後任何一次重讀（誰觸發、成功或失敗都一樣）回來的名單，
+  // 如果顯示他「還沒核定」（已經顯示核定的不動）、而且那份資料是副本舊值（回應帶 mirror_stale），或打卡端版本（ver）跟核定當下送出時帶的一樣（＝不比核定當下新），
+  // 就沿用剛才核定成功的內容，不改回未核定；回來的資料版本不一樣（確實較新，例如核定後又被別人作廢）、或超過 10 分鐘，就照回來的資料。
+  // 版本是不透明字串，只能比「一不一樣」：核定會讓打卡端版本變，所以跟核定當下一樣＝還是核定之前的資料。
+  const APPR_GUARD_MS = 10 * 60 * 1000;
+  // 記錄以「登入身分＋店別＋日期」分開存（員工鍵 Q.keyOf：全部門市有 store、單店列沒有 store；不同日期、不同店、換身分都各是一份，互不影響）
+  const apprReg = (date, create) => {
+    const k = [S.key, S.asStore, S.all ? 'all' : '', date].join('|');
+    if (!st.justAppr) st.justAppr = new Map();
+    let m = st.justAppr.get(k);
+    if (!m && create) st.justAppr.set(k, (m = new Map()));
+    return m || null;
+  };
+  function noteApproved(date, emp, ap, ver0) {
+    if (!date || !emp || !ap) return;
+    const v = ver0 !== undefined ? ver0 : emp.ver;
+    apprReg(date, true).set(Q.keyOf(emp), { ap, ver0: typeof v === 'string' ? v : '', at: Date.now() });
+  }
+  const dropApproved = (key) => { const m = apprReg(st.date, false); if (m) m.delete(key); };      // 背景送出被退回、薪資鎖月擋下：不是核定成功，不保護
+  function guardApproved(date, emps, stale) {
+    const m = apprReg(date, false);
+    if (!m || !m.size || !Array.isArray(emps)) return emps;
+    return emps.map((e) => {
+      const key = Q.keyOf(e), j = m.get(key);
+      if (!j) return e;
+      if (e.approved) { j.ap = e.approved; return e; }      // 回來的資料已經是核定：照回來的（記著它，之後又來一份沒核定的舊資料才擋得住）
+      if (Date.now() - j.at > APPR_GUARD_MS || !(stale || (j.ver0 && e.ver === j.ver0))) { m.delete(key); return e; }      // 確實較新（版本不一樣、沒標過期）或太久了：照回來的
+      return Object.assign({}, e, { approved: j.ap });
+    });
+  }
   // 逾時後確認這張單現在的狀況：pending／approved／gone（不在待審也沒核准）
   async function reqFate(id, store, date) {
     const r = await readReqs(date);
     st.pending = r.pending; if (date === st.date) st.appr = r.appr;
+    if (r.stale && date === st.date && !S.all) st.reqStale = true;
     if (r.pending.some((x) => String(x.id) === String(id) && (x.store || '') === (store || ''))) return 'pending';
     return Object.values(r.appr).some((list) => (list || []).some((x) => String(x.id) === String(id))) ? 'approved' : 'gone';
   }
   // 逾時或連線中斷：寫入可能其實成功了。先重讀當天的人與申請再判斷，已成功就當完成或接下一步，沒成功才讓主管重送
   const uncertain = (e) => !!e && (['TIMEOUT', 'UPSTREAM', 'NETWORK'].includes(e.code) || !e.code || /逾時|太久|沒有回應|連線|網路/.test(e.message || ''));
-  async function reconcile(fresh) {                           // 三份都讀到才一起換，中途失敗不留半套；fresh＝直接問打卡、不用副本
+  async function reconcile(fresh, tk) {                       // 三份都讀到才一起換，中途失敗不留半套；fresh＝直接問打卡、不用副本；tk＝發起時的載入代次（之後重新載入過就不套，2026-11-23）
     const date = st.date;
     const [d, r] = await Promise.all([rd('mgr_day', Object.assign({ date }, fresh ? { fresh: true } : {})), readReqs(date, fresh)]);
     if (((d && d.failed) || []).length) throw new Error('部分門市讀不到');
-    if (date !== st.date) return;
-    if (Array.isArray(d && d.employees)) st.emps = d.employees;
+    if (!Array.isArray(d && d.employees)) throw new Error('名單讀不到');      // 回了成功卻沒有名單：當作沒讀到最新資料（2026-11-24 獨立審查第 6 條），不拿舊名單當新的
+    if (date !== st.date || (tk !== undefined && tk !== st.tok)) return;
+    if (Array.isArray(d && d.employees)) st.emps = guardApproved(date, d.employees, !!(d && d.mirror_stale));
     st.appr = r.appr; st.pending = r.pending;
+    if (!S.all) { st.mirrorStale = !!(d && d.mirror_stale) && !fresh; st.reqStale = r.stale && !fresh; }      // 全部門市：伺服器把各店的過期旗標併成整份一個，分不出是哪一家，記了會讓一家店讀不到時連別家店的一鍵核定也送不出；這條路徑沿用原本的做法（不更新旗標）。單店才記      // 這次讀到的是不是副本舊值（2026-11-23）：直接問打卡（fresh）一律不是；不然 freshEnough 會把剛重讀過的舊副本當最新放行
   }
   async function readDay(date) {
     if (st.dayPre && st.dayPre.has(date)) { const p = st.dayPre.get(date); st.dayPre.delete(date); return p; }      // 副本先算出要看哪一天，已經先向打卡讀了
     const [d, rq] = await Promise.all([rd('mgr_day', { date }), rd('mgr_req_day', { date })]);
-    return { emps: Array.isArray(d.employees) ? d.employees : [], appr: apprFrom(rq), failed: [].concat((d && d.failed) || [], (rq && rq.failed) || []), elsewhere: Array.isArray(d && d.elsewhere) ? d.elsewhere : [], mirrorAt: (d && d.mirror_at) || 0, mirrorStale: !!((d && d.mirror_stale) || (rq && rq.mirror_stale)), mf: mirrorFlags(d, rq) };
+    return { emps: guardApproved(date, Array.isArray(d.employees) ? d.employees : [], !!(d && d.mirror_stale)), appr: apprFrom(rq), failed: [].concat((d && d.failed) || [], (rq && rq.failed) || []), elsewhere: Array.isArray(d && d.elsewhere) ? d.elsewhere : [], mirrorAt: (d && d.mirror_at) || 0, mirrorStale: !!((d && d.mirror_stale) || (rq && rq.mirror_stale)), mf: mirrorFlags(d, rq) };
   }
   // Mac mini 記得的上次資料先顯示（2026-11-10 Eason）：灰色不能按，最新資料到了整份換掉。少任何一份就不顯示
   // 都核完時列出今天的出勤名單（2026-11-16 Eason「都核完時直接列出今天的出勤名單」）：只看、不能核定（今天的班還沒結束，隔天才列入待核定）。
@@ -428,22 +463,26 @@ export function renderQuick(ctx) {
   function showNewer() {      // 固定在畫面下方的一條（不佔版面、捲到哪都看得到），不呼叫 render()
     if (root.querySelector('#dqNewer')) return;
     const nb = h('div', 'dq-newer', '打卡系統有更新的資料 ', { id: 'dqNewer', role: 'status' });
-    nb.append(btn('btn ghost sm', '更新', () => {
+    const go = btn('btn ghost sm', '更新', () => {
+      if (st.busy) return;      // 送出中、處理中不換資料（處理中這條是 inert，按不到）
       const c = [...root.querySelectorAll('.dq-card[data-key]')].find((x) => x.getBoundingClientRect().bottom > 60);      // 記住正在看的那張卡，更新後讓它留在畫面同一個位置
       st.anchor = c ? { key: c.dataset.key, top: c.getBoundingClientRect().top, until: Date.now() + 10000 } : null;
       const f = st.newerData; st.newer = false; st.newerData = null; if (f) { f(); render(); } else load();
-    }, { id: 'dqNewerGo' }));
+    }, { id: 'dqNewerGo' });
+    if (st.holds.size) go.disabled = false;      // 處理中：整條 inert（holdMark），放開後就能按，不靠 disabled（放開時不一定重畫）
+    nb.append(go);
     root.append(nb);
+    if (st.holds.size) holdMark();
   }
   async function revalidate(tok, n) {
     if (tok !== st.tok || !live() || !st.date || st.freshDone) return;      // 剛按「直接向打卡系統讀取」拿到最新的：不再拿副本來比（副本可能還是舊的）
-    if (st.busy || st.loading) return revalidateSoon(tok, n + 1);
+    if ((st.busy && !st.holds.size) || st.loading) return revalidateSoon(tok, n + 1);      // 一鍵核定寫入中：等。處理中（手動修改送出、確認框開著、核定後重讀）照舊讀來比，有變只插「有更新的資料」那條（busyHere），不換資料
     const date = st.date, wantLeave = !!S.leaveMirrorStale;
     let lp = null;
     if (wantLeave) { const old = S.leave; S.leave = null; S.leaveP = null; lp = loadLeave().catch(() => null); S.leave = old; }      // 舊額度留著用到新的回來（中途重畫不會變成沒有額度）
     const [d, rq, r] = await Promise.all([rd('mgr_day', { date }), rd('mgr_req_pending'), rd('mgr_req_day', { date }), lp]);
     if (tok !== st.tok || !live() || st.date !== date) return;
-    const emps = Array.isArray(d && d.employees) ? d.employees : null, pending = Array.isArray(rq && rq.items) ? rq.items : null, appr = apprFrom(r);
+    const emps = Array.isArray(d && d.employees) ? guardApproved(date, d.employees, !!(d && d.mirror_stale)) : null, pending = Array.isArray(rq && rq.items) ? rq.items : null, appr = apprFrom(r);
     if (!emps || !pending) return revalidateSoon(tok, n + 1);
     const changed = JSON.stringify(emps) !== JSON.stringify(st.emps) || JSON.stringify(pending) !== JSON.stringify(st.pending) || JSON.stringify(appr) !== JSON.stringify(st.appr);
     const stillStale = !!(d.mirror_stale || rq.mirror_stale || r.mirror_stale || S.leaveMirrorStale);
@@ -455,7 +494,9 @@ export function renderQuick(ctx) {
     if (stillStale) revalidateSoon(tok, n + 1);
   }
   async function load() {
-    if (st.busy) return;                                      // 寫入途中不換資料（含「重新載入」鈕）
+    if (st.holds.size) { st.navAfter = 'reload'; holdMark(); return; }      // 處理中：排到放開那一刻再載入；以最後一次按的為準（蓋掉先前排的換日期，2026-11-24 獨立審查第 8 條）
+    if (st.busy) return;                                      // 一鍵核定寫入途中不換資料（含「重新載入」鈕）
+    st.advAfter = false;
     const tok = ++st.tok;
     st.loading = true; st.error = null; st.ui = {}; st.peekAt = 0; st.peekSaved = null; st.checking = false; st.ckKeys = null; st.ckFail = '';
     // 已核定：電腦版與手機都預設收起（同改版前；原型電腦版是攤開，但改版前的行為與 e2e 期望是收起，不在「只改外觀」範圍內改動）；主管點開後記在這台裝置
@@ -471,7 +512,7 @@ export function renderQuick(ctx) {
     const round1 = Promise.all([st.manual ? null : readPend(opt), rd('mgr_req_pending', opt)]).catch(() => [null, null]);
     peekFirst(tok, () => fresh, round1).catch(() => {});
     // 副本已經知道要看哪一天：同時向打卡確認那天的名單，不等申請清單回來才開始（2026-11-10）
-    const preRead = (date) => { if (!date || st.dayPre.has(date)) return; const p = (async () => { const [d, rq2] = await Promise.all([rd('mgr_day', { date }), rd('mgr_req_day', { date })]); return { emps: Array.isArray(d.employees) ? d.employees : [], appr: apprFrom(rq2), failed: [].concat((d && d.failed) || [], (rq2 && rq2.failed) || []), elsewhere: Array.isArray(d && d.elsewhere) ? d.elsewhere : [], mirrorAt: (d && d.mirror_at) || 0, mirrorStale: !!((d && d.mirror_stale) || (rq2 && rq2.mirror_stale)), mf: mirrorFlags(d, rq2) }; })(); p.catch(() => {}); st.dayPre.set(date, p); };
+    const preRead = (date) => { if (!date || st.dayPre.has(date)) return; const p = (async () => { const [d, rq2] = await Promise.all([rd('mgr_day', { date }), rd('mgr_req_day', { date })]); return { emps: guardApproved(date, Array.isArray(d.employees) ? d.employees : [], !!(d && d.mirror_stale)), appr: apprFrom(rq2), failed: [].concat((d && d.failed) || [], (rq2 && rq2.failed) || []), elsewhere: Array.isArray(d && d.elsewhere) ? d.elsewhere : [], mirrorAt: (d && d.mirror_at) || 0, mirrorStale: !!((d && d.mirror_stale) || (rq2 && rq2.mirror_stale)), mf: mirrorFlags(d, rq2) }; })(); p.catch(() => {}); st.dayPre.set(date, p); };
     if (st.manual) preRead(st.manual);
     else round1.then(([p, r]) => {
       if (tok !== st.tok || !live() || !p || p.snapshot_kind !== 'replica' || !r || !r.snapshot_at) return;
@@ -591,6 +632,7 @@ export function renderQuick(ctx) {
         pairs.forEach(([p, it, core]) => {
           const r = rs.find((x) => x.emp_id === String(it.emp_id));
           if (!r) return;
+          const pe = empOf(p.key); if (pe && pe.approved) return;      // 檢查送出後、結果回來前這個人已經核定了：結果不套（2026-11-23；晚到的薪資鎖月結果不然會把已核定的卡片改成「薪資已鎖定」、清空按鈕）
           if (isRecent(r)) U(p.key).recent = true; else if (U(p.key).recent) U(p.key).recent = false;      // 剛有異動（伺服器沒等資料更新就先判）：卡片標一行；伺服器開關關著＝永遠不會設
           if (r.error === 'pay_locked') { U(p.key).locked = String(r.message || '這個月薪資已鎖定，請先到薪資頁解鎖這個月'); return; }      // 薪資鎖月：不是缺單，不列「要補齊」
           const pay = Object.assign({}, it); delete pay.emp_id;
@@ -641,7 +683,7 @@ export function renderQuick(ctx) {
     if (st.checking) { (st.ckAgain || (st.ckAgain = new Set())).add(key); return; }
     if (Q.checkTargets(st.people).some((p) => p.key === key)) startCheck(st.tok, new Set([key]));
   }
-  // 這天都處理完了 → 自動換下一天
+  // 這天都處理完了 → 自動換下一天（一次只處理一筆之後，這裡被叫到時不會有送出或重讀在途：核定成功的重讀放開「處理中」之後才叫）
   async function afterChange() {
     recompute();
     if (st.date && secs().left === 0) { st.manual = null; await load(); } else render();
@@ -670,7 +712,13 @@ export function renderQuick(ctx) {
     return false;
   }
   // 手動修改卡片送出前（approve.js 的 __beforeSubmit）：畫面是副本舊值時，直接向打卡重讀這位同仁這天，資料（打卡、核定、申請、版本）有變就不送
-  async function freshEmp(key) {
+  async function freshEmp(key, emp0) {
+    // 這張卡是用舊版本建的（頁面已經讀到這位同仁這天的新版本，例如核定成功後的重讀回來了）：不送，照最新資料重建（2026-11-23 #382 第三輪擋項 1；不然會帶舊 base_ver 被打卡端擋下）
+    const cur = empOf(key), vOf = (e) => (e ? String(e.ver || '') + '|' + String(e.calc_ver || '') : 'gone');
+    if (emp0 && vOf(cur) !== vOf(emp0)) {
+      st.fineEls.delete(key); st.toast = '資料剛更新，請確認後再送（' + ((cur || emp0).name || '') + ' 的打卡、申請、待審單或核定有變動）'; recompute(); render();
+      return '資料剛更新，請確認後再送';
+    }
     if (UX.miniRow(empOf(key))) return true;      // 考勤第 1 批 A13：新流程店不重讀這位同仁這天（靠版本；被退時卡片有「重新載入這天」）
     if (!fromStale()) return true;
     const strip = (e) => (e ? JSON.stringify(Object.assign({}, e, { __mirror: undefined })) : '');
@@ -689,14 +737,18 @@ export function renderQuick(ctx) {
   }
 
   // 主管自己選日期（前一天／後一天）：最多到今天；這天處理完回到自動找下一個待處理的日子
-  function gotoDate(date) { if (date !== st.date) cancelSyncWaits(); st.manual = date; st.toast = ''; st.failLine = ''; load(); }      // 換日期（換一批同仁）：正在等的「資料更新中」取消（#354）
-  function backToAuto() { st.manual = null; st.toast = ''; st.failLine = ''; load(); }
+  function gotoDate(date) {
+    if (st.holds.size) { st.navAfter = date; holdMark(); return; }      // 處理中：排到這一筆處理完才換（holdOff）。不在這裡取消「資料更新中」（2026-11-24 獨立審查第 1 條：自動重送那一趟可能已寫入，取消就看不到結果）；放開後真的換日期時才取消（下一行）
+    if (date !== st.date) cancelSyncWaits(); st.manual = date; st.toast = ''; st.failLine = ''; load();
+  }      // 換日期（換一批同仁）：正在等的「資料更新中」取消（#354）
+  function backToAuto() { if (st.holds.size) { st.navAfter = 'auto'; holdMark(); return; } st.manual = null; st.toast = ''; st.failLine = ''; load(); }
   function navEl() {
     const cur = st.manual || st.date || todayNow();
-    const off = st.busy || (st.loading && !st.manual);
+    const off = (st.busy && !st.holds.size) || (st.loading && !st.manual);      // 處理中（holds）可以按：排到處理完才換（gotoDate）
+    const to = () => (st.navAfter && st.navAfter !== 'auto' && st.navAfter !== 'reload' ? st.navAfter : cur);      // 處理中連按：從排好的那天再往前／往後
     const nav = h('div', 'dq-nav');
-    const prev = btn('dq-navb', '‹ 前一天', () => gotoDate(C.addDaysStr(cur, -1)), { id: 'dqPrev' });
-    const next = btn('dq-navb', '後一天 ›', () => gotoDate(C.addDaysStr(cur, 1)), { id: 'dqNext' });
+    const prev = btn('dq-navb', '‹ 前一天', () => gotoDate(C.addDaysStr(to(), -1)), { id: 'dqPrev' });
+    const next = btn('dq-navb', '後一天 ›', () => { if (to() < todayNow()) gotoDate(C.addDaysStr(to(), 1)); }, { id: 'dqNext' });
     prev.disabled = off; next.disabled = off || cur >= todayNow();
     // 手機窄螢幕只留箭頭（「前一天」「後一天」收進 dq-navt，CSS 窄的時候藏起來；讀螢幕照樣念得到）
     prev.textContent = ''; prev.append(h('span', null, '‹'), h('span', 'dq-navt', ' 前一天')); prev.setAttribute('aria-label', '前一天');
@@ -705,7 +757,7 @@ export function renderQuick(ctx) {
     const di = h('input', 'dq-date', null, { type: 'date', id: 'dqDate', 'aria-label': '選日期', max: todayNow() });
     di.value = cur; di.disabled = off; di.onchange = () => { if (di.value && di.value <= todayNow()) gotoDate(di.value); };
     nav.append(di);
-    if (st.manual) { const b = btn('dq-navb', '回待處理', backToAuto, { id: 'dqAuto' }); b.disabled = st.busy; nav.append(b); }
+    if (st.manual) { const b = btn('dq-navb', '回待處理', backToAuto, { id: 'dqAuto' }); b.disabled = off; nav.append(b); }
     nav.append(next);
     // 「核定今天」（2026-11-19 Eason 搬到日期列）：出現條件同下方「今天的出勤」那塊（都核完、沒有讀不到的門市、沒有超出可看的日子、今天的名單已開始讀），停用條件同原本（送出中）
     if (!st.date && !st.failed.length && !st.capped && st.todayView) {
@@ -725,14 +777,114 @@ export function renderQuick(ctx) {
     render();
   }
   const fineShown = (key) => (st.detail ? !U(key).fold : st.fine.has(key));
+  // 一次只處理一筆（2026-11-23 #382 第三輪；取代第一、二輪的「送出在途保留卡片、延後重新載入與換天」）：
+  //   手動修改卡的送出（從按下送出，含確認框、送出前重讀、查額度，到送出結束）、卡上會送出的動作（審單與審完重讀、作廢、幫同仁開單、人資退回），
+  //   以及核定成功後的重讀（直接問打卡，回來才放開），都要先拿到「處理中」。拿著的時候：
+  //   (1) st.busy＝true：一鍵核定、重新載入、背景再問都不動（原本一鍵核定就是這樣）；別張卡按送出會被拒絕（卡上寫「前一筆還在處理中」）；
+  //   (2) 日期列以外整頁 inert（不能點、不能填），上方寫「處理中」；(3) 換日期只記一個 navAfter，放開的那一刻才換（holdOff）。
+  //   所以送出途中頁面不重新載入、不換天、細調卡不被換掉；重讀回來之前也按不到下一筆（不會拿舊版本送）。
+  //   不變量：holds 空的 ⇔ 這套沒有拿著 st.busy；navAfter 只在放開的那一刻被拿來用一次；其他地方都不延後東西。
+  //   owner＝哪一筆（卡片本身，或核定成功後重讀的記號）；同一張卡在自己的送出途中再拿（例如審完單接著重讀）算同一筆。force＝頁面自己接手（核定成功後的重讀）。
+  const HOLD_SLOW_MS = 10000;
+  // 處理中超過 10 秒補的一句：A4 主管 2026-11-26 維持現行（版本一）
+  const HOLD_SLOW_TEXT = '打卡系統回應比較慢，最多等 45 秒；超過會停下來告訴你結果。';
+  const HOLD_SLOW_SYNC = '打卡系統還在更新這位同仁的資料，最久可能要等到 1 分半鐘；超過會停下來告訴你結果。';      // A4 維持現行（主管 2026-11-26）：遇到「資料更新中」自動等待時（最久 90 秒）改用這句
+  // B1 沿用（主管 2026-11-26 沒改）：核定成功、但之後重新讀取沒有完成（逾時或連不上）
+  const REREAD_FAIL = '已核定，但重新讀取這天的資料沒有完成。請重新整理頁面確認後再繼續。';
+  // 這一筆失敗或結果不確定（2026-11-24 第五版，獨立審查第 3 條）：結果可能寫在送出結果（.du-result）、卡上審單（.du-rq-msg）、人資退回／作廢（.du-reqnote）三處；
+  //   放開時把「這一筆新出現的」記下來：排了換日期就帶到新畫面上方；結果不確定另記在 carry.unsure（上方獨立一行）；頁面已被換掉（換門市）就交給新頁面（carry.fails）
+  const FAIL_CARRY = '換日期前，這幾位沒有完成（原因寫在括號）：';      // A2 版本三（主管 2026-11-26「全部照推薦」）
+  const PREV_CARRY = '剛才換門市前，這幾位沒有完成（原因寫在括號）：';      // A3 版本二（主管 2026-11-26）
+  const UNSURE_LINE = '這幾位不確定有沒有送到打卡系統，請重新整理頁面確認核定狀態：';      // A1 版本三（主管 2026-11-26）
+  const pfx = () => ((ctx.session && ctx.session.code) || '') + '|' + ((S.meta && S.meta.clockStore) || '') + '|' + (S.all ? 'all' : '') + '|';
+  const cardBad = (card) => {
+    const out = [], r = card.querySelector('.du-result.bad:not([hidden])');
+    if (r && r.textContent) out.push(r.textContent);
+    card.querySelectorAll('.du-rq-msg.bad, .du-reqnote').forEach((m) => { if (/^\s*✕/.test(m.textContent || '')) out.push(m.textContent); });
+    return out.map((t) => t.replace(/^\s*✕\s*/, '').trim()).filter(Boolean);
+  };
+  function noteBad(card) {
+    const before = card.__badBefore || []; card.__badBefore = null;
+    const add = cardBad(card).filter((t) => !before.includes(t));
+    if (!add.length) return false;
+    const key = card.__dqKey, date = card.__dqDate || st.date, name = (empOf(key) || {}).name || key;
+    if (add.some((t) => t.includes(UNSURE_MSG))) carry.unsure.set((card.__dqPfx || pfx()) + date + '|' + key, { label: Q.dayLabel(date, todayNow()) + ' ' + name, at: Date.now() });
+    const line = name + '（' + add.join('；') + '）';
+    if (live() && root.isConnected) { (st.failMsgs || (st.failMsgs = [])).push(line); st.fine.add(key); U(key).fold = false; }      // 送出途中被收起來的卡：打開，原因看得到
+    else { carry.fails.push(line); if (carry.ping) carry.ping(); }
+    return true;
+  }
+  function holdOn(owner, force) {
+    if (!force && st.busy && !st.holds.has(owner)) return false;
+    if (!st.holds.has(owner) && owner && owner.nodeType === 1) owner.__badBefore = cardBad(owner);      // 卡片上原本就有的錯誤字不算這一筆的
+    st.holds.set(owner, (st.holds.get(owner) || 0) + 1);
+    if (!st.busy) {
+      st.busy = true; st.holdRendered = false;
+      const since = st.holdSince = Date.now();
+      setTimeout(() => { if (st.holds.size && st.holdSince === since) holdMark(); }, HOLD_SLOW_MS + 50);      // 等超過 10 秒：那一行補一句（holdMark）
+    }
+    holdMark();
+    return true;
+  }
+  // 回 true＝放開時照 navAfter 換了日期（呼叫的人不用再換天或重畫）
+  function holdOff(owner, defer) {
+    const n = (st.holds.get(owner) || 0) - 1;
+    if (n > 0) { st.holds.set(owner, n); return false; }
+    if (!st.holds.delete(owner)) return false;
+    const bad = owner && owner.nodeType === 1 ? noteBad(owner) : false;
+    if (st.holds.size) return false;
+    st.busy = false;
+    if (!live() || !root.isConnected) return false;      // 這一頁已經被換掉（換門市整頁重建）：不動（失敗原因已交給新頁面，noteBad）
+    holdMark();      // 拿掉 inert 與「處理中」那行（不搬動卡片，輸入框焦點留著）
+    const fm = st.failMsgs || []; st.failMsgs = [];
+    const om = st.okMsgs || []; st.okMsgs = [];
+    clearHoldMsgs();      // 一鍵核定／別筆處理中時按卡片被擋的紅字：放開後清掉（驗收 C）
+    if (st.navAfter) {      // 主管按的換日期（或重新載入）優先；這次失敗的原因寫在新畫面上方
+      const d = st.navAfter; st.navAfter = null; st.advAfter = false;
+      const line = [st.failLine, fm.length ? FAIL_CARRY + fm.join('；') : ''].filter(Boolean).join('　');
+      if (d === 'auto') backToAuto(); else if (d === 'reload') load(); else gotoDate(d);
+      if (line || om.length) { st.failLine = line; if (om.length) st.toast = [...new Set(om)].join('；'); render(); }
+      return true;
+    }
+    if (st.advAfter) { st.advAfter = false; afterChange(); return true; }      // 核定成功放開時別的一筆還拿著（mini 店不重讀時可能同時結束）：最後放開的人做自動換天
+    if (bad || (!defer && st.holdRendered)) render();      // 處理中重畫過（按鈕照 busy 停用了）、或這筆失敗（上方要多一行）：重畫一次
+    return false;
+  }
+  // 卡片上「前一筆還在處理中」的紅字（approve.js／request.js 的 inflight 被擋時寫，標 data-hold）：處理中結束就清掉，不留著（2026-11-24 驗收 C）
+  function clearHoldMsgs() {
+    root.querySelectorAll('[data-hold-msg]').forEach((el) => {
+      el.textContent = ''; delete el.dataset.holdMsg;
+      if (el.classList.contains('du-result')) { el.hidden = true; el.className = 'du-result'; } else el.className = 'du-rq-msg';
+    });
+  }
+  function holdMark() {
+    if (!live()) return;
+    const on = st.holds.size > 0, old = root.querySelector('#dqHold');
+    if (old) old.remove();
+    root.classList.toggle('dq-holding', on);
+    for (const el of root.children) {
+      if (el.classList.contains('dq-head')) continue;
+      if (on && !el.inert) { el.inert = true; el.dataset.hold = '1'; } else if (!on && el.dataset.hold) { el.inert = false; delete el.dataset.hold; }
+    }
+    const di = root.querySelector('#dqDate'), cur = st.manual || st.date;
+    if (di && cur && di.value !== cur) di.value = cur;      // 日期欄一律是名單那一天（處理中選的日期排在 navAfter，換了才顯示）
+    if (!on) return;
+    const to = st.navAfter === 'auto' ? '待處理的日子' : st.navAfter && st.navAfter !== 'reload' ? Q.dayLabel(st.navAfter, todayNow()) : '';
+    const slow = Date.now() - (st.holdSince || Date.now()) >= HOLD_SLOW_MS;
+    const line = h('div', 'dq-holdline', '處理中：' + (to ? '這一筆處理完後換到' + to + '…' : '等這一筆送出（和送出後重新讀取）完成，才能做下一筆…') + (slow ? (document.getElementById('du-syncwait') ? HOLD_SLOW_SYNC : HOLD_SLOW_TEXT) : ''), { id: 'dqHold', role: 'status' });
+    const head = root.querySelector('.dq-head');
+    if (head) head.after(line); else root.prepend(line);
+  }
   function fineEl(p) {
     let c = st.fineEls.get(p.key);
     if (!c) {
+      if (st.rereading && st.rereading.has(p.key)) return null;      // 剛核定成功、重讀還沒回來：這張細調卡的版本還是核定前的，先不建，等讀到新版本再建（2026-11-23）
       const emp = empOf(p.key); if (!emp) return null;
       const date = st.date;
       const pendAll = st.pending.filter((it) => it.date === date && Q.keyOf(it) === p.key && !st.handled.has(hid(it)));      // 連審不了的（本人的、要上層審的）也帶進去：細調卡擋核定要看全部待審單（2026-11-19）
       const pend = reqShown(pendAll);
-      c = fineCard(emp, date, { reqs: st.appr[p.key] || [], pending: pend, pendingAll: pendAll, current: () => live() && st.date === date, defer: true, beforeSubmit: () => freshEmp(p.key) });
+      const card = c = fineCard(emp, date, { reqs: st.appr[p.key] || [], pending: pend, pendingAll: pendAll, current: () => live() && st.date === date, defer: true, beforeSubmit: () => freshEmp(p.key, emp), onSubmit: (on) => (on ? holdOn(card) : (holdOff(card), true)) });
+      c.__dqKey = p.key; c.__dqDate = date; c.__dqPfx = pfx();      // 放開時記失敗與結果不確定用（noteBad）
       st.fineEls.set(p.key, c); st.fineNew.push(c);
     }
     const w = h('div', 'dq-fine'); w.append(c);
@@ -854,12 +1006,13 @@ export function renderQuick(ctx) {
       watchJob(res.job, (it) => {
         if (st.date !== date || !emp1.approved || emp1.approved.queued !== res.job) return;
         if (it.state === 'done') { emp1.approved = it.result && it.result.approved_hours !== undefined ? it.result : Object.assign({}, emp1.approved, { status_text: '已送出', queued: null }); recompute(); render(); return; }
-        emp1.approved = null;
+        emp1.approved = null; dropApproved(Q.keyOf(emp1));
         if (/薪資已鎖定/.test(it.msg || '')) { U(p.key).locked = it.msg; st.toast = ''; }      // 薪資鎖月：背景被退回也照前景，列在「現在不能核定」、不給「再核定一次」；「已核定 N 人」的提示收掉（整個月都送不進去）
         else Object.assign(U(p.key), { failed: '被退回：' + (it.msg || '請重新核定'), failedDiff: /^核定和打卡差/.test(it.msg || '') });      // 要填原因：按鈕改「選原因」，跟前景一樣
         reconcile().catch(() => {}).then(() => { recompute(); render(); });      // 重讀這天：拿最新的資料（版本）才能重核
       });
     } else emp1.approved = res;
+    if (!(res && res.queued)) noteApproved(payload.date, emp1, emp1.approved, payload.base_ver || '');      // 背景送出（queued）的暫記不當成核定成功的內容保護：它由背景工作結果接手
     U(p.key).failed = ''; U(p.key).ask = null; U(p.key).msg = '';
     return res;
   }
@@ -920,6 +1073,7 @@ export function renderQuick(ctx) {
     if (st.busy) return;
     const u = U(p.key);
     if (a.id === 'full') return goFull(p);
+    { const ea = empOf(p.key); if (ea && ea.approved && a.id !== 'skip') { recompute(); render(); return; } }      // 已核定的人沒有任何要送出的按鈕（畫面還沒重畫時留著的舊按鈕也不送，2026-11-23）
     if (st.checking && grayKeys('run').has(p.key)) return;      // 檢查中（灰組）只能手動修改（2026-11-18）
     if (a.id === 'wait') return addWait(p);
     if (a.id === 'skip') { skipSet(skipKey(st.date, p.key)); u.ask = null; return afterChange(); }
@@ -1300,6 +1454,7 @@ export function renderQuick(ctx) {
   // 能不能「請同仁補單」：缺卡、缺單、排休有打卡、送出前檢查說要補齊（今天還沒下班、等上層審核這種不是缺單，不給）
   function canWait(p) {
     if (st.waits === null || !canWriteRow('hours', p.empId, p.store)) return false;
+    if ((empOf(p.key) || {}).approved) return false;      // 已核定的人：頁面記著核定前的「要補齊」也不給「請同仁補單」（2026-11-23）
     if (p.status !== 'abnormal' && p.status !== 'blocked') return false;
     if (/今天還沒下班|跨夜班還沒下班|等上層審核/.test(p.tag || '')) return false;
     if (U(p.key).needMgr && !U(p.key).need) return false;      // 只差核定登記假別（主管在手動修改裡登記）：不是同仁補單（2026-11-18）
@@ -1511,6 +1666,7 @@ export function renderQuick(ctx) {
   function render() {
     if (!live()) return;
     const keepScroll = window.scrollY;
+    if (!st.busy) clearHoldMsgs();      // 一鍵核定做完（或換畫面）：卡片上「前一筆還在處理中」的紅字不留（驗收 C）
     root.innerHTML = '';
     const stale = (!!st.peekAt && (st.loading || !!st.error)) || (st.loading && !!st.leaveWait);      // 正在顯示上次資料（或名單到了、假別額度還沒到）
     const s = st.loading && !stale ? null : secs();
@@ -1567,7 +1723,10 @@ export function renderQuick(ctx) {
     }      // 別的原因重畫了：提示行補回來
     if (st.elsewhere.length) root.append(elsewhereCards(st.elsewhere));
     if (st.toast) root.append(h('div', 'dq-toast', st.toast, { role: 'status' }));
+    if (carry.fails.length) st.failLine = [st.failLine, PREV_CARRY + carry.fails.splice(0).join('；')].filter(Boolean).join('　');      // 換門市前送出、換了才結束的那幾筆
     if (st.failLine) root.append(h('div', 'dq-fails', st.failLine, { role: 'alert' }));
+    { const us = [...carry.unsure].filter(([k]) => k.startsWith(pfx())).map(([, v]) => v.label);      // 結果不確定：收起卡片、換日期再換回都還在
+      if (us.length) root.append(h('div', 'dq-fails', UNSURE_LINE + us.join('、'), { id: 'dqUnsure', role: 'alert' })); }
     if (st.ckFail && st.date && s) root.append(ckFailEl());
     // ===== 一張白底表（2026-12-15 重新設計）=====
     // 欄位：同仁＋班別時段｜時間軸（全店共用一條，刻度只在表頭畫一次）｜核定時數｜手動修改。由上到下：要你處理 → 打卡和班表相符（一鍵核定在標題右側）→ 已核定 → 未出勤 → 現在不能核定 → 其他申請；0 筆的不畫。
@@ -1718,6 +1877,8 @@ export function renderQuick(ctx) {
     }
     root.append(foot);
     if (stale) [...root.children].slice(staleFrom).forEach((el) => { el.inert = true; el.classList.add('dq-stale'); });
+    if (st.holds.size) st.holdRendered = true;
+    holdMark();      // 處理中（一次只處理一筆）：日期列以外 inert、上方一行；沒在處理就確定都拿掉
     window.scrollTo(0, keepScroll);
     if (st.fineNew.length) {      // 這次重畫新開的細調卡：一起送檢查（卡片已經放回畫面上了）
       const list = st.fineNew.splice(0), date = st.date;
@@ -1754,23 +1915,62 @@ export function renderQuick(ctx) {
     }
     retPanel.load();
     if (pendDrop(d)) pendPanel.draw();
+    // 前景送出成功（2026-11-23）：馬上把這個人標成已核定、清掉頁面記著的舊檢查結果，不等重讀；事件帶的是後端實際接受並回傳的核定內容（approve.js 的 res），不從畫面反推。
+    // 重讀失敗、或讀到核定前的副本時也維持已核定（guardApproved）；重讀成功且資料確實較新才以重讀為準
+    const ap = d.approved && typeof d.approved === 'object' && d.approved.approved_hours !== undefined ? Object.assign({}, d.approved) : null;      // 回應內容不足以更新卡片（沒有 approved_hours）：下面不走 mini 快路徑，照原本重讀（2026-11-24 驗收 B）
+    { const emp = empOf(key);
+      if (emp && ap) {
+        emp.approved = ap;
+        noteApproved(d.date, emp, ap);
+        Object.assign(U(key), { pass: null, cards: null, need: '', needMgr: '', failed: '', failedDiff: false, pre: false });
+        recompute();
+      } }
     st.toast = '已核定 ' + ((empOf(key) || {}).name || '') + '（手動修改送出）';
-    setTimeout(() => { if (!live() || st.busy) return; st.fine.delete(key); st.fineEls.delete(key); reconcile().then(() => loadWaits()).catch(() => {}).then(() => afterChange()); }, 1200);      // 先讓主管看到細調裡的結果
+    (st.okMsgs || (st.okMsgs = [])).push(st.toast);      // 放開時若排了換日期，新畫面上方照樣寫「已核定」（2026-11-24 驗收 D）
+    carry.unsure.delete(pfx() + d.date + '|' + key);      // 這位同仁之後核定成功：不再是結果不確定
+    // 核定成功後的重讀（直接問打卡，最多約 15 秒）拿著「處理中」（holdOn）：回來、而且主管至少看了 1.2 秒結果，才放開、收起這張卡、照新資料重建或換天。
+    // 這段時間整頁不能做下一筆（不會拿核定前的版本再送，也不會在下一筆送出途中換天）。tk：這一次載入的頁面；處理中不會重新載入，頁面被整個換掉（換門市）才會不一樣
+    // mini 店（回應帶 mini:true，2026-11-24 #382 第五版）：核定由 mini 判、mini 寫，回應就是核定的正本；寫回 Google 中位數 15 秒，這時直接問 Google 只會讀到核定前的列，
+    //   重讀換不到新版本號（同一位同仁再送，伺服器在寫回前回「資料更新中」、寫回後比版本擋下），所以不重讀、不等 1.2 秒，照本機已核定的內容（上面 emp.approved）馬上重建並放開。
+    //   別的同仁的版本不受這一筆影響。沒帶 mini（google 模式的店）照原本：重讀完才放開
+    const tk = st.tok, owner = { reread: key }, mini = !!(ap && ap.mini === true), t0 = Date.now();
+    holdOn(owner, true);
+    (st.rereading || (st.rereading = new Set())).add(key);      // 這段時間若要重建這張細調卡（例如額度晚到），版本還是核定前的：先不建（fineEl）
+    let rereadFail = false;
+    // 等同仁補單清單（duty_wait_list）不在放開前等（獨立審查第 5 條：它卡住會讓整頁一直處理中）：讀到再重畫
+    const reread = mini ? Promise.resolve() : reconcile(true, tk).then(() => { loadWaits().then(() => { if (live() && root.isConnected && tk === st.tok && !st.busy) { recompute(); render(); } }); }).catch(() => { rereadFail = true; });      // 讀不到（逾時、連不上、沒有名單）：照樣放開，上方寫出來
+    Promise.all([reread, new Promise((r) => setTimeout(r, mini ? 0 : 1200))]).then(() => {
+      st.rereading.delete(key);
+      const here = live() && root.isConnected && tk === st.tok;
+      if (here) {
+        st.fine.delete(key); st.fineEls.delete(key);
+        if (rereadFail) st.failLine = REREAD_FAIL;
+        else if (!mini) { const p0 = pfx() + st.date + '|'; for (const [k, v] of [...carry.unsure]) if (k.startsWith(p0) && v.at < t0) carry.unsure.delete(k); }      // 直接問打卡讀到這天最新的：只清這次重讀開始之前加入的（獨立審查第 2 條）
+      }
+      if (!holdOff(owner, here) && here) { if (st.holds.size) st.advAfter = true; else afterChange(); }      // 放開時有排好的換日期就照那個換，不再自動換天；別的一筆還拿著就交給最後放開的人
+    });
   });
   // 細調裡送出被薪資鎖月擋下（前景失敗、背景被退回）：名單也照一鍵核定被擋的做法，這個人列在「現在不能核定」，不留在核定通過／已核定（送出中）
   root.addEventListener('emp-pay-locked', (e) => {
     const d = e.detail || {}, key = Q.keyOf({ store: d.store || '', emp_id: d.emp_id });
     if (d.date !== st.date) return;
     const emp = empOf(key);
-    if (emp && emp.approved && emp.approved.queued) { emp.approved = null; st.toast = ''; }      // 背景送出中的假結果拿掉；原本就核定過的（重新核定被擋）照舊列在已核定
+    if (emp && emp.approved && emp.approved.queued) { emp.approved = null; st.toast = ''; dropApproved(key); }      // 背景送出中的假結果拿掉；原本就核定過的（重新核定被擋）照舊列在已核定
     U(key).locked = d.msg; U(key).fold = false; st.fine.add(key);      // 細調留著：卡片上的紅字原因還在
     recompute(); render();
   });
-  root.addEventListener('duty-reload-day', () => { if (!st.busy) load(); });
+  carry.ping = () => { if (live() && root.isConnected && !st.loading) render(); };      // 換門市前的那一筆在這一頁開了之後才結束：失敗原因寫上來
+  root.addEventListener('duty-reload-day', () => { if (!st.busy || st.holds.size) load(); });      // 處理中：load 排到放開那一刻（以最後一次按的為準）
   root.addEventListener('duty-manual-cancel', (e) => { const d = e.detail || {}; closeFine(Q.keyOf({ store: d.store || '', emp_id: d.emp_id })); });      // 手動區的「取消手動修改，回到系統建議」
   root.addEventListener('hr-returned', () => retPanel.load());
+  // e2e（mod_duty_interleave）讀頁面狀態用：不改任何東西。pend＝還掛著的協調旗標（全部送出、重讀都結束後應該是空的）
+  root.__dqDebug = () => ({ date: st.date, manual: st.manual, navAfter: st.navAfter, loading: !!st.loading, busy: !!st.busy, vers: Object.fromEntries((st.emps || []).map((e) => [Q.keyOf(e), String(e.ver || '')])),
+    pend: [st.holds.size && 'holds', st.navAfter && 'navAfter', st.busy && 'busy', (st.rereading && st.rereading.size) && 'rereading'].filter(Boolean) });
   render();
-  load();      // load() 會順便讀上方兩個提醒
+  // 上一頁（離開考勤管理、換門市之前）送出的核定還在路上：先等它回來再讀，畫面才看得到那一筆的結果（2026-11-23）；等的時候一樣是「處理中」
+  { const prev = writesSettled(), owner = { prevWrites: true };
+    if (prev) { holdOn(owner, true); prev.then(() => { if (!holdOff(owner, true)) load(); }); }
+    else load(); }      // load() 會順便讀上方兩個提醒
   // 頁面回到前景：台北日期變了、或離開超過 5 分鐘就重新載入（資料與「昨天」都會更新）
   const onVis = () => {
     if (!live()) { document.removeEventListener('visibilitychange', onVis); return; }

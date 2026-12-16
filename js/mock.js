@@ -256,13 +256,14 @@ function route(method, p, q, b, token) {
         cf: () => res(fail('CONFLICT', '你打開之後，這位同仁這天的資料有變動，請看過最新的再核定一次')), net: () => rej(new Error('network down')) }); });      // cf＝伺服器回 409；net＝連不上（fetch 被拒絕）
     }
     if (m[1] === 'duty' && b && b.fresh === true && window.__dutyFreshFail) return new Promise((res) => setTimeout(() => res(fail('TIMEOUT', '打卡系統回應太久，請稍後再試')), 200));      // e2e：「直接向打卡系統讀取」也讀不到（第 1 階段）
-    if (m[1] === 'duty' && window.__dutyUpMs) (window.__dutyReads = window.__dutyReads || []).push({ a: m[2], date: (b && b.date) || '', store: (b && (b.asStore || b.store)) || '', fresh: !!(b && b.fresh), at: Date.now() });      // e2e：記讀了什麼（驗換頁後背景再問不再發）
+    if (m[1] === 'duty' && window.__dutyUpMs) (window.__dutyReads = window.__dutyReads || []).push({ a: m[2], date: (b && b.date) || '', store: (b && (b.asStore || b.store)) || '', fresh: !!(b && b.fresh), op: (b && b.op) || '', at: Date.now() });      // e2e：記讀了什麼（驗換頁後背景再問不再發；op＝全部門市合併讀的動作）
     if (m[1] === 'duty' && window.__dutyUpMs) {      // e2e（2026-11-18 核定工時 3 秒內，mod_duty_fast）：模擬打卡上游延遲 __dutyUpMs；__dutyMirrorFirst＝伺服器副本先給
       const w = window, MF = ['mgr_day', 'mgr_req_day', 'mgr_pending_approvals', 'mgr_req_pending', 'payroll_leave_options'];
       const cold = !!(b && typeof b.date === 'string' && w.__dutyColdBefore && b.date < w.__dutyColdBefore);      // 副本範圍外的日子（冷資料）
       const leaveHard = m[2] === 'payroll_leave_options' && w.__dutyLeaveHard;      // 假別額度剛收到跟假別有關的變動：伺服器照舊等新的
-      if (w.__dutyLeaveFail && m[2] === 'payroll_leave_options') return new Promise((res) => setTimeout(() => res(fail('TIMEOUT', '打卡系統回應太久，請稍後再試')), 300));
-      if (b && b.fresh === true) return new Promise((res) => setTimeout(() => res(duty(m[2], mx, s, b)), w.__dutyFreshMs || 200));      // 送出前重讀：直接問打卡（不給副本）
+      if (w.__dutyLeaveFail && m[2] === 'payroll_leave_options') return new Promise((res) => setTimeout(() => res(fail('TIMEOUT', '打卡系統回應太久，請稍後再試')), (b && b.fresh === true && w.__dutyFreshBy && w.__dutyFreshBy[m[2]]) || 300));      // 直接問打卡的那一趟照 __dutyFreshBy 拖久再失敗（e2e mod_duty_inflight）
+      if (b && b.fresh === true && w.__dutyFreshNoEmp && (m[2] === 'mgr_day' || (m[2] === 'all' && b.op === 'mgr_day'))) return new Promise((res) => setTimeout(() => res(ok({ date: b.date || '' })), 100));      // e2e（2026-11-24 獨立審查第 6 條）：直接問打卡回了成功卻沒有名單
+      if (b && b.fresh === true) return new Promise((res) => setTimeout(() => res(duty(m[2], mx, s, b)), (w.__dutyFreshBy && w.__dutyFreshBy[m[2]] != null ? w.__dutyFreshBy[m[2]] : w.__dutyFreshMs) || 200));      // 送出前重讀：直接問打卡（不給副本）；__dutyFreshBy[動作]＝個別指定（e2e mod_duty_inflight：核定後重讀與送出前查額度分開拉長）
       const onlyActs = Array.isArray(w.__dutyStaleActs) ? w.__dutyStaleActs : null;      // 只有這幾支先給副本舊值（例：名單是新的、已核准申請是舊的，審查 R1）
       if (onlyActs && MF.includes(m[2]) && !onlyActs.includes(m[2])) return duty(m[2], mx, s, b);      // 其他支：馬上回新的
       if (w.__dutyMirrorFirst && MF.includes(m[2]) && !cold && !(b && b.ym) && !leaveHard && (!onlyActs || onlyActs.includes(m[2]))) {      // 副本馬上回；第一次問之後 __dutyUpMs 內都標 mirror_stale 而且是「第一次問到的那份」（舊值，之後資料變了也一樣），之後是新的

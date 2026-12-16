@@ -628,6 +628,9 @@ body.embed.embed-only.embed-tabs .embed-who{justify-content:flex-end}
 .dq-unskip{font:inherit;min-height:44px;width:100%;border:1px dashed var(--line);border-radius:10px;background:#fff;font-weight:700;cursor:pointer}
 .dq-left{font-size:calc(13px * var(--fz));color:#e8e0d4;text-align:right;flex:none}
 .dq-toast{background:#e3f2e9;color:var(--ok);border-radius:10px;padding:9px 14px;font-weight:700;font-size:calc(14px * var(--fz))}
+/* 一頁核定一次只處理一筆（2026-11-23）：處理中整頁（日期列以外）不能按，上方一行說明 */
+.dq-holdline{background:#fff8e1;color:#7a5a00;border-radius:10px;padding:9px 14px;font-weight:700;font-size:calc(14px * var(--fz))}
+.dq-holding>[data-hold]{opacity:.6}
 .dq-fails{background:#fdf0ee;border-left:4px solid var(--red);border-radius:0 8px 8px 0;padding:9px 12px;font-size:calc(13px * var(--fz));overflow-wrap:anywhere}
 .dq-okbox,.dq-ckbox{background:#fff;border:1.5px solid var(--ok);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
 .dq-oktop,.dq-cktop{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}

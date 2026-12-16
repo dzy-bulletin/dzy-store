@@ -2,7 +2,7 @@
 // 核定時數即時算、休息、假別、出差、遲到分鐘）、送出核定。外觀換成營運系統風格，規則與文案不改。
 import { confirmBox } from '../../js/ui.js';
 import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz；資料上沒有曠職時下面幾處都不做事
-import { S, cancelSyncWaits, dutyManager, call, callAll, readPend, pendTake, pendDrop, brk, brkOf, h, failBar, failedStores, loadLeave, staleLeave, leaveFor, rowKey, canWriteRow, canVoidRow, supportTag, rememberOne, snapLabel, tipText, checkOnce, reqShown, refreshReqBadge, reqCanDecide } from './state.js';
+import { S, cancelSyncWaits, dutyManager, call, UNSURE_MSG, callAll, readPend, pendTake, pendDrop, brk, brkOf, h, failBar, failedStores, loadLeave, staleLeave, leaveFor, rowKey, canWriteRow, canVoidRow, supportTag, rememberOne, snapLabel, tipText, checkOnce, reqShown, refreshReqBadge, reqCanDecide } from './state.js';
 import { voidReq, VOID_PLACEHOLDER, VOID_NEED_REASON, VOID_DAY_WARN } from './void-req.js';      // 作廢已核准的申請：申請單總表共用（2026-12-07）
 import { dirProxyHere } from './state.js';      // 總監代開不受 4 天限制（2026-12-01，另起一行：上面那行別的分支也常改）
 import { isSyncCancelled } from './sync-wait.js';      // 資料更新中被取消（換頁、換日期）：不顯示結果（2026-11-21）
@@ -533,6 +533,7 @@ export function fineCard(emp, date, o) {
   const card = buildCard(emp, date, { single: true });      // 手動修改只留一條路（2026-11-24 方案一）：一頁核定裡的手動區用新呈現；完整頁（renderEmployees）照舊
   if (o && typeof o.beforeSubmit === 'function') card.__beforeSubmit = o.beforeSubmit;
   if (o && typeof o.current === 'function') card.__current = o.current;      // 送出前最後檢查：還是目前這天（第三輪審查）
+  if (o && typeof o.onSubmit === 'function') card.__onSubmit = o.onSubmit;      // 一頁核定「一次只處理一筆」（2026-11-23 #382 第三輪）：按下送出到結束（含確認框、重讀、查額度、送出）前叫 onSubmit(true)、結束叫 onSubmit(false)；onSubmit(true) 回 false＝別的一筆還在處理中，這次不開始
   card.classList.add('du-fine');
   if (card.__single) card.classList.add('du-single');      // 新呈現的樣式掛在這個 class 上
   card.__setExpanded(true);
@@ -667,11 +668,11 @@ function buildCard(emp, date, bopt) {
         const why = inp.value.trim();
         if (!why) { msg.textContent = '✕ 退回要寫理由'; return; }
         go.disabled = true; msg.textContent = '送出中…';
-        call('hr_return_create', { store: emp.store, emp_id: emp.emp_id, date, reason: why }).then(r => {
+        inflight(() => call('hr_return_create', { store: emp.store, emp_id: emp.emp_id, date, reason: why }).then(r => {
           delete S.dayCache[date];
           rb.replaceChildren(h('div', 'du-hrret', '已退回給店長重新核定：' + why + (r && r.lock_unknown ? '（沒辦法確認這個月薪資有沒有鎖定，請自己確認）' : '')));
           card.dispatchEvent(new CustomEvent('hr-returned', { bubbles: true }));
-        }, e => { go.disabled = false; msg.textContent = '✕ ' + (e.message || '退回失敗'); });
+        }, e => { go.disabled = false; msg.textContent = '✕ ' + (e.message || '退回失敗'); }), () => { go.disabled = false; msg.textContent = ''; });
       };
       rb.append(inp, go, msg);
       inp.focus();
@@ -926,7 +927,11 @@ function buildCard(emp, date, bopt) {
   body.append(diffBox, preBox, noteEl, actions);
   if (whyEl) body.append(whyEl);
   body.append(result);
-  const say = (cls, text) => { result.className = 'du-result ' + cls; result.hidden = false; result.textContent = text; };
+  const say = (cls, text) => { delete result.dataset.holdMsg; result.className = 'du-result ' + cls; result.hidden = false; result.textContent = text; };
+  // 卡片上會送出的動作（送出核定以外：幫同仁開單、卡上審單與審完重讀、作廢、人資退回）：一頁核定裡也算「處理中」的一筆（別的一筆還在處理就不開始）
+  const HOLD_MSG = '前一筆還在處理中（送出或送出後重新讀取），請等它完成再按';
+  // onRefused：不讓開始時呼叫（例：人資退回鈕在呼叫前就停用了，要還原；2026-11-24 獨立審查第 4 條）
+  const inflight = async (fn, onRefused) => { if (card.__onSubmit && card.__onSubmit(true) === false) { say('bad', '✕ ' + HOLD_MSG); result.dataset.holdMsg = '1'; if (onRefused) onRefused(); return; } try { return await fn(); } finally { if (card.__onSubmit) card.__onSubmit(false); } };
   // single：「系統建議（參考）」一行＝預填完成那一刻的內容（__propose 照打卡＋單算好、申請預填完）；「取消手動修改，回到系統建議」把輸入還原成它。
   //   位置由 quick.js 放在時間軸下面（card.__sysEl）；已核定的卡（重新核定）沒有系統建議，不畫
   const sysEl = single && !emp.approved ? h('div', 'dq-sysref') : null;
@@ -1347,7 +1352,7 @@ function buildCard(emp, date, bopt) {
       hr.value = String(C.ft8Round(Number(gapM[1])));
     }
     kind.onchange = mt.onchange = plPick.onchange = sync; sync();
-    go.onclick = async () => {
+    go.onclick = () => inflight(async () => {
       const k = kind.value;
       const p = { store: emp.store, emp_id: emp.emp_id, date: d, kind: k, reason: why.value.trim() };
       if (k === 'miss') p.miss_type = mt.value;
@@ -1378,7 +1383,7 @@ function buildCard(emp, date, bopt) {
           + (dirMe ? '你開的單要由另一位總監層級主管或系統管理員核准（你自己不能核准）。' + (emp.approved ? '這天已核定過：單子核准後要重新核定。' : '') : ''));
         proxyBox.remove(); proxyBox = null;
       } catch (e) { say('bad', '✕ 開單失敗：' + e.message); go.disabled = false; go.textContent = '送出（幫同仁開單，等總監審核）'; }
-    };
+    });
     if (dirMe && readOnly) proxyBox.classList.add('du-dirproxy');      // 只看名單的總監：lockBody 不鎖這張表
     proxyBox.append(h('div', 'du-proxy-lead', dirMe && !noLine
       ? '你是總監層級，幫同仁開單不受 ' + PROXY_AFTER_DAYS + ' 天限制。開的單要由另一位總監層級主管或系統管理員核准（你自己不能核准）。' + (emp.approved ? '這天已核定過：單子核准後要重新核定。' : '')
@@ -1485,7 +1490,7 @@ function buildCard(emp, date, bopt) {
     // 畫面是伺服器先給的副本舊值（2026-11-19）：送出前先向打卡重讀這位同仁這天，跟畫面不一樣就不送（一頁核定由 quick.js 傳 __beforeSubmit；完整頁用 freshCheck）
     {
       // 考勤第 1 批 A13：新流程店（伺服器標 auth_mini）不重讀——版本必帶、mini 引擎在先讀到自己寫入的副本上比，資料變了照樣退回（卡片給「重新載入這天」）；google 店照舊
-      const chk = UX.miniRow(emp) ? null : card.__beforeSubmit || (S.dayMirrorStale || S.dayReqStale || S.dayPendStale || S.leaveMirrorStale ? () => freshCheck(emp, date, card) : null);
+      const chk = card.__beforeSubmit || (UX.miniRow(emp) ? null : S.dayMirrorStale || S.dayReqStale || S.dayPendStale || S.leaveMirrorStale ? () => freshCheck(emp, date, card) : null);
       if (chk) {
         submit.disabled = true; submit.textContent = '確認最新資料…';
         let okGo = false, why = '';
@@ -1525,9 +1530,10 @@ function buildCard(emp, date, bopt) {
       setBadge(res, C.leavesOf(res));
       card.__pending = false;
       planDone = true; if (card.__planR) card.__showPlan(card.__planR);   // 核定後拿掉跟班表比的提醒
-      card.dispatchEvent(new CustomEvent('emp-approved', { bubbles: true, detail: { emp_id: emp.emp_id, date: approveDate, store: emp.store } }));
+      card.dispatchEvent(new CustomEvent('emp-approved', { bubbles: true, detail: { emp_id: emp.emp_id, date: approveDate, store: emp.store, approved: res } }));
     } catch (e) {
       if (isSyncCancelled(e)) return;      // 畫面已換（資料更新中被取消）：不顯示
+      if (e && (e.code === 'TIMEOUT' || (e.code === 'NETWORK' && !e.notSent))) { say('bad', '✕ ' + UNSURE_MSG); return; }      // 瀏覽器送出時就離線（notSent）：確定沒送出，走下面原本的「核定失敗：連不上系統…」      // 逾時、連不上：這筆可能已經寫進去了（2026-11-23）；重新整理後版本檢查會擋住用舊資料重送
       say('bad', '✕ 核定失敗：' + e.message);
       if (UX.isLeaveRace(e.message)) staleLeave();      // 同一人同一種假剛核定：額度副本清掉，重新載入時重讀
       if (!failHelp(e.message, approveDate) && UX.isVerReject(e.message)) {      // 考勤第 1 批 A13：版本被退（送出前不再重讀）→ 給「重新載入這天」（同背景被退回那顆）
@@ -1539,7 +1545,13 @@ function buildCard(emp, date, bopt) {
     finally { submit.disabled = !!(card.__pending && card.__check && card.__check.error === 'pay_locked' && !e2eNoCore()); submit.textContent = subLabel(); }      // 薪資鎖月：送出鈕維持不能按
   };
   // 送出流程進行中（含確認框、重讀額度那幾個 await）：逾時後晚到的檢查結果不可重畫這張卡、不可動送出鈕
-  { const submitRun = submit.onclick; submit.onclick = async () => { card.__subBusy = true; try { return await submitRun(); } finally { card.__subBusy = false; } }; }
+  // 同一張卡的送出還沒結束又按（綠燈「核定 N 小時」連點、送出鈕還沒停用前再按）：不進第二次，免得送兩筆（2026-11-23 Codex #382 第三輪）
+  { const submitRun = submit.onclick; submit.onclick = async () => {
+    if (card.__subBusy) { card.__noConfirm = false; return; }      // 綠燈連點剛標的「不跳確認框」一起作廢（寧可多跳一次確認框，不讓進行中那筆或下一筆跳過）
+    if (card.__onSubmit && card.__onSubmit(true) === false) { card.__noConfirm = false; say('bad', '✕ ' + HOLD_MSG); result.dataset.holdMsg = '1'; return; }
+    card.__subBusy = true;
+    try { return await submitRun(); } finally { card.__subBusy = false; if (card.__onSubmit) card.__onSubmit(false); }
+  }; }
 
   function setExpanded(on) { body.hidden = !on; card.classList.toggle('open', on); head.setAttribute('aria-expanded', on ? 'true' : 'false'); }
   setBadge(emp.approved, initLeaves);
@@ -1569,7 +1581,7 @@ function buildCard(emp, date, bopt) {
     if (!list.length) return;
     const box2 = h('div', 'du-inreq');
     box2.append(h('div', 'du-inreq-k', '這天還沒審的申請（' + list.length + ' 張）'));
-    list.forEach(it => box2.append(buildReqItem(it, decision => {
+    list.forEach(it => box2.append(buildReqItem(it, (decision) => {
       S.reqAt = 0; refreshReqBadge();      // 申請審核分頁的數字跟著更新
       // 這張審完了（核准或退回）：從待審名單拿掉；單都審完（上層那種也沒有）才恢復，但要等重讀申請、重新檢查完（__recalc）才給核定，不拿審單前的結果亮燈
       card.__pendMine = card.__pendMine.filter(x => !(String(x.id) === String(it.id) && (x.store || '') === (it.store || '')));
@@ -1581,7 +1593,7 @@ function buildCard(emp, date, bopt) {
       // 核准後重讀那天已核准的申請：讀不到就維持不能核定（第三輪審查；原本讀不到也解鎖），提示裡可重讀
       const reload = () => {
         card.__pendErr = ''; card.__pendRetry = null; card.__recalc = 1; if (pendBlocked()) pendVerdict();
-        call('mgr_req_day', Object.assign({ date }, emp.store ? { store: emp.store } : {})).then(res => {
+        inflight(() => call('mgr_req_day', Object.assign({ date }, emp.store ? { store: emp.store } : {})).then(res => {
           if (!card.isConnected) return;
           const by = (emp.store && res && res.by_store && res.by_store[emp.store]) ? res.by_store[emp.store].by_emp : (res && res.by_emp);
           if (!by || (Array.isArray(res.failed) && res.failed.length)) throw new Error('部分讀不到');
@@ -1589,10 +1601,10 @@ function buildCard(emp, date, bopt) {
           card.__applyReq(by[emp.emp_id] || []);
           if (card.__propose) card.__propose();      // 核准的單算進「打卡＋單」
           rechecking();
-        }).catch(() => { if (card.isConnected) card.__pendFail('核准好了，但重新讀取已核准的申請失敗，暫時不能核定', reload); });
+        }).catch(() => { if (card.isConnected) card.__pendFail('核准好了，但重新讀取已核准的申請失敗，暫時不能核定', reload); }));
       };
       reload();
-    })));
+    }, (on) => (card.__onSubmit ? card.__onSubmit(on) : true))));      // 審單途中（確認框、送出）也算「處理中」的一筆
     body.insertBefore(box2, topAnchor());      // 待審單放在提示上面（提示寫「在上面核准或退回」）；single：放在步驟說明上面
   };
   card.__applyReq = reqs => {
@@ -1678,7 +1690,7 @@ function buildCard(emp, date, bopt) {
       const box2 = h('div', 'du-voidbox');
       if (emp.approved) box2.append(h('div', 'du-voidwarn', VOID_DAY_WARN));      // 打卡端作廢連動打回核定（2026-11-14 Eason 1A）
       box2.append(inp, go); row.append(box2); inp.focus();
-      go.onclick = async () => {
+      go.onclick = () => inflight(async () => {
         const why = inp.value.trim();
         if (!why) return setNote('✕ ' + VOID_NEED_REASON);
         go.disabled = vb.disabled = true; setNote('作廢中…');
@@ -1709,7 +1721,7 @@ function buildCard(emp, date, bopt) {
           periodRows.parentNode.insertBefore(done, periodRows);
           delete S.dayCache[date];
         } catch (e) { go.disabled = vb.disabled = false; setNote('✕ ' + ((e && e.message) || '沒有成功，請再試一次')); }
-      };
+      });
     }
     function fill(list) {
       const isOff = offDay && list === fillables;

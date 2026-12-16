@@ -19,7 +19,11 @@ export function reset(key) {
   S.key = key; S.asStore = ''; S.asName = ''; S.stores = null; S.meta = { clockStore: '', label: '', breakStart: '', breakEnd: '' }; S.date = null; S.dayCache = {}; S.dayTok++;
   S.pend = null; S.pendPrev = ''; S.pendPrevWait = false; S.pendPrevFail = false; S.pendGen = (S.pendGen || 0) + 1; S.pendAll = false; S.focusEmp = null; S.elsewhere = []; S.leave = null; S.leaveP = null; S.reqCount = 0; S.reqAt = 0; S.metaBy = {}; S.leaveBy = {}; S.recent = {}; S.reqPre = null; S.dqFull = false;
   S.leaveMirrorStale = false; S.leaveErr = false; S.leaveStale = false; S.leaveGotAt = 0; S.leaveMirrorAt = 0;      // 換登入／換模式：上一個人的額度狀態不留（第三輪審查）
+  carry.unsure.clear(); carry.fails = [];      // 換登入：上一個人的「結果不確定」「沒送出」不留
 }
+// 一頁核定跨頁要留著的事（2026-11-24 #382 第五版）：unsure＝結果不確定的人（「店別｜日期｜員工鍵」→ { label, at }；收起卡片、換日期、換門市都還在，
+//   之後那位同仁核定成功、或直接問打卡的重讀（只限重讀開始之前加入的）才拿掉）；fails＝頁面被換掉（換門市）之後才結束的那幾筆沒送出的原因，新頁面下次畫的時候寫在上方
+export const carry = { unsure: new Map(), fails: [], ping: null };
 
 // ---- 全部門市（個人登入、可核的人分布在兩家以上打卡店；2026-10-19）----
 // session.attStores＝伺服器算好的那幾家店（少於兩家是空陣列）。預設進「全部門市」；選了哪一家（或全部）記在這台裝置、綁這個人（person.sub）。
@@ -134,16 +138,42 @@ const syncGate = makeSyncGate({ onWait: syncBanner, maxMs: mockMax });
 /** 取消所有正在等的「資料更新中」：離開頁面、換店、換人、換日期、換分頁、換登入時叫（#354 驗收必修 1） */
 export function cancelSyncWaits() { syncGate.cancelAll(); }
 if (typeof window !== 'undefined' && window.addEventListener) { window.addEventListener('hashchange', cancelSyncWaits); window.addEventListener('pagehide', cancelSyncWaits); }
+// 送出核定還沒回來的「員編｜日期」（2026-11-23 #382 第三輪交錯測試的反例）：整個分頁共用——一頁核定換門市、重畫頁面後，
+// 舊頁那筆還在路上時，新頁對同一位同仁同一天再送會先被擋（不送第二筆）；回來（成功、失敗、逾時）就放開
+const writing = new Map();      // 「員編｜日期」→ 那一筆送出（Promise）
+/** 送出核定還在路上的（換頁、換門市回來的新頁先等它們回來再讀，才看得到結果）：回一個全部結束（成功或失敗都算）的 Promise；沒有就 null */
+export function writesSettled() { return writing.size ? Promise.allSettled([...writing.values()]).then(() => undefined) : null; }
+// 送出與送出後的重讀等太久就放棄（2026-11-23 #382 第三輪；伺服器問打卡：寫入最多 40 秒、讀取 12 秒×3 次，前端取略長的 45 秒）：
+// 逾時一律放開「處理中」、畫面寫結果不確定（寫入）或讀不到（讀取）。e2e 示範模式可用 window.__dutyTimeoutMs 縮短
+const TIMED_WRITES = new Set(['mgr_approve', 'mgr_req_decide', 'mgr_req_void', 'mgr_req_proxy', 'hr_return_create']);
+const CALL_TIMEOUT_MS = 45000;
+// 寫入逾時或連不上（結果不確定）：C1 沿用 #382 的字（主管 2026-11-26 沒改）
+export const UNSURE_MSG = '這一筆不確定有沒有送到打卡系統。請重新整理頁面，確認這位同仁這天的核定狀態後再繼續。';
+// 一頁核定處理中會等的附帶讀取（2026-11-24 #382 第五版，獨立審查第 5 條）：沒期限的話一支卡住就讓整頁一直處理中；全部門市（action 'all'）看裡面的 op
+const TIMED_READS = new Set(['duty_wait_list', 'mgr_req_day']);
+const callTimeout = (action, body) => {
+  const op = action === 'all' && body ? body.op : action;
+  if (!TIMED_WRITES.has(action) && !TIMED_READS.has(op) && !(body && body.fresh === true)) return 0;
+  const t = typeof window !== 'undefined' && window.__dutyTimeoutMs && typeof location !== 'undefined' && /[?&]mode=mock\b/.test(location.search) ? Number(window.__dutyTimeoutMs) : 0;
+  return t > 0 ? t : CALL_TIMEOUT_MS;
+};
 export async function call(action, body) {
   const fix = { k: S.key, st: S.asStore };      // 發起當時的身分與店別：重試一律用這份，不讀之後換掉的（#354 驗收必修 1）
-  return syncGate(action + '|' + (fix.st || '') + '|' + JSON.stringify(body || {}), () => call1(action, body, fix), { stale: () => S.key !== fix.k || S.asStore !== fix.st });
+  const wk = action === 'mgr_approve' && body && !body.dry_run ? String(body.emp_id || '') + '|' + String(body.date || '') : '';
+  if (wk && writing.has(wk)) { const e = new Error('這位同仁這天的上一筆核定還在送出中，請等它回來再按；如果等很久，請重新整理頁面。'); e.code = 'BUSY'; throw e; }
+  const p = syncGate(action + '|' + (fix.st || '') + '|' + JSON.stringify(body || {}), () => call1(action, body, fix), { stale: () => S.key !== fix.k || S.asStore !== fix.st });
+  if (!wk) return p;
+  writing.set(wk, p);
+  try { return await p; } finally { if (writing.get(wk) === p) writing.delete(wk); }
 }
 async function call1(action, body, fix) {
   if (!READS.has(action)) { S.recent = {}; S.reqPre = null; checkMemo.clear(); }      // 寫入之後：記住的送出前檢查結果作廢
   try {
     const k = fix.k, st = fix.st;
     const b0 = Object.assign({ mf: 1 }, body || {});      // 寫入也帶（2026-11-19 審查 R2：伺服器看到新前端的核定一定要有 base_ver、calc_ver）      // mf：這個前端會處理「伺服器先給副本」（mirror_stale）並背景再問（2026-11-19；沒帶的舊前端伺服器照舊等新的）
-    const r = await api('POST', '/m/duty/' + action, st ? Object.assign({}, b0, { asStore: st }) : b0, undefined, { read: READS.has(action), netMsg: NET_MSG_DUTY });
+    const toMs = callTimeout(action, body), wr = TIMED_WRITES.has(action);
+    const r = await api('POST', '/m/duty/' + action, st ? Object.assign({}, b0, { asStore: st }) : b0, undefined, Object.assign({ read: READS.has(action), netMsg: NET_MSG_DUTY },
+      toMs ? { timeoutMs: toMs, timeoutMsg: wr ? UNSURE_MSG : '打卡系統回應太久，這次沒有讀到最新資料，請重新整理頁面再繼續' } : {}));
     if (r && r.meta && action !== 'mgr_approve_check' && S.key === k && S.asStore === st) S.meta = r.meta;
     // 曠職功能啟用狀態（外部審查第一輪擋項 3）：伺服器開關開才在 mgr_day 帶 kz_on；沒帶＝關（徽章、假別選項、送出內容跟主線一樣）。手冊頁（duty-guide.html）讀同一個記號
     if ((action === 'mgr_day' || (action === 'all' && body && body.op === 'mgr_day')) && r && typeof r === 'object' && S.key === k) {      // 單店、全部門市都更新（外部審查第二輪 A）

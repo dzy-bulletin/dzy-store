@@ -249,7 +249,8 @@ export function renderStaff(ctx) {
         // 沒選身分：其他欄位照存，但要講清楚身分還沒存（2026-10-27 林秀縈：紅標還在、又沒提示，看起來像存失敗）
         if (kind) { S.termSel = S.termSel || {}; S.termSel[emp] = fromDate || undefined; }
         const filledTxt = savedR && savedR.station_filled ? `，${savedR.station_filled} 個還沒選站的上班日已帶入預設站別` : '';   // 換預設站別時伺服器一起帶入（2026-10-31）
-        S.staffSaved = { emp, bad: !kind, text: kind ? '✓ 已儲存' + filledTxt : '報到日、生日等資料已存。身分還沒設定：請在「身分」選正職或計時再按一次儲存，才排得進班表（開始日期可空白＝一直都是）。' };
+        const clearedTxt = savedR && savedR.cleared ? `，不在職日子還沒發布的班已清掉 ${savedR.cleared} 格` : '';   // 改了報到日／離職日，伺服器一起清（2026-11-27）
+        S.staffSaved = { emp, bad: !kind, text: kind ? '✓ 已儲存' + filledTxt + clearedTxt : '報到日、生日等資料已存。身分還沒設定：請在「身分」選正職或計時再按一次儲存，才排得進班表（開始日期可空白＝一直都是）。' };
         await load(); ctx.rerender();
       } catch (e) { say(f('.f-msg'), e.message, true); }
     });
