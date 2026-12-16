@@ -249,6 +249,12 @@ function route(method, p, q, b, token) {
       if (peeked && peeked.ok && peeked.data) { peeked.data.snapshot_at = window.__dutySnapAt; if (window.__dutySnapReplica) peeked.data.snapshot_kind = 'replica'; }
       return peeked;
     }
+    if (m[1] === 'duty' && typeof window.__dutyGate === 'function' && window.__dutyGate(m[2], b || {})) {      // e2e（mod_duty_interleave，2026-11-23）：這一趟先停住，測試決定什麼時候回、成功或失敗；送出核定記下送出當下畫面的日期、卡片在不在、示範後端當下的版本
+      const w = window, id = (w.__dutyParkSeq = (w.__dutyParkSeq || 0) + 1);
+      if (m[2] === 'mgr_approve') (w.__dutyWrites = w.__dutyWrites || []).push({ id, emp_id: String(b.emp_id || ''), date: b.date || '', base_ver: b.base_ver || '', cur_ver: mverOf(dutyDb(), b.date, b.emp_id), shown: (document.querySelector('#dqDate') || {}).value || '', on_screen: !!document.querySelector('.dq-card[data-key="' + b.emp_id + '"], .dq-card[data-key="' + (b.store || '') + '|' + b.emp_id + '"]'), step: w.__dqStep || 0, concurrent: (w.__dutyParked || []).filter((x) => x.a === 'mgr_approve').length, page_ver: (() => { const q = document.querySelector('.dq'), v = q && q.__dqDebug ? q.__dqDebug().vers : null; return v ? (v[String(b.emp_id || '')] !== undefined ? v[String(b.emp_id || '')] : v[(b.store || '') + '|' + b.emp_id]) : null; })(), dup: (w.__dutyParked || []).some((x) => x.a === 'mgr_approve' && x.emp_id === String(b.emp_id || '') && x.date === (b.date || '')) });
+      return new Promise((res, rej) => { (w.__dutyParked = w.__dutyParked || []).push({ id, a: m[2], fresh: !!(b && b.fresh === true), emp_id: String((b && b.emp_id) || ''), date: (b && b.date) || '', go: () => res(duty(m[2], mx, s, b)), no: () => res(fail('UPSTREAM', '伺服器暫時沒有回應，請稍後再試')),
+        cf: () => res(fail('CONFLICT', '你打開之後，這位同仁這天的資料有變動，請看過最新的再核定一次')), net: () => rej(new Error('network down')) }); });      // cf＝伺服器回 409；net＝連不上（fetch 被拒絕）
+    }
     if (m[1] === 'duty' && b && b.fresh === true && window.__dutyFreshFail) return new Promise((res) => setTimeout(() => res(fail('TIMEOUT', '打卡系統回應太久，請稍後再試')), 200));      // e2e：「直接向打卡系統讀取」也讀不到（第 1 階段）
     if (m[1] === 'duty' && window.__dutyUpMs) (window.__dutyReads = window.__dutyReads || []).push({ a: m[2], date: (b && b.date) || '', store: (b && (b.asStore || b.store)) || '', fresh: !!(b && b.fresh), at: Date.now() });      // e2e：記讀了什麼（驗換頁後背景再問不再發）
     if (m[1] === 'duty' && window.__dutyUpMs) {      // e2e（2026-11-18 核定工時 3 秒內，mod_duty_fast）：模擬打卡上游延遲 __dutyUpMs；__dutyMirrorFirst＝伺服器副本先給
@@ -886,8 +892,13 @@ function duty(action, me, s, b) {
     return fail('CONFLICT', '這位同仁這天的班表（或正職設定）在你打開之後改過了，這次沒有送出，請重新整理看過再核定');
   }
   if (action === 'mgr_approve' && b.mf && !b.bg && !b.dry_run) { const g = pendGateMock(b); if (g) { (window.__dutyPendGated = window.__dutyPendGated || []).push(String(b.emp_id)); return g; } }
+  // 核定接 mini（e2e，2026-11-24 #382 第五版）：d.miniAuth 或 window.__dutyMini 開著＝這家店核定由 mini 判（伺服器 miniExec）：核定、審單、作廢不走背景送出（bg 不理），成功的回應帶 mini:true
+  const miniOn = !!(d.miniAuth || (typeof window !== 'undefined' && window.__dutyMini)) && ['mgr_approve', 'mgr_req_decide', 'mgr_req_decide_batch', 'mgr_req_void'].includes(action);
+  if (miniOn && b && b.bg) { b = Object.assign({}, b); delete b.bg; }
   if (d.mirror && me.person) { const mm = mockMirror(d, action, b, runD, pendGateMock); if (mm) return mm; }
   const r = runD(action, b);
+  if (miniOn && r && r.ok && r.data && !(b && b.dry_run)) r.data.mini = true;
+  if (miniOn && r && r.ok && r.data && !(b && b.dry_run) && typeof window !== 'undefined' && window.__dutyMiniNoHours && action === 'mgr_approve') { r.data = Object.assign({}, r.data); delete r.data.approved_hours; }      // e2e（2026-11-24 驗收 B）：mini 回應帶 mini:true 但缺核定時數
   if (r && r.ok && d.mirror) {      // 寫入成功＝那天那位的版本變了（同打卡端：核定、審單都會讓 dutyVerOf_ 變）
     const bump = (date, emp) => { if (!date || !emp) return; d.mirrorVer = d.mirrorVer || {}; d.mirrorVer[date + emp] = (d.mirrorVer[date + emp] || 0) + 1; };
     if (action === 'mgr_approve' && !b.bg) bump(b.date, b.emp_id);

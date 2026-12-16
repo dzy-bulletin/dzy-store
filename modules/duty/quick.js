@@ -142,6 +142,10 @@ export function renderQuick(ctx) {
   const root = h('div', 'dq');
   el.innerHTML = ''; el.append(root);
   const live = () => el.isConnected;
+  // 這一頁還在畫面上：換門市、換分頁會整頁換新（舊頁的 root 被拿掉，el 還在，所以 live() 仍是 true）。
+  //   送出寫入前的最後一道（2026-12-16 fix/duty-allstore-race）：舊頁不再開始新的送出（例：一鍵核定途中換門市，舊頁不再接著送下一位）
+  const shown = () => root.isConnected;
+  const goneErr = () => Object.assign(new Error('畫面已換，這次沒有送出'), { gone: true });
   const todayNow = () => C.taipeiToday();      // 每次用都重算（頁面開過午夜也不會差一天）
   const skipKey = (date, key) => ((ctx.session && ctx.session.code) || '') + '|' + ((S.meta && S.meta.clockStore) || '') + '|' + date + '|' + key;      // 加店別：同一分頁換店，別家同員編的人不會被跳過
   const st = { tok: 0, busy: false, loading: true, error: null, date: null, emps: [], people: [], appr: {}, pending: [], handled: new Set(),
@@ -814,6 +818,7 @@ export function renderQuick(ctx) {
     const emp = empOf(p.key);
     const viaDecide = !!a.decide;                            // 先核准申請再核定：核准後版本會變 → 審單成功後一定直接向打卡重讀、用最新資料重算再核定（帶新的 base_ver，前景送）
     if (a.decide) {
+      if (!shown()) throw goneErr();
       try { await call('mgr_req_decide', { id: a.decide.id, decision: 'approve', store: a.decide.store || undefined }); } catch (e) { e.stage = 'decide'; throw e; }      // 失敗（逾時、斷線、伺服器拒絕）就留在原卡顯示原因、原按鈕可重試；不判成「對不上」
       delete S.dayCache[st.date];
       const it = st.pending.find((x) => String(x.id) === String(a.decide.id) && (x.store || '') === (a.decide.store || ''));
@@ -839,6 +844,7 @@ export function renderQuick(ctx) {
     if (!viaDecide && canBg(emp1)) payload.bg = true;      // Mac mini 副本讀的：先顯示、背景送（2026-11-14）
     // 最後一個 await（額度）之後再看一次（第三輪審查）：這天這個人還有待審單（例：一鍵核定前面幾個人送出時清單重讀了）就不送；伺服器另有最後一道
     if (st.pending.some((it) => it && it.date === st.date && Q.keyOf(it) === p.key && !st.handled.has(hid(it)))) { const x = new Error('這天還有待審的申請，請先審單'); x.stage = 'refresh'; throw x; }
+    if (!shown()) throw goneErr();      // 最後一個 await 之後：頁面已換就不送（一鍵核定的下一位、按下後重讀途中換門市）
     const res = await call('mgr_approve', payload);
     delete S.dayCache[st.date];
     if ((payload.leaves || []).length) staleLeave();
@@ -893,7 +899,7 @@ export function renderQuick(ctx) {
       if (lvWhy) { bad.push(p.name + '（' + lvWhy + '）'); Object.assign(U(p.key), { failed: lvWhy, failedDiff: false }); continue; }
       try { await approveOne(p, mainAction(p), undefined, { leaveChecked: lvRes.has(p.key), lvAt: lvAtBy.get(p.key) }); okN++; }
       catch (e) {
-        if (isSyncCancelled(e)) { st.busy = false; st.progress = ''; return; }      // 畫面已換（資料更新中被取消）：不顯示、不套到新畫面
+        if (isSyncCancelled(e) || (e && e.gone)) { st.busy = false; st.progress = ''; return; }      // 畫面已換（資料更新中被取消、或頁面已整頁換新）：不顯示、不套到新畫面，後面的人不送
         let msg = (e && e.message) || '沒有成功';
         if (uncertain(e)) {                                   // 逾時：資料已重讀，後面的人先停下，不拿舊清單繼續送
           halted = true;
@@ -987,7 +993,7 @@ export function renderQuick(ctx) {
       return afterChange();
     } catch (e) {
       st.busy = false;
-      if (isSyncCancelled(e)) return;      // 畫面已換：不套到新畫面
+      if (isSyncCancelled(e) || (e && e.gone)) return;      // 畫面已換：不套到新畫面
       const msg = (e && e.message) || '沒有成功，請再試一次';
       if (uncertain(e) && !/^核定和打卡差/.test(msg)) {
         try {
@@ -1038,6 +1044,7 @@ export function renderQuick(ctx) {
     const date = st.date;
     // 同 approveOne：這天這個人還有待審單就不送（伺服器另有最後一道；duty-pend-block 測試）
     if (st.pending.some((it) => it && it.date === st.date && Q.keyOf(it) === p.key && !st.handled.has(hid(it)))) { st.busy = false; u.msg = '這天還有待審的申請，請先審單'; recompute(); return render(); }
+    if (!shown()) { st.busy = false; return; }      // 重讀途中頁面已換：不送（同 approveOne）
     try {
       const res = await call('mgr_approve', payload);
       delete S.dayCache[date]; staleLeave();

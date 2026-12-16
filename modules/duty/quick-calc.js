@@ -647,7 +647,7 @@ function classifyRaw(inp) {
     const canProxy = old || noLine || dirP;
     const trip = !segs.length && pv.mode === 'plan' && isTripPlan(emp.plan);      // 出差班、整天沒打卡、沒有任何單（2026-11-30）：引導開出差單；只換說明字與代開鈕，能不能代開（4 天、沒綁 LINE、個人帳號）的判斷一字不動
     const TT = TRIP_TEXT;
-    Object.assign(base, { status: 'blocked', tag, note: trip ? (old ? TT.noteOld : noLine ? TT.noteNoLine : TT.noteSelf) : old ? '超過 ' + PROXY_AFTER_DAYS + ' 天，同仁自己補不了單，可以由主管幫同仁開單' : noLine ? '同仁沒綁 LINE，自己補不了單，可以由主管幫同仁開單' : '請同仁到 LINE 補忘打卡單' });
+    Object.assign(base, { status: 'blocked', tag, note: trip ? (old ? TT.noteOld : noLine ? TT.noteNoLine : TT.noteSelf) : old ? '超過 ' + PROXY_AFTER_DAYS + ' 天：加班、忘打卡同仁自己補不了；請假、出差只有這個月的日子還能自己補。也可以由主管幫同仁開單' : noLine ? '同仁沒綁 LINE，自己補不了單，可以由主管幫同仁開單' : '請同仁到 LINE 補忘打卡單' });
     if (dirP && !old && !noLine) base.note = trip ? DIR_TEXT.trip : DIR_TEXT.miss;      // 總監層級在 4 天內（2026-12-01）
     if (canProxy && proxy && !inp.person) {
       base.note = trip ? (old ? TT.notePersonOld : TT.notePersonNoLine) : (old ? '超過 ' + PROXY_AFTER_DAYS + ' 天' : '同仁沒綁 LINE') + '；幫同仁開單要用個人帳號登入（門市帳號不能開）';
