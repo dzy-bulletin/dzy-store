@@ -16,7 +16,7 @@ const VIEWS = { board: renderBoard, needs: renderNeeds, staff: renderStaff, shif
 
 // 唯讀（看得到排班管理、但不是本店店長同等職／人資主管／管理員，hr-move-spec §3）：畫完之後把會改資料的欄位與按鈕關掉、按鈕藏起來；
 // 只留切換期別、檢視方式、日期與同仁選單、匯出 PDF 這些「換著看」的控制
-const VIEW_ONLY = new Set(['scPrev', 'scNext', 'scViewGrid', 'scViewDay', 'scPdf', 'scStoreSel', 'scSumGo', 'ndDay', 'pnEmp']);
+const VIEW_ONLY = new Set(['scPrev', 'scNext', 'scViewGrid', 'scViewDay', 'scPdf', 'scStoreSel', 'scSumGo', 'scSumOne', 'ndDay', 'pnEmp']);
 function lockDown(el, ses) {
   el.querySelectorAll('input, select, textarea, button').forEach((x) => {
     if (VIEW_ONLY.has(x.id) || x.classList.contains('sc-daychip') || x.closest('.sc-seg')) return;
