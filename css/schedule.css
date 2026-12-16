@@ -160,11 +160,236 @@ button.hq-day{cursor:pointer}
 .sc-c.man::after{content:"・";position:absolute;top:0;right:2px;color:#c98a2b;font-weight:700}
 @media (max-width:520px){.hq-cal{border-spacing:2px}.hq-day{min-height:50px;font-size:calc(10px * var(--fz))}.hq-day .hq-v{font-size:calc(11px * var(--fz))}}
 
+/* ===== 排班管理「班表」分頁改版（2026-12-16，主管原型）=====
+   只動班表分頁（board.js）自己的節點：.sc-bar 工具列、.sc-summ 摘要卡、.sc-gc2／.sc-g2 整期班表、.sc-dayview 單日。
+   央廚班表（fixed.js）、總部自填（self.js）共用的 .sc-grid／.sc-drow／.sc-head 舊規則一條都沒改。字級一律 calc(px × var(--fz))，色票沿用 --sc-*（沒有就退回）。 */
+.sc-bar,.sc-summ,.sc-gc2,.sc-dayview,.sc-sum{--sc-blue:var(--dzy-brand,#0066cc);--sc-blue-l:var(--dzy-brand-light,#e8f1fc);--sc-ink:var(--dzy-ink,var(--black));--sc-mut:var(--dzy-muted,var(--muted));--sc-ln:var(--dzy-line,var(--line));
+  --sc-we:#fbeeec;--sc-we-head:#f6dcd8;--sc-off-ink:#c0392b;--sc-pin:#f8ecc4;--sc-bd:#e1f1e6;--sc-bd-ink:#2e7a4f;--sc-leave-ink:#3f6aa8}
+.sc-head:not(.card){margin:0}
+/* 工具列：一排 */
+.sc-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 12px}
+.sc-bar>.grow{flex:1 1 0;min-width:0}
+.sc-barstore{display:flex;align-items:center;gap:10px;padding-right:12px;border-right:1px solid #d2d2d7;min-width:0}
+.sc-storesel,.sc-store1{min-height:calc(40px * var(--fz));font-weight:700;font-size:calc(15px * var(--fz))}
+.sc-storesel{border:1px solid #cfcfd6;border-radius:10px;background:#fff;padding:0 12px;color:var(--sc-ink);max-width:100%;min-width:calc(150px * var(--fz))}
+.sc-store1{display:inline-flex;align-items:center;white-space:nowrap}
+.sc-bar .sc-period{display:flex;align-items:center;gap:8px}
+.sc-pt{white-space:nowrap}
+.sc-pt b{font-size:calc(20px * var(--fz));font-weight:700;margin-right:8px}
+.sc-tb,.sc-nav{font:inherit;cursor:pointer;border:1px solid #cfcfd6;border-radius:10px;background:#fff;color:var(--sc-ink)}
+.sc-tb{min-height:calc(40px * var(--fz));padding:0 14px;font-weight:600;font-size:calc(14px * var(--fz));white-space:nowrap}
+.sc-tb.sm{min-height:calc(30px * var(--fz));padding:0 10px;font-size:calc(13px * var(--fz))}
+.sc-nav{width:calc(40px * var(--fz));height:calc(40px * var(--fz));padding:0;font-size:calc(18px * var(--fz));line-height:1}
+.sc-tb:hover,.sc-nav:hover{background:var(--dzy-bg,#f6f2ee)}
+.sc-tb:disabled{opacity:.6;cursor:not-allowed}
+.sc-bar .sc-state{display:flex;align-items:center;gap:6px;margin:0;flex-wrap:nowrap}
+.sc-stag{font-size:calc(13px * var(--fz));padding:4px 10px;border-radius:7px;white-space:nowrap;background:#eef1f4;color:#556}
+.sc-stag.on{background:var(--dzy-ok-light,#e6f4ea);color:var(--dzy-ok,#1f7a35)}
+.sc-stag.bad{background:var(--dzy-danger-light,#fbe9e7);color:var(--dzy-danger,#b3261e)}
+.sc-pub::before{content:"・"}
+.sc-bar .sc-seg{display:inline-flex;border:0;background:#e8e8ed;border-radius:10px;padding:3px;gap:0;overflow:visible}
+.sc-bar .sc-seg button{min-height:calc(32px * var(--fz));padding:0 14px;border:0;border-radius:8px;background:none;color:var(--sc-ink);font-weight:600;font-size:calc(14px * var(--fz))}
+.sc-bar .sc-seg button.on{background:#fff;color:var(--sc-ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.sc-more{position:relative}
+.sc-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:calc(190px * var(--fz));display:flex;flex-direction:column;padding:6px;background:#fff;border:1px solid var(--sc-ln);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.16)}
+.sc-menu[hidden]{display:none}
+.sc-mi{display:block;width:100%;text-align:left;min-height:calc(38px * var(--fz));padding:0 12px;border:0;border-radius:8px;background:none;color:var(--sc-ink);font:inherit;font-size:calc(14px * var(--fz));font-weight:600;cursor:pointer;white-space:nowrap}
+.sc-mi:hover{background:var(--dzy-bg,#f6f2ee)}
+.sc-mi:disabled{opacity:.5;cursor:not-allowed}
+.sc-mi.danger{color:var(--dzy-danger,#b3261e)}
+.sc-acts2{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px}
+.sc-acts2 .grow{flex:1 1 0;min-width:0}
+.sc-flags{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sc-head #scMsg:empty{display:none}
+.sc-head #scMsg{margin:0 0 10px}
+/* 摘要列：一張白卡 */
+.sc-summ{display:flex;flex-wrap:wrap;align-items:stretch;background:#fff;border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.05);margin:0 0 12px}
+.sc-sc{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;gap:1px;padding:12px 18px;border-left:1px solid #eeeef1;min-width:0}
+.sc-sc:first-of-type{border-left:0}
+.sc-sumone{display:none}
+.sc-sl{font-size:calc(12.5px * var(--fz));font-weight:600;color:var(--sc-mut)}
+.sc-sv{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.sc-sv b{font-size:calc(20px * var(--fz));font-weight:700;font-variant-numeric:tabular-nums}
+.sc-sr{font-size:calc(13px * var(--fz));color:var(--sc-mut);font-weight:500}
+.sc-sr b{font-size:inherit}
+.sc-sm{font-size:calc(11.5px * var(--fz));color:var(--sc-mut)}
+.sc-rv{font:inherit;font-size:calc(20px * var(--fz));font-weight:700;font-variant-numeric:tabular-nums;color:var(--sc-ink);background:none;border:0;border-bottom:1px dashed #c4c4cb;border-radius:0;padding:0 2px;cursor:pointer}
+.sc-rv.none{color:var(--sc-mut);font-weight:500}
+.sc-rv:disabled{cursor:default;border-bottom-color:transparent}
+.sc-rv:not(:disabled):hover{background:var(--sc-blue-l)}
+.sc-summ .sc-mrev{width:calc(130px * var(--fz));min-height:calc(34px * var(--fz));font-size:calc(16px * var(--fz));font-weight:700}
+.sc-sw{margin-left:auto;display:flex;align-items:center;gap:10px;padding:12px 18px;flex-wrap:wrap}
+.lv-tags{display:flex;gap:6px;flex-wrap:wrap}
+.sc-sw .lv{font-size:calc(13px * var(--fz));padding:4px 10px;border-radius:7px}
+.sc-sumgo{background:none;border:0;padding:0;font:inherit;font-size:calc(14px * var(--fz));font-weight:600;color:var(--sc-blue);cursor:pointer;white-space:nowrap}
+.sc-sum.card{margin:-4px 0 12px}
+/* 整期班表：28 天一次看完（table-layout:fixed、日期欄等寬；容器比這窄才由表格自己橫捲） */
+.sc-gc2{padding:0;border-radius:14px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.05);border-color:transparent}
+.sc-gc2 .sc-g2{--fz:var(--fz-tbl);width:100%;min-width:calc((124px + 88px + var(--nd) * 26px) * var(--fz-tbl));table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:calc(13px * var(--fz))}
+.sc-g2 col.c-nm{width:calc(124px * var(--fz-tbl))}
+.sc-g2 col.c-off,.sc-g2 col.c-hr{width:calc(44px * var(--fz-tbl))}
+.sc-gc2 .sc-g2 th,.sc-gc2 .sc-g2 td{min-width:0;max-width:none;width:auto;height:auto;padding:0;border-right:0;border-bottom:1px solid #f0f0f3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-gc2 .sc-g2 tr > :not(.sc-name):not([scope=row]):not(.sc-off):not(.sc-offh):not(.sc-hr):not(.sc-hrh){width:auto;min-width:0;max-width:none}
+.sc-gc2 .sc-g2 .w0{border-left:1.5px solid #d5d5db}
+.sc-gc2 .sc-g2 thead th{position:static;background:#fff;color:var(--sc-ink);font-weight:700;border-bottom:1px solid var(--sc-ln)}
+.sc-gc2 .sc-g2 .sc-wk th{height:calc(26px * var(--fz));font-size:calc(12px * var(--fz));color:var(--sc-mut);font-weight:600;text-align:left;padding:0 0 0 6px;border-bottom:0}
+.sc-gc2 .sc-g2 .sc-wkh span{margin-left:8px;font-weight:500}
+.sc-gc2 .sc-g2 .sc-hd th{height:calc(46px * var(--fz));padding:0;font-size:calc(13px * var(--fz));line-height:1.15;vertical-align:middle}
+.sc-gc2 .sc-g2 .sc-hd th small{display:block;font-weight:500;color:var(--sc-mut);font-size:calc(11px * var(--fz))}
+.sc-gc2 .sc-g2 .sc-hd th.we{background:var(--sc-we-head)} .sc-gc2 .sc-g2 .sc-hd th.we small{color:var(--sc-off-ink);font-weight:700}
+.sc-gc2 .sc-g2 thead th.sc-name,.sc-gc2 .sc-g2 thead th.sc-offh,.sc-gc2 .sc-g2 thead th.sc-hrh{vertical-align:middle;font-size:calc(13px * var(--fz))}
+.sc-gc2 .sc-g2 thead th.sc-name{text-align:left;padding:0 10px;color:var(--sc-mut)}
+.sc-gc2 .sc-g2 thead th.sc-offh,.sc-gc2 .sc-g2 thead th.sc-hrh{text-align:center;padding:0}
+.sc-gc2 .sc-g2 thead th.sc-offh small{display:block;font-weight:500;color:var(--sc-mut);font-size:calc(11px * var(--fz))}
+.sc-gc2 .sc-g2 .sc-name{position:sticky;left:0;z-index:2;background:#fff}
+.sc-gc2 .sc-g2 tbody th{position:sticky;left:0;z-index:1;background:#fff;text-align:left;padding:4px 10px;font-weight:700;font-size:calc(14px * var(--fz));line-height:1.2;color:var(--sc-ink)}
+.sc-g2 .sc-nm{display:block;overflow:hidden;text-overflow:ellipsis}
+.sc-gc2 .sc-g2 .sc-al{display:block;font-weight:400;font-size:calc(11.5px * var(--fz));color:var(--sc-mut);overflow:hidden;text-overflow:ellipsis}
+.sc-gc2 .sc-g2 .sc-suptag{display:block;margin:0;font-size:calc(11px * var(--fz));overflow:hidden;text-overflow:ellipsis}
+.sc-gc2 .sc-g2 td.sc-c{height:calc(40px * var(--fz));font-size:calc(13.5px * var(--fz));font-weight:700;text-align:center}
+.sc-gc2 .sc-g2 td.sc-c.rest,.sc-gc2 .sc-g2 td.sc-c.off{color:var(--sc-off-ink);font-weight:600}
+.sc-gc2 .sc-g2 td.sc-c.leave{color:var(--sc-leave-ink);font-weight:600;font-size:calc(12.5px * var(--fz))}
+.sc-gc2 .sc-g2 td.sc-c.pin::after{top:4px;right:4px}
+.sc-gc2 .sc-g2 .sc-sn{display:block;font-size:calc(9.5px * var(--fz));line-height:1.1;padding:0 1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-gc2 .sc-g2 .sc-sn-close{position:absolute;left:50%;bottom:5px;width:14px;height:3px;margin:0 0 0 -7px;padding:0;border-radius:2px;background:#5b8def;font-size:0;line-height:0}      /* 「收班」小字改成格子底部一條小藍線 */
+.sc-gc2 .sc-g2 .sc-bd{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}      /* 生日＝綠底，不再寫字（滑過格子與讀屏仍有「生日」） */
+.sc-gc2 .sc-g2 .sc-ot{font-size:calc(9px * var(--fz));margin-top:0}
+.sc-gc2 .sc-g2 .sc-nt{height:calc(28px * var(--fz));font-size:calc(10.5px * var(--fz));line-height:1.2;color:var(--sc-mut);padding:0 2px!important;text-align:left!important;vertical-align:middle}
+.sc-gc2 .sc-g2 .sc-ntx{width:auto;margin:0;max-height:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;word-break:normal}      /* 備註字縮小、太長省略，滑過（title）看全文 */
+.sc-gc2 .sc-g2 .sc-ntadd{font-size:calc(12px * var(--fz));text-align:center}
+.sc-gc2 .sc-g2 .sc-noterow th,.sc-gc2 .sc-g2 .sc-cnt th,.sc-gc2 .sc-g2 .sc-dhr th,.sc-gc2 .sc-g2 .sc-stcnt th{font-size:calc(12.5px * var(--fz));font-weight:600;color:var(--sc-mut)}
+.sc-gc2 .sc-g2 .sc-noterow:nth-child(2)>*{border-bottom:2px solid #d8d2cc}
+.sc-gc2 .sc-g2 .sc-cnt td,.sc-gc2 .sc-g2 .sc-dhr td,.sc-gc2 .sc-g2 .sc-stcnt td{height:calc(30px * var(--fz));font-size:calc(12.5px * var(--fz));font-weight:600;color:#3a3a3c}
+.sc-gc2 .sc-g2 .sc-cnt-e>*{border-top:1.5px solid var(--sc-ln)}
+.sc-gc2 .sc-g2 .sc-cnt td.we,.sc-gc2 .sc-g2 .sc-dhr td.we,.sc-gc2 .sc-g2 .sc-stcnt td.we{background:var(--sc-we)}
+.sc-gc2 .sc-g2 .sc-cnt td.short,.sc-gc2 .sc-g2 .sc-stcnt td.short{color:var(--bad);background:#fdecee}
+.sc-gc2 .sc-g2 .sc-offh{position:sticky;right:calc(44px * var(--fz-tbl));z-index:2;border-left:1px solid var(--sc-ln);width:auto;min-width:0;max-width:none}
+.sc-gc2 .sc-g2 .sc-hrh{position:sticky;right:0;z-index:2;width:auto;min-width:0;max-width:none}
+.sc-gc2 .sc-g2 .sc-off{position:sticky;right:calc(44px * var(--fz-tbl));z-index:1;background:#fff;border-left:1px solid var(--sc-ln);padding:2px 0}
+.sc-gc2 .sc-g2 .sc-hr{position:sticky;right:0;z-index:1;background:#fff;padding:2px 0;width:auto;min-width:0;max-width:none}
+.sc-gc2 .sc-g2 .sc-off b,.sc-gc2 .sc-g2 .sc-hr b{font-size:calc(14px * var(--fz));font-weight:700}
+.sc-gc2 .sc-g2 .sc-off small{font-size:calc(9.5px * var(--fz));overflow:hidden;text-overflow:ellipsis}
+.sc-gc2 .sc-g2 .sc-suprow th,.sc-gc2 .sc-g2 .sc-suprow td.sc-c{background:color-mix(in srgb,var(--sc-ln) 35%,#fff)}
+/* 表格下方：顏色說明一排、班別時間整齊多欄 */
+.sc-gc2 .sc-keys{display:flex;flex-wrap:wrap;gap:6px 18px;padding:12px 16px;font-size:calc(12.5px * var(--fz));color:var(--sc-mut);border-top:1px solid var(--sc-ln)}
+.sc-keys span{display:inline-flex;align-items:center;gap:5px}
+.sc-keys b{font-weight:700;margin-right:2px}
+.sc-keys .k-off{color:var(--sc-off-ink)} .sc-keys .k-lv{color:var(--sc-leave-ink)}
+.sc-keys .sw{display:inline-block;width:14px;height:10px;border-radius:2px;border:1px solid rgba(0,0,0,.06);vertical-align:-1px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.sc-keys .sw.we{background:var(--sc-we)} .sc-keys .sw.pin{background:var(--sc-pin)} .sc-keys .sw.bd{background:var(--sc-bd)}
+.sc-keys .sw.ln{height:3px;border:0;border-radius:2px;background:#5b8def;margin-right:1px}
+.sc-keys .sw.dot{width:6px;height:6px;border:0;border-radius:50%;background:var(--black,#1d1d1f);margin:0 4px}
+.sc-keys .sw.na{background:repeating-linear-gradient(45deg,#faf8f6,#faf8f6 3px,#e6e2de 3px,#e6e2de 5px)}
+.sc-gc2 .sc-legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(150px * var(--fz)),1fr));grid-auto-flow:dense;gap:4px 18px;margin:0;padding:12px 16px 14px;border-top:1px solid #f0f0f3;font-size:calc(12.5px * var(--fz));color:var(--sc-mut)}
+.sc-legend span{display:flex;align-items:baseline;gap:10px;white-space:nowrap;min-width:0}
+.sc-legend span.two{grid-column:span 2}
+.sc-legend b{flex:none;min-width:calc(26px * var(--fz));color:var(--sc-ink);font-weight:700}
+.sc-legend em{font-style:normal}
+.sc-legend .sc-legx b{color:#1e5fa8} .sc-legend .sc-legx{white-space:normal}
+.sc-gc2>p.hint{margin:0;padding:0 16px 12px}
+/* 單日（手機預設）：日期鈕一排可左右滑、分組白卡 */
+.sc-dayview .sc-days{display:flex;gap:6px;overflow-x:auto;padding:4px 2px 12px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.sc-dayview .sc-days::-webkit-scrollbar{display:none}
+.sc-dayview .sc-daychip{flex:0 0 calc(44px * var(--fz));min-width:calc(44px * var(--fz));height:calc(56px * var(--fz));padding:0;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.05);color:var(--sc-ink);font-size:calc(16px * var(--fz));font-weight:700;line-height:1.1;display:grid;place-content:center;text-align:center}
+.sc-dayview .sc-daychip small{display:block;font-size:calc(11px * var(--fz));font-weight:600;color:var(--sc-mut)}
+.sc-dayview .sc-daychip.we:not(.on){background:#fff} .sc-dayview .sc-daychip.we:not(.on) small{color:var(--sc-off-ink)}
+.sc-dayview .sc-daychip.on{background:var(--sc-blue);color:#fff;border:0} .sc-dayview .sc-daychip.on small{color:#dce9fb}
+.sc-dayview .sc-daychip.warn{box-shadow:inset 0 0 0 1.5px #e8a33d}
+.sc-dgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.sc-grp{background:#fff;border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.05);overflow:hidden}
+.sc-grp h3{display:flex;align-items:baseline;gap:6px;margin:0;padding:12px 16px 6px;font-size:calc(15px * var(--fz));font-weight:700}
+.sc-grp h3 small{font-weight:500;color:var(--sc-mut);font-size:calc(13px * var(--fz))}
+.sc-need{margin-left:auto;font-size:calc(13.5px * var(--fz));font-weight:500;color:var(--sc-mut)}
+.sc-need.bad{color:var(--bad);font-weight:700}
+.sc-none{margin:0;padding:6px 16px 12px;font-size:calc(14px * var(--fz));color:var(--sc-mut)}
+.sc-dayview .sc-drow{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"n v" "s v";gap:0 12px;align-items:center;width:100%;border:0;border-top:1px solid #f0f0f3;border-radius:0;padding:10px 16px;background:#fff;text-align:left;color:var(--sc-ink)}
+.sc-dayview .sc-drow .sc-dn{grid-area:n;font-size:calc(15px * var(--fz));font-weight:700}
+.sc-dayview .sc-drow .sc-dsub{grid-area:s;font-size:calc(13px * var(--fz));color:var(--sc-mut)}
+.sc-dayview .sc-drow .sc-dv{grid-area:v;font-size:calc(15px * var(--fz));font-weight:700;color:var(--sc-ink)}
+.sc-dayview .sc-drow .sc-dv span{display:block}
+.sc-dayview .sc-drow .sc-dv span+span{font-weight:400;color:var(--sc-mut)}
+.sc-dayview .sc-drow .sc-dsub .sc-sn{display:inline;font-size:inherit;font-weight:400;color:inherit;margin:0;padding:0}
+.sc-dayview .sc-drow .sc-dsub .sc-sn::before{content:"・"}
+.sc-dayview .sc-drow.ot{background:#fdf1dc} .sc-dayview .sc-drow.bd{background:var(--sc-bd)} .sc-dayview .sc-drow.pin-off{background:var(--sc-pin)}
+.sc-dayview .sc-drow.i-block{box-shadow:inset 3px 0 0 var(--bad)} .sc-dayview .sc-drow.i-warn{box-shadow:inset 3px 0 0 #e8a33d}
+.sc-dayview .sc-drow .sc-dmsg{grid-column:1/-1;grid-row:auto;margin-top:2px}
+.sc-dayview .sc-nrow{grid-template-columns:minmax(0,1fr);grid-template-areas:none}
+.sc-dayview .sc-nrow .sc-dn{grid-area:auto;font-weight:600;color:var(--sc-mut)}
+.sc-dayview .sc-nrow .sc-ntag{margin-right:8px;font-weight:700;color:var(--sc-mut)}
+.sc-dayview .sc-nrow.rest .sc-ntag,.sc-dayview .sc-nrow.off .sc-ntag{color:var(--sc-off-ink)}
+.sc-dayview .sc-nrow.leave .sc-ntag{color:var(--sc-leave-ink)}
+.sc-dayview .sc-nrow .sc-dn small{font-weight:400;color:var(--sc-mut)}
+.sc-dayview .sc-drow.sup{cursor:default}
+.sc-dtags{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 6px}
+.sc-grp .sc-dnotes{padding:6px 16px}
+.sc-dwarn{padding:4px 16px 12px}
+.sc-dwarn .sc-none{padding:0}
+.sc-dwarn .note{margin:4px 0 0}
+@media (min-width:861px){
+  .sc-dgrid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .sc-dayview .sc-days{flex-wrap:wrap;overflow:visible}
+}
+/* 嵌入管理系統：門市選單已併進工具列，外框那行「姓名・門市　換店」只留給讀屏（同考勤管理 .embed-who-duty） */
+body.sc-merged .embed-who{position:absolute;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+body.sc-merged.embed .topbar{padding-top:0;padding-bottom:0;min-height:0}
+/* 班名超過兩個字（例：二段班）在日期欄（約 30px）放不下：降一級字級，不用省略號 */
+.sc-gc2 .sc-g2 td.sc-c.long{font-size:calc(11px * var(--fz));letter-spacing:-.4px}
+/* 班表卡片較窄時（嵌入管理系統約 1000–1070、有側欄的桌機）：整期 28 天仍盡量不橫捲，所以日期、格子字級降一級、姓名欄略縮；日期與班名絕不截斷（2026-12-16 主管驗收）。
+   用「卡片自己的寬度」判斷（不看視窗寬：嵌入時 iframe 寬＝視窗寬，但有側欄的獨立頁視窗 1280 卡片只剩約 1000）。卡片寬 1120 以上維持原字級；低於約 980 才由表格自己橫捲 */
+.sc-gc2{container-type:inline-size}
+@media (min-width:861px){
+  @container (max-width:1120px){
+    .sc-gc2 .sc-g2{min-width:calc((112px + 88px + var(--nd) * 26px) * var(--fz-tbl))}
+    .sc-g2 col.c-nm{width:calc(112px * var(--fz-tbl))}
+    .sc-gc2 .sc-g2 .sc-hd th{font-size:calc(11.5px * var(--fz));letter-spacing:-.3px}
+    .sc-gc2 .sc-g2 .sc-hd th small{font-size:calc(10px * var(--fz));letter-spacing:0}
+    .sc-gc2 .sc-g2 td.sc-c{font-size:calc(12px * var(--fz));letter-spacing:-.2px}
+    .sc-gc2 .sc-g2 td.sc-c.leave{font-size:calc(11.5px * var(--fz))}
+    .sc-gc2 .sc-g2 td.sc-c.two{font-size:calc(10.5px * var(--fz));letter-spacing:-.4px}
+    .sc-gc2 .sc-g2 td.sc-c.long{font-size:calc(9px * var(--fz));letter-spacing:-.5px}
+    .sc-gc2 .sc-g2 .sc-wkh span{margin-left:4px}
+    .sc-gc2 .sc-g2 .sc-cnt td,.sc-gc2 .sc-g2 .sc-dhr td,.sc-gc2 .sc-g2 .sc-stcnt td{font-size:calc(12px * var(--fz))}
+  }
+}
+/* 手機（≤860）：頂部門市選單、‹ T02 日期 ›、狀態標籤＋整期／單日、日期鈕、分組卡；整頁不橫捲（整期表格自己在卡片裡左右捲） */
+@media (max-width:860px){
+  /* 手機整期：日期欄至少 40px 才點得準（整張表自己橫捲）、姓名欄縮到 84px */
+  .sc-gc2 .sc-g2{min-width:calc((84px + 80px + var(--nd) * 40px) * var(--fz-tbl))}
+  .sc-g2 col.c-nm{width:calc(84px * var(--fz-tbl))} .sc-g2 col.c-off,.sc-g2 col.c-hr{width:calc(40px * var(--fz-tbl))}
+  .sc-bar{gap:8px}
+  .sc-bar>.grow{display:none}
+  .sc-barstore{flex:1 1 100%;border-right:0;padding:0}
+  .sc-storesel{width:100%}
+  .sc-bar .sc-period{flex:1 1 100%;justify-content:space-between}
+  .sc-pt{flex:1;text-align:center}
+  .sc-pt b{display:block;margin:0;font-size:calc(18px * var(--fz))}
+  .sc-range{display:block;font-size:calc(13px * var(--fz))}
+  .sc-nav{width:calc(44px * var(--fz));height:calc(44px * var(--fz))}
+  .sc-bar .sc-state{flex:1 1 auto;min-width:0;flex-wrap:wrap}
+  .sc-bar .sc-seg{margin-left:auto}
+  .sc-bar #scPdf{order:5;flex:1 1 calc(50% - 8px)} .sc-bar .sc-more{order:6;flex:1 1 calc(50% - 8px)} .sc-bar .sc-more>#scMore{width:100%} .sc-bar #scPdf,.sc-bar .sc-more>#scMore{justify-content:center}      /* 手機：第一排狀態＋整期／單日，第二排匯出 PDF 與更多各半 */
+  .sc-summ{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  /* 摘要卡預設收成一行（營業額・提醒件數 ›），點了展開；單日內容不被推到下面（2026-12-16 主管驗收） */
+  .sc-sumone{display:flex;grid-column:1/-1;align-items:center;gap:10px;width:100%;min-height:calc(48px * var(--fz));padding:0 14px;border:0;background:none;font:inherit;font-size:calc(14px * var(--fz));color:var(--sc-ink);text-align:left;cursor:pointer}
+  .sc-sumone .so-t{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  .sc-sumone .so-n{flex:none;font-weight:700;color:var(--sc-mut);white-space:nowrap} .sc-sumone .so-n.warn{color:#b26a00} .sc-sumone .so-n.block{color:var(--bad)}
+  .sc-sumone .so-c{flex:none;font-style:normal;font-size:calc(20px * var(--fz));line-height:1;color:var(--sc-blue);transition:transform .15s}
+  .sc-sumone[aria-expanded=true] .so-c{transform:rotate(90deg)}
+  .sc-summ.sc-collapsed>:not(.sc-sumone){display:none}
+  .sc-summ:not(.sc-collapsed)>.sc-sumone{border-bottom:1px solid #eeeef1}
+  .sc-sc{border-left:0;border-top:1px solid #eeeef1;padding:10px 14px}
+  .sc-sc:nth-child(-n+3){border-top:0}
+  .sc-sw{grid-column:1/-1;margin-left:0;border-top:1px solid #eeeef1;padding:10px 14px}
+  .sc-summ .sc-mrev{width:100%}
+  .sc-acts2 .grow{display:none}
+  .sc-acts2 .btn{flex:1 1 auto}
+}
+
 /* 匯出 PDF（瀏覽器列印）：只留標題與班表格子，橫式 A4 */
 @media print{
   @page{size:A4 landscape;margin:8mm}
   body{background:#fff}
-  #sidebar,header.hdr,.topbar,nav.tabs,.banner,.demo-bar,.sc-period,.sc-state,.sc-acts,#scPw,.sc-months,#scMsg,.sc-sum,.sc-editor,.sc-check,.note{display:none!important}
+  #sidebar,header.hdr,.topbar,nav.tabs,.banner,.demo-bar,.sc-period,.sc-state,.sc-acts,.sc-bar,.sc-acts2,.sc-flags,.sc-summ,#scPw,.sc-months,#scMsg,.sc-sum,.sc-editor,.sc-check,.note{display:none!important}
   .sc-printtitle{display:block;font-size:16px;font-weight:700;margin:0 0 8px}
   .sc-printrev{display:block;font-size:11px;margin:-4px 0 8px} .sc-printrev span{display:block}
   .card{box-shadow:none;border:0;padding:0;margin:0}
@@ -189,6 +414,24 @@ button.hq-day{cursor:pointer}
   .sc-grid .sc-off,.sc-grid .sc-offh,.sc-grid .sc-hr,.sc-grid .sc-hrh{position:static!important}
   .sc-ntadd{display:none}
   .sc-c,.sc-cnt td,.sc-dhr td,.sc-stcnt td,.sc-nt,.sc-off,.sc-hr,.sc-grid thead th.we{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  /* 排班改版（2026-12-16）整期班表列印：撐滿 A4 寬、每天平均分；週分隔線、藍線（收班）、說明列照印；字比畫面小 */
+  .sc-gc2{border:0;border-radius:0;box-shadow:none;overflow:visible}
+  .sc-gc2 .sc-g2{min-width:0;width:100%;font-size:10px}
+  .sc-gc2 .sc-g2 col.c-nm{width:72px} .sc-gc2 .sc-g2 col.c-off,.sc-gc2 .sc-g2 col.c-hr{width:34px}
+  .sc-gc2 .sc-g2 th,.sc-gc2 .sc-g2 td{position:static!important;height:20px;padding:0 1px}
+  .sc-gc2 .sc-g2 td.sc-c{height:24px;font-size:10px}
+  .sc-gc2 .sc-g2 td.sc-c.long{font-size:9px}
+  .sc-gc2 .sc-g2 .sc-wk th{height:16px;font-size:8px;padding-left:3px} .sc-gc2 .sc-g2 .sc-hd th{height:28px;font-size:9px} .sc-gc2 .sc-g2 .sc-hd th small{font-size:7px}
+  .sc-gc2 .sc-g2 thead th.sc-name,.sc-gc2 .sc-g2 thead th.sc-offh,.sc-gc2 .sc-g2 thead th.sc-hrh{font-size:9px;padding:2px 0}   /* 表頭「同仁／休假／時數」列印回到 9px（畫面規則特異度較高，需同級蓋回） */
+  .sc-gc2 .sc-g2 thead th.sc-name{padding:2px 3px} .sc-gc2 .sc-g2 thead th.sc-offh small{font-size:7px}
+  .sc-gc2 .sc-g2 tbody th{padding:1px 3px;font-size:10px;white-space:normal}
+  .sc-gc2 .sc-g2 .sc-noterow th,.sc-gc2 .sc-g2 .sc-cnt th,.sc-gc2 .sc-g2 .sc-dhr th,.sc-gc2 .sc-g2 .sc-stcnt th{font-size:9px}   /* 備註／人數／時數列的列頭也回到 9px */ .sc-gc2 .sc-g2 .sc-al{font-size:7px;white-space:normal}
+  .sc-gc2 .sc-g2 .sc-nt{height:auto;font-size:8px} .sc-gc2 .sc-g2 .sc-ntx{white-space:normal;overflow:visible;font-size:8px}
+  .sc-gc2 .sc-g2 .sc-cnt td,.sc-gc2 .sc-g2 .sc-dhr td,.sc-gc2 .sc-g2 .sc-stcnt td{height:18px;font-size:9px}
+  .sc-gc2 .sc-g2 .sc-off b,.sc-gc2 .sc-g2 .sc-hr b{font-size:10px}
+  .sc-gc2 .sc-g2 .sc-sn-close,.sc-gc2 .sc-g2 .sc-hd th.we,.sc-gc2 .sc-g2 td{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .sc-gc2 .sc-keys{padding:4px 0;font-size:8px;gap:2px 12px} .sc-gc2 .sc-legend{padding:2px 0 4px;font-size:8px;gap:1px 12px;grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
+  .sc-gc2>p.hint{padding:0;font-size:8px}
   /* 站別小標要印出來 */
   .sc-sn{font-size:8px}
   .sc-sn.none{background:none!important;color:#555}

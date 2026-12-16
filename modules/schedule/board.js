@@ -7,14 +7,17 @@ import { weekday, periodEnd, todayTaipei, addDays } from './period.js';
 import { termAt, ptHolMove, LEAVES, NOTE_COLORS } from './rules.js';
 import { stHidden, setStHidden, stToggleHtml } from './stview.js';
 import { setupChecklist, inputGoTabs, GO_LABEL } from './checklist.js';
-import { getSession } from '../../js/auth.js';
+import { getSession, ssoSwitch, setSession, toSession } from '../../js/auth.js';
+import { EMBED, ONLY } from '../../js/config.js';
 import { importButtons, bindImport } from './importui.js';
 import { onPick, saveNotice, markFails } from './autosave.js';
 import { startTiming } from './timing.js';
 
 const PEND_TITLE = '存檔中，提醒清單稍後更新';      // 樂觀更新：格子先畫好、還沒存回來（排班批次 2・B1）
 const NOTICE = saveNotice();      // 存檔失敗提示（連點時不被下一格的「已存」蓋掉，autosave.js）
-const PUB_TEXT = { pending: '等待送到 LINE', sent: '已發布到 LINE', failed: '送 LINE 失敗', stale: '已被較新版本取代' };
+const PUB_TEXT = { pending: '等待送 LINE', sent: '已送 LINE', failed: '送 LINE 失敗', stale: '已被較新版本取代' };      // 狀態合成一個標籤「已鎖定・已送 LINE」（排班改版 2026-12-16）
+const fmtN = (n) => Number(n).toLocaleString();
+const banTxt = (t) => (/班$/.test(t) ? t : t + ' 班');      // 單日副標：班名已經以「班」結尾（早班、晚班）就不再加「班」；代號（E、F1）照舊顯示「E 班」
 
 const shColor = (sh) => (sh && /^#[0-9A-Fa-f]{6}$/.test(sh.color || '') ? sh.color : '');      // 班別顏色（2026-11-03 Eason：三個班表都依班別上色，取代 10/12「班別不分顏色」）
 // 支援別家門市的班（門市互相支援排班）：班名是「新竹光復店 C班」，格子上顯示「光復C」（門市簡稱去掉縣市與「店」＋班別代碼）；本店自己的班照舊顯示代碼
@@ -25,7 +28,7 @@ function cellText(c, shifts) {
   if (c.shift_id) {
     const s = shifts[c.shift_id], s2 = c.shift2_id ? shifts[c.shift2_id] : null;
     const code = (x, id) => (x ? (isExtId(id) ? extCode(x) : shiftCode(x.name)) : id);
-    return { t: code(s, c.shift_id) + (c.shift2_id ? '＋' + code(s2, c.shift2_id) : ''), cls: 'work' + (c.day_type === 'H' ? ' ot' : '') + (c.shift2_id ? ' two' : ''), ot: c.day_type === 'H', color: shColor(s) };      // 一天兩班顯示「A＋C」（2026-11-07）
+    return { t: code(s, c.shift_id) + (c.shift2_id ? '＋' + code(s2, c.shift2_id) : ''), cls: 'work' + (c.day_type === 'H' ? ' ot' : '') + (c.shift2_id ? ' two' : [...code(s, c.shift_id)].length > 2 ? ' long' : ''), ot: c.day_type === 'H', color: shColor(s) };      // 一天兩班顯示「A＋C」（2026-11-07）
   }
   if (c.day_type === 'L') return { t: LEAVE_LABEL[c.leave] || '假', cls: 'leave' };
   if (c.day_type === 'W') return { t: '?', cls: 'empty' };
@@ -49,6 +52,8 @@ const CLEAR_PAST_MSG = '這一期的日子都已經到了，清空不會更動�
 const waitAttr = (act) => (S.waitAct === act ? ' disabled' : '');      // 鎖定／自動排班／清空按下去時還有格子在存檔中：按鈕顯示 WAIT_TXT，等存完才做；期間重畫出來的那顆也停用，不會連按兩次（第 1 輪補修）
 // 休息日加班特別標示（Eason 2026-10-27：正職連上 12 天裡含的休息日加班、計時第 6 天都要一眼看得出來）
 const otTag = (x) => (x.ot ? '<i class="sc-ot">休加</i>' : '');
+
+let moreBound = false;      // 「更多」選單點外面收起的監聽，整個頁面只掛一次
 
 export function renderBoard(ctx) {
   const el = ctx.el, D = S.data;
@@ -87,12 +92,12 @@ export function renderBoard(ctx) {
     if (hideSt || !c || !c.shift_id) return '';
     const one = (id, sid) => {
       if (isExtId(sid)) { const x = id && (extStat[sid.slice(0, sid.indexOf('.'))] || {})[id]; return x ? `<small class="sc-sn sc-xsn${x.active ? '' : ' off'}" data-xstation="${esc(x.id)}"${x.color ? ` style="color:${esc(x.color)}"` : ''}>${esc(x.name)}</small>` : ''; }      // 支援別家門市的班：站別是那家店的
-      const x = id && stMap[id]; return x ? `<small class="sc-sn${x.active ? '' : ' off'}" data-station="${esc(x.id)}"${x.color ? ` style="color:${esc(x.color)}"` : ''}>${esc(x.name)}</small>` : '';
+      const x = id && stMap[id]; return x ? `<small class="sc-sn${x.active ? '' : ' off'}${x.name === '收班' ? ' sc-sn-close' : ''}" data-station="${esc(x.id)}"${x.color ? ` style="color:${esc(x.color)}"` : ''}>${esc(x.name)}</small>` : '';
     };
     // 一天兩班各選各的站（2026-11-07）：兩個站都列；沒選站＝空白（2026-10-31 Eason：只顯示有指定的工作站；2026-11-01 起也不列入提醒）
     return one(c.station_id, c.shift_id) + (c.shift2_id && (c.station2_id !== c.station_id || isExtId(c.shift_id) !== isExtId(c.shift2_id)) ? one(c.station2_id, c.shift2_id) : '');
   };
-  const narrow = window.matchMedia && window.matchMedia('(max-width: 760px)').matches;
+  const narrow = window.matchMedia && window.matchMedia('(max-width: 860px)').matches;
   const view = S.view || (narrow ? 'day' : 'grid');
   if (!S.day || !D.dates.includes(S.day)) S.day = D.dates.includes(D.today) ? D.today : D.dates[0];
   const pub = D.meta.publication;
@@ -116,11 +121,19 @@ export function renderBoard(ctx) {
   };
   // 本期排班時數（2026-10-31 Eason：休假天數右邊加一欄；小時用小數，149:30 → 149.5）：在職日有排班的格子，照班別扣掉休息後的工時加總（含休息日加班）
   const hoursOf = (st) => D.dates.reduce((a, d) => { const c = (D.days[st.emp_id] || {})[d], s = cellShift(allSh, c); return a + (s && inJobOn(st, d) ? shiftMinutes(s) : 0); }, 0);      // 個人工時含支援別家門市的班
-  // 名字下方的剩餘特休：薪資系統的餘額（S.annual，另外抓；計時或拿不到就不顯示）
+  // 名字下方一行「正職・特休 14.9」（排班改版 2026-12-16）：身分（正職／計時）・剩餘特休（薪資系統的餘額）；特休拿不到（計時）就只有身分
+  // 剩餘特休是薪資系統的數字，要等那天過了、考勤核定才扣；班表上今天起已排的特休另外標出來（2026-10-31 Eason：排了 1 天怎麼還是 7 天）→ 數字後面標「（排 N）」
   loadAnnual(ctx.rerender);
-  // 剩餘特休是薪資系統的數字，要等那天過了、考勤核定才扣；班表上今天起已排的特休另外標出來（2026-10-31 Eason：排了 1 天怎麼還是 7 天）
   const annualPlanned = (st) => D.dates.filter((d) => d >= todayTaipei() && inJobOn(st, d) && ((D.days[st.emp_id] || {})[d] || {}).day_type === 'L' && D.days[st.emp_id][d].leave === '特').length;
-  const annualTxt = (st) => { const a = S.annual && S.annual[st.emp_id]; if (a == null) return ''; const n = annualPlanned(st); return `<small class="sc-al">特休剩 ${a} 天${n ? `（本期排 ${n} 天）` : ''}</small>`; };
+  const kindOf = (st) => { const d0 = D.dates.find((d) => inJobOn(st, d)); const t = d0 ? termAt(D.terms, st.emp_id, d0) : null; return t && t.kind === 'ft' ? '正職' : t && t.kind === 'pt' ? '計時' : ''; };
+  const subTxt = (st) => {
+    const a = S.annual && S.annual[st.emp_id], n = a == null ? 0 : annualPlanned(st), last = D.dates[D.dates.length - 1];
+    const parts = [kindOf(st)];
+    if (a != null) parts.push(`特休 ${a}${n ? `（排 ${n}）` : ''}`);
+    if (st.leave_date && st.leave_date <= last) parts.push(`${md(st.leave_date)} 離職`); else if (st.hire_date && st.hire_date > D.dates[0]) parts.push(`${md(st.hire_date)} 到職`);
+    const t = parts.filter(Boolean).join('・');
+    return t ? `<small class="sc-al" title="${esc(a == null ? t : `特休剩 ${a} 天${n ? `（本期已排 ${n} 天，考勤核定後才會扣）` : ''}`)}">${esc(t)}</small>` : '';
+  };
 
   // 支援來源標籤：總部同仁「總部支援」；別家門市排來的「門市支援・新竹光復店」，原店那一期還沒鎖定再加「原店還沒鎖定」（班表先算進人數，原店改了會跟著變）
   const supTag = (x, tag) => (x.kind === 'store'
@@ -152,10 +165,15 @@ export function renderBoard(ctx) {
   // 字體顏色選擇：預設＋固定色票（Eason 2026-11-01）
   const colorPick = (k, cur) => `<div class="sc-ncol" role="group" aria-label="字體顏色" data-k="${k}" data-c="${cur}">${[['', ['預設', '']]].concat(Object.entries(NOTE_COLORS)).map(([c, [name, hex]]) =>
     `<button type="button" class="sc-ncsw${c === cur ? ' on' : ''}" data-c="${c}" aria-pressed="${c === cur}" title="${name}"${hex ? ` style="color:${hex}"` : ''}>${name}</button>`).join('')}</div>`;
-  // 預估營業額以月為單位：本期碰到的每個月一格
-  const monthsHtml = (D.months || []).map((m) => `<div class="sc-month"><label for="scRev-${m.ym}">${+m.ym.slice(5)} 月預估營業額</label>
-      <input type="number" inputmode="numeric" min="0" id="scRev-${m.ym}" class="sc-mrev" data-ym="${m.ym}" value="${m.revenue == null ? '' : m.revenue}"> 元
-      <span class="hint">每工時營業額 <b class="${ratioCls(m.ratio)}">${m.ratio == null ? '—' : m.ratio.toLocaleString() + ' 元'}</b>（整月排班 ${hm(m.minutes)} 小時${target ? `，目標 ${target.toLocaleString()} 元` : ''}）</span></div>`).join('');
+  // 預估營業額以月為單位：本期碰到的每個月一格。排班改版（2026-12-16）：平常顯示數字，點了才變輸入框（存檔邏輯照舊：改完離開欄位就存）；每工時營業額、整月排班時數、目標都留著
+  const monthsHtml = (D.months || []).map((m) => {
+    const ml = +m.ym.slice(5);
+    const val = canLock && S.revEdit === m.ym
+      ? `<input type="number" inputmode="numeric" min="0" id="scRev-${m.ym}" class="sc-mrev" data-ym="${m.ym}" value="${m.revenue == null ? '' : m.revenue}" aria-label="${ml} 月預估營業額（元）">`
+      : `<button type="button" class="sc-rv${m.revenue == null ? ' none' : ''}" data-ym="${m.ym}" aria-label="${ml} 月預估營業額：${m.revenue == null ? '未填' : fmtN(m.revenue) + ' 元'}${canLock ? '，點一下修改' : ''}"${canLock ? ' title="點一下修改"' : ''}>${m.revenue == null ? '未填' : fmtN(m.revenue)}</button>`;
+    return `<div class="sc-sc sc-month"><span class="sc-sl">${ml} 月預估營業額</span><div class="sc-sv">${val}<span class="sc-sr">每工時 <b class="${ratioCls(m.ratio)}">${m.ratio == null ? '—' : fmtN(m.ratio)}</b> 元</span></div>
+      <span class="sc-sm">整月排班 ${hm(m.minutes)} 小時${target ? `・目標 ${fmtN(target)} 元` : ''}</span></div>`;
+  }).join('');
   // 匯出 PDF 時印在標題下方（2026-11-01 Eason：畫面上的營業額區塊列印時藏起來，數字改印在這一行；整月工時是日曆月，不是這一期）
   const printRev = (D.months || []).length ? `<div class="sc-printrev">${D.months.map((m) => `<span>${+m.ym.slice(5)} 月預估營業額 ${m.revenue == null ? '未填' : m.revenue.toLocaleString() + ' 元'}｜每工時營業額 ${m.ratio == null ? '—' : m.ratio.toLocaleString() + ' 元'}｜整月排班 ${hm(m.minutes)} 小時${target ? `｜目標 ${target.toLocaleString()} 元` : ''}</span>`).join('')}</div>` : '';
 
@@ -178,109 +196,158 @@ export function renderBoard(ctx) {
   // 自動排班只排明天起（主管 2026-12-03 定案丙；今天先整格不動）：這一期碰到今天或已過去的日子時，在按鈕旁說明
   const autoFrom = D.editFrom || addDays(todayTaipei(), 1);      // 伺服器給的（自動排班、清空共用同一個 editFrom）；舊伺服器沒給就自己算明天
   const autoFromHint = autoFrom <= D.dates[0] ? '' : `<span class="hint sc-autofrom" id="scAutoFrom">${autoFrom > D.dates[D.dates.length - 1] ? '這一期的日子都已經到了，自動排班不會更動今天和之前的格子' : `自動排班只排 ${md(autoFrom)} 起，今天和之前的格子不會被更動`}</span>`;
-  const head = `<div class="card sc-head">
+  // ---- 工具列（排班改版 2026-12-16，主管原型）：門市選單（最左）｜‹ 期別 日期 ›｜狀態合成一個標籤｜整期／單日、匯出 PDF、更多 ⋯ ----
+  // 嵌入管理系統（?only=schedule）：頁頂原本的「姓名・門市　換店」併進來，同 12/15 考勤管理（modules/duty/dq-head.js）：多家店＝門市選單、只有一家＝店名；shell 那一行只留給讀屏（schedule.css body.sc-merged）
+  const storeList = (() => { const l = ((ses && ses.stores) || []).filter((x) => x.schedule !== false); return ses && l.length && !l.some((x) => x.code === ses.code) ? [{ code: ses.code, name: ses.name }].concat(l) : l; })();
+  const storeEl = !(EMBED && ONLY === 'schedule' && ses && ses.person) ? ''
+    : storeList.length > 1 ? `<select id="scStoreSel" class="sc-storesel" aria-label="門市">${storeList.map((x) => `<option value="${esc(x.code)}"${x.code === ses.code ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`
+    : `<span class="sc-store1" id="scStoreName">${esc((ses && ses.name) || '')}</span>`;
+  const pubTxt = !pub ? '' : pub.kind === 'unpublish' && pub.status === 'sent' ? 'LINE 已撤下' : (PUB_TEXT[pub.status] || '');
+  const stateTag = `<span class="tag sc-stag ${locked ? 'on' : ''}${pub && pub.status === 'failed' ? ' bad' : ''}" id="scLockTag" title="${esc((pub && pub.last_error) || '')}"><span id="scLockTxt">${locked ? '已鎖定' : '排班中'}</span>${pubTxt ? `<span id="scPubTag" class="sc-pub">${pubTxt}</span>` : ''}</span>`;
+  const flags = (D.period === 'T00' ? '<span class="tag">試排期，不送 LINE</span>' : '') + (D.meta.clockAlias === null && D.period !== 'T00' ? '<span class="tag">這家店沒有 LINE 打卡，鎖定不送 LINE</span>' : '');
+  const lockTitle = locked ? '解除後同仁在 LINE 會暫時看不到這一期班表，改好要再確定一次' : '確定後同仁在 LINE 看得到這一期班表；要再改得先解除鎖定';
+  const lockBtn = (cls) => `<button type="button" class="${cls}" id="scLock" title="${lockTitle}"${waitAttr('lock')}>${locked ? '解除鎖定' : S.waitAct === 'lock' ? WAIT_TXT : '確定班表並傳給同仁'}</button>`;
+  // 「更多 ⋯」：次要或危險的操作（匯入、範本、隱藏工作站、清空、解除鎖定）。沒鎖定時「確定班表並傳給同仁」照樣放外面當主要按鈕
+  const moreItems = canLock ? importButtons(locked, canLock).replace(/class="btn ghost"/g, 'class="sc-mi"')
+    + (stList.length ? stToggleHtml('scStToggle').replace('class="btn ghost"', 'class="sc-mi"') : '')
+    + (locked ? '' : `<button type="button" class="sc-mi danger" id="scClear"${waitAttr('clear')}>${S.waitAct === 'clear' ? WAIT_TXT : '清空這一期'}</button>`)
+    + (locked ? lockBtn('sc-mi danger') : '') : '';
+  const moreEl = canLock ? `<div class="sc-more"><button type="button" class="sc-tb" id="scMore" aria-haspopup="true" aria-expanded="false" aria-controls="scMenu">更多 ⋯</button><div class="sc-menu" id="scMenu" role="group" aria-label="更多操作" hidden>${moreItems}</div></div>` : '';
+  const head = `<div class="sc-head">
     <div class="sc-printtitle">${esc((ctx.session && ctx.session.name) || '')} 班表　${esc(D.period)}　${md(D.dates[0])}–${md(periodEnd(D.period))}</div>${printRev}
-    <div class="sc-period"><button type="button" class="btn ghost sm" id="scPrev" aria-label="上一期">‹</button>
-      <div><b>${esc(D.period)}</b><span class="sc-range">${md(D.dates[0])}（日）– ${md(periodEnd(D.period))}（六）</span></div>
-      <button type="button" class="btn ghost sm" id="scNext" aria-label="下一期">›</button></div>
-    <div class="sc-state">
-      <span class="tag ${locked ? 'on' : ''}" id="scLockTag">${locked ? '已鎖定' : '排班中'}</span>
-      ${D.period === 'T00' ? '<span class="tag">試排期，不送 LINE</span>' : ''}
-      ${pub ? `<span class="tag ${pub.status === 'sent' ? 'on' : pub.status === 'failed' ? 'bad' : ''}" id="scPubTag" title="${esc(pub.last_error || '')}">${PUB_TEXT[pub.status] || ''}${pub.kind === 'unpublish' && pub.status === 'sent' ? '（已撤下）' : ''}</span>` : ''}
-      ${D.meta.clockAlias === null && D.period !== 'T00' ? '<span class="tag">這家店沒有 LINE 打卡，鎖定不送 LINE</span>' : ''}
-    </div>
-    ${checkHtml}
-    <div class="row sc-acts">
-      ${locked || !canLock ? '' : `<button type="button" class="btn" id="scAuto"${ck.blockers.length ? ' disabled' : waitAttr('auto')}>${ck.blockers.length ? `自動排班（先完成：${esc(ck.blockers.join('、'))}）` : S.waitAct === 'auto' ? WAIT_TXT : '自動排班'}</button><label class="sc-chk"><input type="checkbox" id="scAll"> 連手動改過的也重排</label><button type="button" class="btn ghost" id="scClear"${waitAttr('clear')}>${S.waitAct === 'clear' ? WAIT_TXT : '清空這一期'}</button>${autoFromHint}`}
-      ${importButtons(locked, canLock)}
-      ${canLock ? `<button type="button" class="btn ${locked ? 'ghost' : ''}" id="scLock" title="${locked ? '解除後同仁在 LINE 會暫時看不到這一期班表，改好要再確定一次' : '確定後同仁在 LINE 看得到這一期班表；要再改得先解除鎖定'}"${waitAttr('lock')}>${locked ? '解除鎖定' : S.waitAct === 'lock' ? WAIT_TXT : '確定班表並傳給同仁'}</button>` : ''}
-      ${canLock && pub && (pub.status === 'failed' || pub.status === 'pending') ? '<button type="button" class="btn ghost" id="scResend">立即重送</button>' : ''}
-      <button type="button" class="btn ghost" id="scPdf"${waitAttr('pdf')}>${S.waitAct === 'pdf' ? WAIT_TXT : '匯出 PDF'}</button>
-      ${stList.length ? stToggleHtml('scStToggle') : ''}
+    <div class="sc-bar">
+      ${storeEl ? `<div class="sc-barstore">${storeEl}</div>` : ''}
+      <div class="sc-period"><button type="button" class="sc-nav" id="scPrev" aria-label="上一期">‹</button>
+        <div class="sc-pt"><b>${esc(D.period)}</b><span class="sc-range">${md(D.dates[0])}（日）– ${md(periodEnd(D.period))}（六）</span></div>
+        <button type="button" class="sc-nav" id="scNext" aria-label="下一期">›</button></div>
+      <div class="sc-state">${stateTag}${canLock && pub && (pub.status === 'failed' || pub.status === 'pending') ? '<button type="button" class="sc-tb sm" id="scResend">立即重送</button>' : ''}</div>
       <span class="grow"></span>
       <div class="sc-seg" role="group" aria-label="檢視方式"><button type="button" id="scViewGrid" class="${view === 'grid' ? 'on' : ''}">整期</button><button type="button" id="scViewDay" class="${view === 'day' ? 'on' : ''}">單日</button></div>
+      <button type="button" class="sc-tb" id="scPdf"${waitAttr('pdf')}>${S.waitAct === 'pdf' ? WAIT_TXT : '匯出 PDF'}</button>
+      ${moreEl}
     </div>
+    ${locked || !canLock ? '' : `<div class="sc-acts2"><button type="button" class="btn" id="scAuto"${ck.blockers.length ? ' disabled' : waitAttr('auto')}>${ck.blockers.length ? `自動排班（先完成：${esc(ck.blockers.join('、'))}）` : S.waitAct === 'auto' ? WAIT_TXT : '自動排班'}</button><label class="sc-chk"><input type="checkbox" id="scAll"> 連手動改過的也重排</label>${autoFromHint}<span class="grow"></span>${lockBtn('btn')}</div>`}
+    ${flags ? `<div class="sc-flags">${flags}</div>` : ''}
+    ${checkHtml}
     ${awayNote}
     ${D.meta.needs_recheck ? '<div class="note warn mt" role="alert">這一期已鎖定，但之後的變動（上一期改班、同仁到職或離職日、別家門市排了同一個人）讓它出現不合規定的地方，請看提醒清單的紅字。請解除鎖定、修正後再鎖定。</div>' : ''}
-    <div class="sc-months mt">${monthsHtml}</div>
     <div id="scMsg" class="${S.err ? 'err' : 'okmsg'}" role="status">${esc(S.err || S.msg || '')}${S.err && (S.goTabs || []).length ? goLinks(S.goTabs) : ''}</div>
   </div>`;
 
-  const sum = D.results.length ? `<details class="card sc-sum"><summary class="sc-sumtoggle"><span class="sc-sumlabel">提醒</span>
-      ${counts.block ? `<span class="lv block">${counts.block} 個要修正</span>` : '<span class="lv ok">沒有違反規定</span>'}
-      ${counts.warn ? `<span class="lv warn">${counts.warn} 個警告</span>` : ''}${counts.info ? `<span class="lv info">${counts.info} 個提醒</span>` : ''}</summary>
-      <ul class="sc-list">${D.results.slice().sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level]).slice(0, 80).map((r) => `<li class="lv-${toneOf(r)}">${esc(r.msg)}</li>`).join('')}${D.results.length > 80 ? `<li class="lv-info" id="scSumMore">另有 ${D.results.length - 80} 筆未列</li>` : ''}</ul></details>` : '';
+  // ---- 摘要列：一張白卡。兩個月預估營業額＋每工時營業額、這期排班總時數；右邊提醒件數標籤＋「看清單 ›」（展開原本的提醒清單）----
+  const totalMin = D.dates.reduce((a, d) => a + dayMin(d), 0);
+  const chips = D.results.length ? `<span class="lv-tags">${counts.block ? `<span class="lv block">${counts.block} 個要修正</span>` : '<span class="lv ok">沒有違反規定</span>'}${counts.warn ? `<span class="lv warn">${counts.warn} 個警告</span>` : ''}${counts.info ? `<span class="lv info">${counts.info} 個提醒</span>` : ''}</span><button type="button" class="sc-sumgo" id="scSumGo" aria-expanded="${!!S.sumOpen}" aria-controls="scSumList">看清單 ›</button>` : '';
+  // 手機（≤860）摘要卡預設收成一行「11 月預估營業額 1,300,000 ・ 20 個警告 ›」，點了展開（CSS 只在手機生效；桌機照舊整張攤開）：單日內容不被推到下面
+  const m0 = (D.months || [])[0];
+  const oneN = counts.block ? `${counts.block} 個要修正` : counts.warn ? `${counts.warn} 個警告` : counts.info ? `${counts.info} 個提醒` : D.results.length ? '沒有違反規定' : '';
+  const sumOne = `<button type="button" class="sc-sumone" id="scSumOne" aria-expanded="${!!S.sumCard}" aria-controls="scSumm"><span class="so-t">${m0 ? `${+m0.ym.slice(5)} 月預估營業額 ${m0.revenue == null ? '未填' : fmtN(m0.revenue)}` : '預估營業額與提醒'}</span>${oneN ? `<span class="so-n${counts.block ? ' block' : counts.warn ? ' warn' : ''}">${oneN}</span>` : ''}<i class="so-c" aria-hidden="true">›</i></button>`;
+  const sum = `<div class="sc-summ${S.sumCard ? '' : ' sc-collapsed'}" id="scSumm">${sumOne}${monthsHtml}<div class="sc-sc sc-tot"><span class="sc-sl">這期排班總時數</span><div class="sc-sv"><b id="scTotalHrs">${hrTxt(totalMin)}</b><span class="sc-sr">小時</span></div></div>${chips ? `<div class="sc-sw">${chips}</div>` : ''}</div>`
+    + (D.results.length ? `<div class="card sc-sum" id="scSumList"${S.sumOpen ? '' : ' hidden'}><ul class="sc-list">${D.results.slice().sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level]).slice(0, 80).map((r) => `<li class="lv-${toneOf(r)}">${esc(r.msg)}</li>`).join('')}${D.results.length > 80 ? `<li class="lv-info" id="scSumMore">另有 ${D.results.length - 80} 筆未列</li>` : ''}</ul></div>` : '');
 
+  // 日期欄標題：只寫日、月初寫 12/1；下方星期（國定假日寫「國定」、行政院補假寫「補假」，滑過看名稱）
+  const dayLab = (d) => (+d.slice(8, 10) === 1 ? md(d) : String(+d.slice(8, 10)));
+  const w0 = (i) => (i % 7 === 0 ? ' w0' : '');      // 每週第一天左邊加分隔線
   let body;
   if (view === 'grid') {
-    const th = D.dates.map((d) => { const w = weekday(d), hol = D.holidays.days[d], g = !hol && govOff(d); return `<th class="${isWe(d) ? 'we' : ''}${hol ? ' hol' : ''}" title="${esc(hol || (g ? g + '（行政院人事行政總處辦公日曆，非勞基法國定假日）' : ''))}">${md(d)}<small>${WD[w]}${hol ? '・國' : g ? '・補' : ''}</small></th>`; }).join('');
+    const nW = Math.ceil(D.dates.length / 7);
+    const wkRow = `<tr class="sc-wk"><th class="sc-name" rowspan="2">同仁</th>${Array.from({ length: nW }, (_, i) => { const n = Math.min(7, D.dates.length - i * 7); return `<th class="sc-wkh w0" colspan="${n}" scope="colgroup">第 ${i + 1} 週<span>${md(D.dates[i * 7])}–${md(D.dates[i * 7 + n - 1])}</span></th>`; }).join('')}<th class="sc-offh" rowspan="2">休假<small>天</small></th><th class="sc-hrh" rowspan="2">時數</th></tr>`;
+    const th = D.dates.map((d, i) => { const w = weekday(d), hol = D.holidays.days[d], g = !hol && govOff(d); return `<th class="sc-dh${isWe(d) ? ' we' : ''}${hol ? ' hol' : ''}${w0(i)}" title="${esc(hol || (g ? g + '（行政院人事行政總處辦公日曆，非勞基法國定假日）' : ''))}">${dayLab(d)}<small>${hol ? '國定' : g ? '補假' : WD[w]}</small></th>`; }).join('');
     const rows = staff.map((st) => {
-      const tds = D.dates.map((d) => {
+      const tds = D.dates.map((d, i) => {
         const c = cellsOf(st)[d];
         const inJob = (!st.hire_date || st.hire_date <= d) && (!st.leave_date || d <= st.leave_date);
-        if (!inJob) return '<td class="sc-c na"></td>';
+        if (!inJob) return `<td class="sc-c na${w0(i)}"></td>`;
         const x = cellText(c, allSh), iss = byCell[st.emp_id + '|' + d] || [];
         const lv = iss.length ? topTone(iss) : '';
         const pin = (D.pins[st.emp_id] || {})[d];
         const sel = S.sel && S.sel.emp === st.emp_id && S.sel.date === d;
         const pinCls = !pin ? '' : pin.kind === 'off' ? ' pin-off' : ' pin';   // 指定休假：黃底；指定上班／班別：右上小黑點
-        return `<td class="sc-c ${x.cls}${x.color ? ' shc' : ''}${isWe(d) ? ' we' : ''}${bday(st, d) ? ' bd' : ''}${lv ? ' i-' + lv : ''}${sel ? ' sel' : ''}${pinCls}${c && c.pending ? ' pend' : ''}"${x.color ? ` style="--shc:${x.color}"` : ''} data-emp="${esc(st.emp_id)}" data-date="${d}" title="${esc((c && c.pending ? [PEND_TITLE] : []).concat(iss.map((r) => r.msg), pin && pin.kind === 'off' ? ['指定休假'] : [], x.ot ? ['休息日加班'] : []).join('\n'))}">${esc(x.t)}${otTag(x)}${stTag(c)}${bday(st, d) ? '<i class="sc-bd" title="生日">生日</i>' : ''}</td>`;
+        return `<td class="sc-c ${x.cls}${x.color ? ' shc' : ''}${isWe(d) ? ' we' : ''}${bday(st, d) ? ' bd' : ''}${lv ? ' i-' + lv : ''}${sel ? ' sel' : ''}${pinCls}${c && c.pending ? ' pend' : ''}${w0(i)}"${x.color ? ` style="--shc:${x.color}"` : ''} data-emp="${esc(st.emp_id)}" data-date="${d}" title="${esc((c && c.pending ? [PEND_TITLE] : []).concat(iss.map((r) => r.msg), pin && pin.kind === 'off' ? ['指定休假'] : [], x.ot ? ['休息日加班'] : [], bday(st, d) ? ['生日'] : []).join('\n'))}">${esc(x.t)}${otTag(x)}${stTag(c)}${bday(st, d) ? '<i class="sc-bd" title="生日">生日</i>' : ''}</td>`;
       }).join('');
       const o = offOf(st), lvs = Object.entries(o.lv).map(([k, v]) => k + ' ' + v).join('・');
-      return `<tr><th class="sc-name" scope="row">${esc(st.name)}${extTag(st, 'small')}${annualTxt(st)}</th>${tds}<td class="sc-off"><b>${o.n}</b>${lvs ? `<small>${esc(lvs)}</small>` : ''}</td><td class="sc-hr"><b>${+(hoursOf(st) / 60).toFixed(2)}</b></td></tr>`;
+      return `<tr><th class="sc-name" scope="row"><span class="sc-nm">${esc(st.name)}</span>${subTxt(st)}${extTag(st, 'small')}</th>${tds}<td class="sc-off"${lvs ? ` title="${esc(lvs)}"` : ''}><b>${o.n}</b>${lvs ? `<small>${esc(lvs)}</small>` : ''}</td><td class="sc-hr"><b>${+(hoursOf(st) / 60).toFixed(2)}</b></td></tr>`;
     }).join('');
     const supHr = (x) => D.dates.reduce((a, d) => { const s = cellShift(shifts, x.days[d]); return a + (s ? shiftMinutes(s) : 0); }, 0);
-    const supRows = sup.map((x) => `<tr class="sc-suprow${x.kind === 'store' ? ' sc-suprow-store' : ''}" data-sup="${esc(x.key)}"><th class="sc-name" scope="row">${esc(x.name)}${supTag(x, 'small')}</th>${D.dates.map((d) => {
+    const supRows = sup.map((x) => `<tr class="sc-suprow${x.kind === 'store' ? ' sc-suprow-store' : ''}" data-sup="${esc(x.key)}"><th class="sc-name" scope="row"><span class="sc-nm">${esc(x.name)}</span>${supTag(x, 'small')}</th>${D.dates.map((d, i) => {
       const c = x.days[d], t = cellText(c, shifts);
-      return `<td class="sc-c sup ${c ? t.cls : 'empty'}${isWe(d) ? ' we' : ''}" title="${esc(supTitle(x))}">${c ? esc(t.t) + stTag(c) : ''}</td>`;
+      return `<td class="sc-c sup ${c ? t.cls : 'empty'}${isWe(d) ? ' we' : ''}${w0(i)}" title="${esc(supTitle(x))}">${c ? esc(t.t) + stTag(c) : ''}</td>`;
     }).join('')}<td class="sc-off"></td><td class="sc-hr"><b>${+(supHr(x) / 60).toFixed(2)}</b></td></tr>`).join('');
-    const cnt = `<tr class="sc-cnt"><th scope="row">當天人數</th>${D.dates.map((d) => {
+    // 底部統計：早班人數、晚班人數（早晚判斷沿用 isEarly／isLate；缺人＝當天人數少於各班最少人數加總，照舊標紅）、當天工時
+    const cnt = [['e', '早班人數'], ['l', '晚班人數']].map(([k, label]) => `<tr class="sc-cnt sc-cnt-${k}"><th scope="row">${label}</th>${D.dates.map((d, i) => {
       const n = dayTotal(d), need = dayNeed(d), el = dayEL(d);
-      return `<td class="${need && n < need ? 'short' : ''}${isWe(d) ? ' we' : ''}" title="共 ${n} 人上班${need ? `，至少要 ${need} 人` : ''}">早 ${el.e}<br>晚 ${el.l}</td>`;
-    }).join('')}<td class="sc-off"></td><td class="sc-hr"></td></tr>`
-      + `<tr class="sc-dhr"><th scope="row">當天工時</th>${D.dates.map((d) => `<td class="${isWe(d) ? 'we' : ''}" title="當天排定總工時（扣掉休息）">${hrTxt(dayMin(d))}</td>`).join('')}`
+      return `<td class="${need && n < need ? 'short' : ''}${isWe(d) ? ' we' : ''}${w0(i)}" title="共 ${n} 人上班${need ? `，至少要 ${need} 人` : ''}">${el[k]}</td>`;
+    }).join('')}<td class="sc-off"></td><td class="sc-hr"></td></tr>`).join('')
+      + `<tr class="sc-dhr"><th scope="row">當天工時</th>${D.dates.map((d, i) => `<td class="${isWe(d) ? 'we' : ''}${w0(i)}" title="當天排定總工時（扣掉休息）">${hrTxt(dayMin(d))}</td>`).join('')}`
       + `<td class="sc-off"></td><td class="sc-hr" title="這期全店排定總工時"><b>${hrTxt(D.dates.reduce((a, d) => a + dayMin(d), 0))}</b></td></tr>`;
-    const noteRows = NOTE_KINDS.map(([k, label]) => `<tr class="sc-noterow"><th scope="row">${label}</th>${D.dates.map((d) => {
+    // 午餐／晚餐備註：兩列照舊（字小、太長省略、滑過 title 看全文）
+    const noteRows = NOTE_KINDS.map(([k, label]) => `<tr class="sc-noterow"><th scope="row">${label}</th>${D.dates.map((d, i) => {
       const t = noteOf(d, k);
-      return `<td class="sc-nt${isWe(d) ? ' we' : ''}${t ? ' has' : ''}${S.noteSel === d ? ' sel' : ''}" data-note="${d}" data-kind="${k}" title="${esc(t || (canLock ? '點一下寫' + label : ''))}">${t ? `<div class="sc-ntx"${noteStyle(noteColor(d, k))}>${esc(t)}</div>` : canLock ? '<span class="sc-ntadd" aria-hidden="true">＋</span>' : ''}</td>`;
+      return `<td class="sc-nt${isWe(d) ? ' we' : ''}${t ? ' has' : ''}${S.noteSel === d ? ' sel' : ''}${w0(i)}" data-note="${d}" data-kind="${k}" title="${esc(t || (canLock ? '點一下寫' + label : ''))}">${t ? `<div class="sc-ntx"${noteStyle(noteColor(d, k))}>${esc(t)}</div>` : canLock ? '<span class="sc-ntadd" aria-hidden="true">＋</span>' : ''}</td>`;
     }).join('')}<td class="sc-off"></td><td class="sc-hr"></td></tr>`).join('');
     // 各站人數：每個使用中的站一列，不足最少人數的紅字「1/2」
-    const stRows = stCntShow.map((x) => `<tr class="sc-stcnt" data-station="${esc(x.id)}"><th scope="row">${esc(x.name)}</th>${D.dates.map((d) => {
+    const stRows = stCntShow.map((x) => `<tr class="sc-stcnt" data-station="${esc(x.id)}"><th scope="row">${esc(x.name)}</th>${D.dates.map((d, i) => {
       const n = stCount(d, x.id), need = stNeed(d, x.id);
-      return `<td class="${need && n < need ? 'short' : ''}${isWe(d) ? ' we' : ''}" title="${esc(x.name)}${need ? `至少要 ${need} 人` : '沒有設人數'}">${n}${need ? '/' + need : ''}</td>`;
+      return `<td class="${need && n < need ? 'short' : ''}${isWe(d) ? ' we' : ''}${w0(i)}" title="${esc(x.name)}${need ? `至少要 ${need} 人` : '沒有設人數'}">${n}${need ? '/' + need : ''}</td>`;
     }).join('')}<td class="sc-off"></td><td class="sc-hr"></td></tr>`).join('');
-    // 班表最下方列班別與時間（2026-10-31 Eason）：使用中的班＋這期有排到的停用班
+    // 表格下方：一排顏色說明＋班別時間（整齊多欄；2026-10-31 Eason 列班別與時間，2026-12-16 改多欄）
     const usedSh = new Set(); for (const st of staff) for (const d of D.dates) for (const id of cellShiftIds((D.days[st.emp_id] || {})[d])) usedSh.add(id);
     const legendSh = D.shifts.filter((s) => s.active || usedSh.has(s.id));
     const legendExt = (D.extShifts || []).filter((s) => usedSh.has(s.id));      // 這期用到的支援別家門市的班
-    const legend = legendSh.length || legendExt.length ? `<div class="sc-legend" id="scLegend">${legendSh.map((s) => `<span><b>${esc(shiftCode(s.name))}</b>：${esc(timeText(s))}</span>`).join('')}${legendExt.map((s) => `<span class="sc-legx"><b>${esc(extCode(s))}</b>：${esc(s.name)} ${esc(timeText(s))}</span>`).join('')}</div>` : '';
-    body = `<div class="card sc-gridcard"><div class="scroll"><table class="sc-grid">
-      <thead><tr><th class="sc-name">同仁</th>${th}<th class="sc-offh">休假<small>天數</small></th><th class="sc-hrh">排班<small>時數</small></th></tr></thead>
-      <tbody>${noteRows}${rows}${supRows}${cnt}${stRows}</tbody></table></div>${legend}<p class="hint">例假：一週一天，不能排班。休息日：可以排加班（算休息日加班）。排休：店裡排的休假。</p></div>`;
+    const keys = `<div class="sc-keys" id="scKeys"><span><i class="sw we"></i>週末、國定假日</span><span><b class="k-off">例</b><b class="k-off">休</b>沒排班</span><span><b class="k-lv">國定</b><b class="k-lv">特休</b>請假</span><span><i class="sw pin"></i>店長指定休假</span><span><i class="sw bd"></i>生日</span><span><i class="sw ln"></i>收班</span><span><i class="sw dot"></i>指定班別</span><span><i class="sw na"></i>不在職</span></div>`;
+    const legend = legendSh.length || legendExt.length ? `<div class="sc-legend" id="scLegend">${legendSh.map((s) => `<span class="${segsOf(s).length > 1 ? 'two' : ''}"><b>${esc(shiftCode(s.name))}</b><em>${esc(timeText(s))}</em></span>`).join('')}${legendExt.map((s) => `<span class="sc-legx two"><b>${esc(extCode(s))}</b><em>${esc(s.name)} ${esc(timeText(s))}</em></span>`).join('')}</div>` : '';
+    body = `<div class="card sc-gridcard sc-gc2"><div class="scroll"><table class="sc-grid sc-g2" style="--nd:${D.dates.length}">
+      <colgroup><col class="c-nm">${D.dates.map(() => '<col class="c-d">').join('')}<col class="c-off"><col class="c-hr"></colgroup>
+      <thead>${wkRow}<tr class="sc-hd">${th}</tr></thead>
+      <tbody>${noteRows}${rows}${supRows}${cnt}${stRows}</tbody></table></div>${keys}${legend}<p class="hint">例假：一週一天，不能排班。休息日：可以排加班（算休息日加班）。排休：店裡排的休假。</p></div>`;
   } else {
     const d = S.day, hol = D.holidays.days[d];
-    const chips = D.dates.map((x) => `<button type="button" class="sc-daychip${x === d ? ' on' : ''}${isWe(x) ? ' we' : ''}${(byDay[x] || []).length ? ' warn' : ''}" data-day="${x}">${md(x)}<small>${WD[weekday(x)]}</small></button>`).join('');
-    const list = staff.filter((st) => (!st.hire_date || st.hire_date <= d) && (!st.leave_date || d <= st.leave_date)).map((st) => {
+    const chipsHtml = D.dates.map((x) => `<button type="button" class="sc-daychip${x === d ? ' on' : ''}${isWe(x) ? ' we' : ''}${(byDay[x] || []).length ? ' warn' : ''}" data-day="${x}" aria-label="${md(x)}（${WD[weekday(x)]}）">${dayLab(x)}<small>${WD[weekday(x)]}</small></button>`).join('');
+    // 單日：分組白卡「早班 N 人／需要 N 人」「晚班 N 人／需要 N 人」＋「沒排班 N 人」＋「當天」。早晚判斷沿用 isEarly／isLate（二段班兩邊都算，跟人數同一套）；
+    //  每人只列一次：只符合 isEarly 列早班、只符合 isLate 列晚班、兩個都符合（14:00–23:00、二段班）取整班中點 15:00 前後分早晚；都不是（例：只上 15:00–18:00、或整班都排在別家門市）列「其他班別」，不漏人。
+    //  ⚠ 這裡的「早班 N 人」是這張卡片列出來的人數；班表底部「早班人數／晚班人數」與「當天」卡的「早 N 人｜晚 N 人」照舊算法（二段班、整天班兩邊都算），兩邊可能差幾個人
+    const GRP = { e: [], l: [], o: [] }, OFF = [];
+    const timesOf = (s) => (s ? segsOf(s).map((g) => `<span>${esc(g.start)}–${esc(g.end)}</span>`).join('') : '');
+    const hm = (t) => { const [h, m] = String(t).split(':'); return (+h || 0) * 60 + (+m || 0); };
+    //  早也晚（例：14:00–23:00 一段班、或二段班）：取整班的中點，15:00 以後＝晚班、以前＝早班
+    const grpOf = (c) => { const sl = cellShift(shifts, localCell(c)); if (!sl) return ['o']; const e = isEarly(sl), l = isLate(sl); if (e && l) { const g = segsOf(sl), a = hm(g[0].start); let b = hm(g[g.length - 1].end); if (b <= a) b += 1440; return [(a + b) / 2 >= 900 ? 'l' : 'e']; } return e ? ['e'] : l ? ['l'] : ['o']; };
+    for (const st of staff.filter((st) => (!st.hire_date || st.hire_date <= d) && (!st.leave_date || d <= st.leave_date))) {
       const c = cellsOf(st)[d], x = cellText(c, allSh), iss = byCell[st.emp_id + '|' + d] || [];
-      const s = cellShift(allSh, c);
-      const pin = (D.pins[st.emp_id] || {})[d];
-      return `<button type="button" class="sc-drow ${x.cls}${bday(st, d) ? ' bd' : ''}${pin && pin.kind === 'off' ? ' pin-off' : ''}${iss.length ? ' i-' + topTone(iss) : ''}${c && c.pending ? ' pend' : ''}" data-emp="${esc(st.emp_id)}" data-date="${d}"${c && c.pending ? ` title="${PEND_TITLE}"` : ''}>
-        <span class="sc-dn">${esc(st.name)}${st.ext ? ' ' + extTag(st, 'i') : ''}${bday(st, d) ? ' <i class="sc-bd">生日</i>' : ''}${annualTxt(st)}</span><span class="sc-dv">${esc(x.t)}${otTag(x)}${s ? `<small>${esc(timeText(s))}</small>` : ''}${stTag(c)}</span>
-        ${iss.length ? `<span class="sc-dmsg">${esc(iss.map((i) => i.msg).join('；'))}</span>` : ''}</button>`;
-    }).join('') + sup.filter((x) => x.days[d]).map((x) => {
+      const s = cellShift(allSh, c), pin = (D.pins[st.emp_id] || {})[d];
+      const base = `data-emp="${esc(st.emp_id)}" data-date="${d}"${c && c.pending ? ` title="${PEND_TITLE}"` : ''}`;
+      const msg = iss.length ? `<span class="sc-dmsg">${esc(iss.map((i) => i.msg).join('；'))}</span>` : '';
+      const cls = `${bday(st, d) ? ' bd' : ''}${pin && pin.kind === 'off' ? ' pin-off' : ''}${iss.length ? ' i-' + topTone(iss) : ''}${c && c.pending ? ' pend' : ''}`;
+      const name = `${esc(st.name)}${st.ext ? ' ' + extTag(st, 'i') : ''}${bday(st, d) ? ' <i class="sc-bd">生日</i>' : ''}${subTxt(st)}`;
+      if (c && c.shift_id) {
+        const row = `<button type="button" class="sc-drow ${x.cls}${cls}" ${base}><span class="sc-dn">${name}</span><span class="sc-dv">${timesOf(s)}</span><span class="sc-dsub">${esc(banTxt(x.t))}${otTag(x)}${stTag(c)}</span>${msg}</button>`;
+        for (const g of grpOf(c)) GRP[g].push(row);
+      } else {
+        const tag = c && c.day_type === 'L' ? (LEAVE_LABEL[c.leave] || '假') : c && (c.day_type === 'R' || c.day_type === 'H') ? DAY_LABEL[c.day_type] : '未排';
+        OFF.push(`<button type="button" class="sc-drow sc-nrow ${x.cls}${cls}" ${base}><span class="sc-dn"><b class="sc-ntag">${esc(tag)}</b>${name}${pin && pin.kind === 'off' ? '<small>（店長指定）</small>' : ''}</span>${msg}</button>`);
+      }
+    }
+    for (const x of sup.filter((x) => x.days[d])) {      // 總部／別家門市排來的支援（唯讀）
       const c = x.days[d], t = cellText(c, shifts), sh = cellShift(shifts, c);
-      return `<div class="sc-drow sup ${t.cls}" data-sup="${esc(x.key)}" title="${esc(supTitle(x))}"><span class="sc-dn">${esc(x.name)} ${supTag(x, 'i')}</span><span class="sc-dv">${esc(t.t)}${sh ? `<small>${esc(timeText(sh))}</small>` : ''}${stTag(c)}</span></div>`;
-    }).join('');
+      const row = `<div class="sc-drow sup ${t.cls}" data-sup="${esc(x.key)}" title="${esc(supTitle(x))}"><span class="sc-dn">${esc(x.name)} ${supTag(x, 'i')}</span><span class="sc-dv">${timesOf(sh)}</span><span class="sc-dsub">${esc(banTxt(t.t))}${stTag(c)}</span></div>`;
+      if (c && c.shift_id) for (const g of grpOf(c)) GRP[g].push(row); else OFF.push(row);
+    }
+    const needOf = (pred) => Object.entries(D.demand[d] || {}).reduce((a, [sid, r]) => { const sh = shifts[sid]; return a + (sh && pred(sh) ? (r.min || 0) : 0); }, 0);
+    const card = (key, title, pred) => {
+      const list = GRP[key], need = pred ? needOf(pred) : 0;
+      return list.length || need ? `<section class="sc-grp sc-grp-${key}" data-grp="${key}"><h3>${title} <b>${list.length}</b> 人${need ? `<span class="sc-need${list.length < need ? ' bad' : ''}">需要 ${need} 人</span>` : ''}</h3>${list.join('') || '<p class="sc-none">沒有人</p>'}</section>` : '';
+    };
     const n = dayTotal(d), nd = dayNeed(d), el = dayEL(d);
-    const cnt = `<span class="tag ${nd && n < nd ? 'bad' : ''}" id="scDayCount">早 ${el.e} 人｜晚 ${el.l} 人</span><span class="tag" id="scDayHours">總工時 ${hrTxt(dayMin(d))} 小時</span>`
+    const dayTags = `<span class="tag ${nd && n < nd ? 'bad' : ''}" id="scDayCount" title="照班表底部的早班人數、晚班人數：二段班、整天班兩邊都算">早 ${el.e} 人｜晚 ${el.l} 人</span>`
       + stCntShow.map((x) => { const k = stCount(d, x.id), nn = stNeed(d, x.id); return `<span class="tag sc-dst ${nn && k < nn ? 'bad' : ''}" data-station="${esc(x.id)}">${esc(x.name)} ${k}${nn ? '/' + nn : ''}</span>`; }).join('');
-    body = `<div class="card"><div class="sc-days">${chips}</div>
-      <h2 class="mt">${md(d)}（${WD[weekday(d)]}）${hol ? `<span class="tag">${esc(hol)}</span>` : ''}</h2>
-      <div class="row">${cnt}</div>
-      <div class="sc-dnotes mt" id="scDayNotes">${NOTE_KINDS.map(([k, label]) => `<div class="sc-dnote${noteOf(d, k) ? ' has' : ''}"><b>${label}</b><span id="scDayNote-${k}"${noteStyle(noteColor(d, k))}>${noteOf(d, k) ? esc(noteOf(d, k)) : '（沒有）'}</span></div>`).join('')}
-        ${canLock ? `<button type="button" class="btn ghost sm" id="scDayNoteEdit" data-note="${d}">寫備註</button>` : ''}</div>
-      ${(byDay[d] || []).map((x) => `<div class="note warn mt">${esc(x.msg)}</div>`).join('')}
-      <div class="sc-dlist mt">${list}</div></div>`;
+    const warns = (byDay[d] || []).map((x) => `<div class="note warn">${esc(x.msg)}</div>`).join('');
+    const rowIss = staff.some((st) => (byCell[st.emp_id + '|' + d] || []).length);
+    body = `<div class="sc-dayview"><div class="sc-days">${chipsHtml}</div>
+      <div class="sc-dgrid">${card('e', '早班', isEarly)}${card('l', '晚班', isLate)}${card('o', '其他班別', null)}
+      <section class="sc-grp sc-grp-off" data-grp="off"><h3>沒排班 <b>${OFF.length}</b> 人</h3>${OFF.join('') || '<p class="sc-none">沒有人</p>'}</section>
+      <section class="sc-grp sc-grp-sum"><h3>當天 <small>${md(d)}（${WD[weekday(d)]}）</small>${hol ? `<span class="tag">${esc(hol)}</span>` : ''}<span class="sc-need" id="scDayHours">總工時 ${hrTxt(dayMin(d))} 小時</span></h3>
+        <div class="sc-dtags">${dayTags}</div>
+        <div class="sc-dnotes" id="scDayNotes">${NOTE_KINDS.map(([k, label]) => `<div class="sc-dnote${noteOf(d, k) ? ' has' : ''}"><b>${label}</b><span id="scDayNote-${k}"${noteStyle(noteColor(d, k))}>${noteOf(d, k) ? esc(noteOf(d, k)) : '（沒有）'}</span></div>`).join('')}
+          ${canLock ? `<button type="button" class="btn ghost sm" id="scDayNoteEdit" data-note="${d}">寫備註</button>` : ''}</div>
+        <div class="sc-dwarn">${warns || (rowIss ? '<p class="sc-none">警告：看上面各人的紅字</p>' : '<p class="sc-none">警告：無</p>')}</div></section></div></div>`;
   }
 
   // 編輯列：選了一格才出現。
@@ -356,9 +423,11 @@ export function renderBoard(ctx) {
   }
 
   el.innerHTML = head + sum + body + editor + noteEditor;
+  document.body.classList.toggle('sc-merged', !!storeEl);      // 排班管理（嵌入）：門市選單已在工具列最左，外框那行「姓名・門市　換店」不再重複顯示（其他分頁沒有這條，index.js 一進分頁先拿掉）
   markFails(el, NOTICE, (k) => { const [e, d] = k.split('|'); return `[data-emp="${e}"][data-date="${d}"]`; });      // 沒存成的格子標紅框
   const q = (s) => el.querySelector(s);
   const rerender = () => ctx.rerender();
+  const openRev = (ym) => { S.revEdit = ym; S.revFocus = ym; S.sumCard = true; rerender(); };      // 營業額平常是數字，點了才變輸入框；重畫是非同步的：畫好之後由下面「S.revFocus」那行把游標放進去
   const say = (m, isErr, goTabs) => { S.msg = isErr ? '' : m; S.err = isErr ? m : ''; S.goTabs = goTabs || null; };
   // 鎖定、自動排班、清空這一期之前（第 1 輪補修，2026-12-03 大腦驗收擋項）：不變式「畫面上有格子還在存檔中、或最近的存檔失敗主管還沒看過時，不做；做的時候畫面＝伺服器」。
   //  1. 還有寫入在排隊／送出中 → 按鈕顯示「等存檔完成…」，等全部回來（期間重畫的按鈕也維持停用）；
@@ -377,7 +446,7 @@ export function renderBoard(ctx) {
   if (q('#scStToggle')) q('#scStToggle').onclick = () => { setStHidden(!stHidden()); rerender(); };
   q('#scViewGrid').onclick = () => { S.view = 'grid'; rerender(); };
   if (q('#scCkMore')) q('#scCkMore').onclick = () => { S.ckOpen = !S.ckOpen; rerender(); };
-  el.querySelectorAll('.sc-ckfield').forEach((b) => { b.onclick = () => { const f = document.getElementById(b.dataset.field); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } }; });
+  el.querySelectorAll('.sc-ckfield').forEach((b) => { b.onclick = () => { if (/^scRev-/.test(b.dataset.field)) { const sm = q('#scSumm'); if (sm) sm.scrollIntoView({ block: 'center' }); return openRev(b.dataset.field.slice(6)); } const f = document.getElementById(b.dataset.field); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } }; });
   q('#scViewDay').onclick = () => { S.view = 'day'; rerender(); };
   el.querySelectorAll('.sc-daychip').forEach((b) => { b.onclick = () => { S.day = b.dataset.day; rerender(); }; });
   el.querySelectorAll('.sc-c[data-emp], .sc-drow:not(.sup)').forEach((td) => {
@@ -389,13 +458,45 @@ export function renderBoard(ctx) {
       S.sel = { emp: td.dataset.emp, date: td.dataset.date }; S.noteSel = null; rerender();
     };
   });
+  // 營業額：平常是數字按鈕，點了才變輸入框；存檔邏輯不變（改完離開欄位＝onchange 就存）。沒改就離開＝就地換回數字（不整頁重畫，免得吃掉剛按下去的那一下）
+  if (S.revFocus) { const f = q('#scRev-' + S.revFocus); S.revFocus = null; if (f) { f.focus(); f.select(); } }
+  el.querySelectorAll('.sc-rv').forEach((b) => { b.onclick = () => { if (canLock) openRev(b.dataset.ym); }; });
   el.querySelectorAll('.sc-mrev').forEach((inp) => {
     inp.onchange = async () => {
+      S.revEdit = null;
       try { await call('saveRevenue', { values: { [inp.dataset.ym]: inp.value === '' ? null : Number(inp.value) } }); await load(); say('已存營業額'); }
       catch (e) { say(e.message, true); }
       rerender();
     };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); else if (e.key === 'Escape') { inp.value = inp.defaultValue; inp.blur(); } };
+    inp.onblur = () => {
+      if (!inp.isConnected || S.revEdit !== inp.dataset.ym) return;
+      S.revEdit = null;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'sc-rv' + (inp.value === '' ? ' none' : ''); b.dataset.ym = inp.dataset.ym;
+      b.textContent = inp.value === '' ? '未填' : fmtN(inp.value); b.title = '點一下修改'; b.onclick = () => openRev(inp.dataset.ym);
+      inp.replaceWith(b);
+    };
   });
+  if (q('#scSumOne')) q('#scSumOne').onclick = () => { S.sumCard = !S.sumCard; if (!S.sumCard) S.sumOpen = false; rerender(); };      // 手機摘要卡一行 ↔ 展開
+  if (q('#scSumGo')) q('#scSumGo').onclick = () => { S.sumOpen = !S.sumOpen; rerender(); };      // 「看清單 ›」：展開／收起提醒清單
+  // 門市選單（嵌入管理系統、有多家店）：換店走原本「換店」同一條路（換新登入、整頁重載回排班）
+  if (q('#scStoreSel')) q('#scStoreSel').onchange = async () => {
+    const sel = q('#scStoreSel'); sel.disabled = true;
+    try { await writesIdle(); const d = await ssoSwitch(sel.value); setSession(toSession(d)); location.hash = '#/schedule/'; location.reload(); }
+    catch (e) { say(e.message, true); rerender(); }
+  };
+  // 「更多 ⋯」選單：點外面、按 Esc、選了裡面的項目都收起來
+  const mMore = q('#scMore'), mMenu = q('#scMenu');
+  if (mMore && mMenu) {
+    const closeMenu = () => { mMenu.hidden = true; mMore.setAttribute('aria-expanded', 'false'); };
+    mMore.onclick = () => { const open = mMenu.hidden; mMenu.hidden = !open; mMore.setAttribute('aria-expanded', String(open)); };
+    mMenu.addEventListener('click', (e) => { if (e.target.closest('button')) setTimeout(closeMenu, 0); });
+    if (!moreBound) {
+      moreBound = true;
+      document.addEventListener('keydown', (e) => { const m = document.getElementById('scMenu'); if (e.key === 'Escape' && m && !m.hidden) { m.hidden = true; const b = document.getElementById('scMore'); if (b) { b.setAttribute('aria-expanded', 'false'); b.focus(); } } });      // Safari 點按鈕不會把焦點給它，Esc 要掛在整頁
+      document.addEventListener('click', (e) => { const m = document.getElementById('scMenu'); if (m && !m.hidden && !(e.target.closest && e.target.closest('.sc-more'))) { m.hidden = true; const b = document.getElementById('scMore'); if (b) b.setAttribute('aria-expanded', 'false'); } });
+    }
+  }
   // 匯出 PDF：切到整期格子、用瀏覽器列印（選「儲存為 PDF」）；列印樣式只留班表本身（schedule.css 的 @media print）
   q('#scPdf').onclick = () => busy(q('#scPdf'), async () => {
     if (!(await settle(q('#scPdf'), 'pdf', '匯出 PDF'))) return;      // 印出來的要跟伺服器上的一樣：有格子在存檔中先等、沒存成先看過（第 1 輪補修）
