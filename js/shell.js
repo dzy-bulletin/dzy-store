@@ -340,7 +340,7 @@ async function viewModule(s, id, tab, tok) {
   //  不能用 replaceState 把網址改回來，不然新點的系統永遠出不來（2026-10-31 e2e 叫貨看板逾時）
   if (cur !== tab) { if (route().page !== id) return; return history.replaceState(null, '', `#/${id}/${cur}`), render(); }
   const locked = mod.locked && mod.locked();
-  const main = frame(s, `${bannerHtml()}<div id="modBody"></div>`, locked || tabs.length < 2 ? '' : tabsHtml(id, tabs, cur), { cur: id, title: labelOf(reg) });
+  const main = frame(s, `${bannerHtml()}<div id="modBody"></div>`, locked || tabs.length < 2 || mod.ownTabs ? '' : tabsHtml(id, tabs, cur), { cur: id, title: labelOf(reg) });
   const ctx = { el: main.querySelector('#modBody'), tab: cur, session: s, api, rerender: render };
   const keep = KEEP; KEEP = null;
   const p = locked ? mod.renderGate(ctx) : mod.render(ctx);

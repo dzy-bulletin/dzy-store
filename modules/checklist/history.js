@@ -31,7 +31,7 @@ export async function renderHistory(ctx) {
     `<li>${esc(hhmm(e.at))}　${esc(e.by)} ${esc(KIND[e.kind] || e.kind)}${e.shift ? `（${SHIFT_LABEL[e.shift] || ''}）` : ''}：${esc(e.text)}${e.note ? `　「${esc(e.note)}」` : ''}${e.kind === 'reject' && e.prev ? `　原本是 ${esc(e.prev)} 做的` : ''}${e.kind === 'proxy_pass' && e.prev ? `　檢查人 ${esc(e.prev)}` : ''}</li>`).join('')}</ul></details>` : '';
   // 沒有巡檢紀錄的日子（起算日以前、或根本沒資料）：統計規則不變，只顯示這句；但當天若有操作紀錄（標過不營業、取消不營業…）照樣列在下面
   if (d.empty) { box.innerHTML = `${closedBar}<div class="card ck-empty" id="ckHEmpty">${esc(mdw(d.bday))}沒有巡檢紀錄（那天功能還沒開始用）。</div>${evs}`; bindClosed(ctx, box, d); return; }
-  const sec = sh => { const x = d.summary[sh]; return `<h3 class="mt">${SHIFT_LABEL[sh]}　${cl[sh] ? '不營業' : `${x.done}／${x.total} 項`}${d.settled ? '' : '（今天，還沒換日）'}</h3>${d.shifts[sh].length ? d.shifts[sh].map(a => areaHtml(a, { open: true, readonly: true, shift: sh })).join('') : '<p class="hint">沒有項目</p>'}`; };
+  const sec = sh => { const x = d.summary[sh]; return `<h3 class="mt">${SHIFT_LABEL[sh]}　${cl[sh] ? '不營業' : `${x.done}／${x.total} 項`}${d.settled ? '' : '（今天，還沒換日）'}</h3>${d.shifts[sh].length ? `<div class="ck-areas">${d.shifts[sh].map(a => areaHtml(a, { open: true, tog: true, readonly: true, shift: sh })).join('')}</div>` : '<p class="hint">沒有項目</p>'}`; };
   box.innerHTML = `<div class="ck-head"><b>${esc(mdw(d.bday))}</b>${d.settled ? '<span class="hint">已結算</span>' : ''}</div>${closedBar}${SHIFTS.map(sec).join('')}${evs}`;
   bindClosed(ctx, box, d);
   box.querySelectorAll('[data-act=tog]').forEach(b => { b.onclick = () => { const s = b.closest('.ck-area'); s.classList.toggle('open'); b.setAttribute('aria-expanded', String(s.classList.contains('open'))); }; });

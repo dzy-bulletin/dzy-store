@@ -51,39 +51,63 @@ export function sheet({ title, text, buttons, input }) {
 }
 
 const STATUS_CHIP = {
-  passed: ['ok', '已檢查通過'], ready: ['wait', '等檢查'], doing: ['', '進行中'], todo: ['', '還沒開始'],
+  passed: ['ok', '檢查通過'], ready: ['blue', '等檢查'], doing: ['warn', '進行中'], todo: ['', '還沒開始'],
   missed: ['bad', '未完成'], unchecked: ['wait', '未檢查'], closed: ['', '不營業']
 };
-// 一個區域的卡片。opt：{ open, readonly, role, shift }
+// 手機一欄時的排序：等檢查 → 進行中 → 還沒開始 → 檢查通過 → 其他（電腦兩欄不看這個，照設定順序）
+const RANK = { ready: 0, doing: 1, todo: 2, passed: 3 };
+export const rankOf = a => (a.status in RANK ? RANK[a.status] : 4);
+const SETTINGS_HASH = '#/checklist/settings';
+
+// 一個區域的卡片。opt：{ readonly, role, shift, saving, tog（歷史：卡頭可收合）, open, fold（今日：檢查通過的區域收成一行）, expanded（fold 時使用者按了展開） }
 export function areaHtml(a, opt) {
   const [cls, label] = STATUS_CHIP[a.status] || ['', ''];
-  const who = a.checker ? `檢查 ${a.checker.name}` : '檢查 未指定';
-  const items = a.items.map(i => itemHtml(a, i, opt)).join('');
-  const canPass = !opt.readonly && opt.role && opt.role.tick && a.status === 'ready' && (a.iCheck || opt.role.manager);
+  const role = opt.role;
+  const ro = opt.readonly || !role || !role.tick;
+  const pctDone = a.total ? Math.round(a.done / a.total * 100) : 0;
+  const canPass = !ro && a.status === 'ready' && (a.iCheck || role.manager);
   const passLabel = a.iCheck ? '檢查通過' : `代檢查通過${a.checker ? `（檢查人 ${a.checker.name}）` : ''}`;
+  const unset = `檢查：<span class="ck-flag">未指定</span>${role && role.settings && !opt.readonly ? '<a class="ck-link" href="' + SETTINGS_HASH + '" data-act="tosettings">到設定指定 ›</a>' : ''}`;
+  const chk = a.checker ? `檢查：${esc(a.checker.name)}` : unset;
+  const waitTxt = `全部做完，等 ${a.checker ? esc(a.checker.name) : '檢查人'} 檢查`;
   const foot = a.status === 'closed' ? '<span class="hint" style="margin:0">這個時段標成不營業</span>' : a.pass
     ? `<span class="ck-passed">✓ ${esc(a.pass.name)} ${esc(hhmm(a.pass.at))} 檢查通過${a.pass.proxy ? '（代檢查）' : ''}</span>`
-    : canPass ? `<button type="button" class="btn" data-act="pass" data-area="${a.id}">${esc(passLabel)}</button>`
-    : a.status === 'ready' ? '<span class="hint" style="margin:0">全部完成，等檢查人按「檢查通過」</span>'
+    : a.status === 'ready' ? `<span class="ck-wait">${waitTxt}</span>${canPass ? `<span class="ck-fa"><button type="button" class="btn ck-pass" data-act="pass" data-area="${a.id}">${esc(passLabel)}</button><button type="button" class="btn ghost" data-act="rejarea" data-area="${a.id}">退回</button></span>` : ''}`
     : a.status === 'unchecked' ? '<span class="ck-flag">沒有人按檢查通過</span>'
     : a.status === 'missed' ? `<span class="ck-flag">還有 ${a.total - a.done} 項沒做</span>`
-    : '<span class="hint" style="margin:0">全部完成後，檢查人可按「檢查通過」</span>';
-  return `<section class="ck-area${opt.open ? ' open' : ''}" data-area="${a.id}" data-shift="${opt.shift}">
-    <button type="button" class="ck-area-h" data-act="tog" aria-expanded="${opt.open ? 'true' : 'false'}"><span class="main"><span class="nm">${esc(a.name)}</span>${a.iCheck ? '<span class="ck-mine">我檢查</span>' : ''}<span class="ck-chip ${cls}">${esc(label)}</span><span class="who">${esc(who)}</span></span>
-      <span class="cnt">${a.done}／${a.total} 項</span><span class="chev" aria-hidden="true">›</span></button>
-    <ul class="ck-items">${items}</ul><div class="ck-foot">${foot}</div></section>`;
+    : `<span class="ck-chk">${chk}</span>`;
+  // 檢查通過的區域（今日）：沒有異常項才收成一行「N 項都完成（誰、幾點到幾點）」＋展開；有異常照樣全列，不藏起來
+  const fold = !!(opt.fold && a.pass && !a.items.some(i => i.state === 'abn'));
+  let rows;
+  if (fold) {
+    const by = [...new Set(a.items.filter(i => i.by).map(i => i.by.name))];
+    const ats = a.items.filter(i => i.at).map(i => i.at).sort();
+    const who = by.length > 3 ? `${by.slice(0, 2).join('、')} 等 ${by.length} 人` : by.join('、');
+    const span = ats.length ? (hhmm(ats[0]) === hhmm(ats[ats.length - 1]) ? hhmm(ats[0]) : `${hhmm(ats[0])}–${hhmm(ats[ats.length - 1])}`) : '';
+    const detail = [who, span].filter(Boolean).join(' ');
+    const sum = `<li class="ck-item ck-sum done"><span class="ck-box" aria-hidden="true">✓</span><span class="ck-txt">${a.total} 項都完成${detail ? `<span class="by">${esc(detail)}</span>` : ''}</span>`
+      + `<button type="button" class="ck-link" data-act="expand" data-area="${a.id}" aria-expanded="${opt.expanded ? 'true' : 'false'}">${opt.expanded ? '收合' : '展開'}</button></li>`;
+    rows = sum + (opt.expanded ? a.items.map(i => itemHtml(a, i, opt)).join('') : '');
+  } else rows = a.items.map(i => itemHtml(a, i, opt)).join('');
+  const head = `<span class="main"><span class="nm">${esc(a.name)}</span><span class="ck-chip ${cls}">${esc(label)}</span>${a.iCheck ? '<span class="ck-mine">我檢查</span>' : ''}</span><span class="cnt">${a.done} / ${a.total}</span>${opt.tog ? '<span class="chev" aria-hidden="true">›</span>' : ''}`;
+  return `<section class="ck-area st-${a.status}${opt.open ? ' open' : ''}${opt.tog ? ' tog' : ''}" data-area="${a.id}" data-shift="${opt.shift}" style="--o:${rankOf(a)}">
+    ${opt.tog ? `<button type="button" class="ck-area-h" data-act="tog" aria-expanded="${opt.open ? 'true' : 'false'}">${head}</button>` : `<div class="ck-area-h">${head}</div>`}
+    <div class="ck-pb" aria-hidden="true"><i style="width:${pctDone}%"></i></div>
+    <ul class="ck-items">${rows}</ul><div class="ck-foot">${foot}</div></section>`;
 }
 function itemHtml(a, i, opt) {
   const st = i.state === 'done' ? 'done' : i.state === 'abn' ? 'abn' : '';
+  const rejected = !!(i.rej && !st);
   const mark = st === 'done' ? '✓' : st === 'abn' ? '!' : '';
-  const by = i.by ? `<span class="by">${esc(i.by.name)} ${esc(hhmm(i.at))}</span>` : '';
+  const by = i.by ? `<span class="by">${esc(hhmm(i.at))} ${esc(i.by.name)}</span>` : '';
   const abn = st === 'abn' ? `<span class="abn">異常：${esc(i.note)}</span>` : '';
-  const rej = i.rej && !st ? `<span class="rej">被退回：${esc(i.rej.reason)}（${esc(i.rej.name)} ${esc(hhmm(i.rej.at))}）</span>` : '';
+  const rej = rejected ? `<span class="rej">退回：${esc(i.rej.reason)}</span><span class="by">${esc(hhmm(i.rej.at))} ${esc(i.rej.name)} 退回</span>` : '';
   const ro = opt.readonly || !opt.role || !opt.role.tick;
-  const more = ro ? '' : `<button type="button" class="ck-more" data-act="more" data-item="${i.id}" aria-label="${esc(i.text)} 的其他動作">⋯</button>`;
-  return `<li class="ck-item ${st}${opt.saving && opt.saving.has(opt.shift + '|' + i.id) ? ' saving' : ''}" data-item="${i.id}">
-    <button type="button" class="ck-tap" data-act="tap" data-item="${i.id}"${ro ? ' disabled' : ''} aria-label="${esc(i.text)}${st === 'done' ? '（已完成）' : st === 'abn' ? '（異常）' : ''}"><span class="ck-box" aria-hidden="true">${mark}</span>
-      <span class="ck-txt">${esc(i.text)}${abn}${by}${rej}</span></button>${more}</li>`;
+  // 沒勾的項目（含被退回的）右邊直接放「異常」；已勾項目的次要動作在點下去的選單裡（取消勾選、改寫異常說明、改回完成、退回這一項）
+  const abnBtn = !ro && !st && !a.pass ? `<button type="button" class="ck-abn" data-act="abn" data-item="${i.id}" aria-label="${esc(i.text)} 標異常">異常</button>` : '';
+  return `<li class="ck-item ${st}${rejected ? ' rej' : ''}${opt.saving && opt.saving.has(opt.shift + '|' + i.id) ? ' saving' : ''}" data-item="${i.id}">
+    <button type="button" class="ck-tap" data-act="tap" data-item="${i.id}"${ro ? ' disabled' : ''} aria-label="${esc(i.text)}${st === 'done' ? '（已完成）' : st === 'abn' ? '（異常）' : rejected ? '（被退回）' : ''}"><span class="ck-box" aria-hidden="true">${mark}</span>
+      <span class="ck-txt">${esc(i.text)}${abn}${rej}${by}</span></button>${abnBtn}</li>`;
 }
 
 // 管理系統頁頂分頁的數字（營運工具）：改側邊欄這一項的徽章，再通知 shell 把選單送給管理系統
