@@ -9,6 +9,7 @@ import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12
 import { tsLabel, shortDate, punchEvidence, compBalanceNote, reqQuotaBlock, reqWarnLines, REQ_KIND_LABEL, REQ_BATCH_MAX } from './calc.js';
 import { groupPairs, groupHours, segWord } from './req-group.js';
 import { otBoxEl, otTagEl, otBatchText } from './ot-text.js';      // 審單出勤試算（2026-11-25，伺服器 DUTY_REQ_OT_CHECK 開著才有 ot_check）
+import * as RT from './reopen-text.js';      // 補單核准後打回待核定（2026-11-26）：新字都在這支；打卡端開關沒開＝回應沒有 reopened／day_ok／day_approved，畫面跟今天一樣
 
 export function renderRequest(ctx) {
   const el = ctx.el;
@@ -176,11 +177,21 @@ async function runBatchInner(picked, card, title, msg, lock) {
       const r = await call('mgr_req_decide_batch', { ids: gEls.map(el => el.__req.id), decision: 'approve', store: store || undefined });
       const done = Array.isArray(r.done) ? r.done.map(String) : [], skipped = Array.isArray(r.skipped) ? r.skipped : [];
       const warns = Array.isArray(r.warn_items) ? r.warn_items : [];      // 那天已核定、要重新核定的幾筆（2026-11-13 a2）
+      const oks = Array.isArray(r.day_ok_items) ? r.day_ok_items : [];      // 核定已包含這張單（2026-11-26 補單打回，開關開著才有）
       gEls.forEach(el => {
         const it = el.__req, tag = (it.storeName ? it.storeName + ' ' : '');
-        const wn = warns.filter(x => String(x.id) === String(it.id))[0];
-        if (done.indexOf(String(it.id)) >= 0) { nDone++; el.__markDone('✓ 已核准：' + tag + it.name + ' ' + it.summary + (wn ? '\n⚠ ' + (wn.message || '那天已經核定過，請重新核定一次') : '') + (XT.xoverAfterText(it, it.storeName) ? '\n' + XT.xoverAfterText(it, it.storeName) : '')); delete S.dayCache[it.date]; return; }
+        const wn = warns.filter(x => String(x.id) === String(it.id))[0], dk = oks.filter(x => String(x.id) === String(it.id))[0];
+        const xo = XT.xoverAfterText(it, it.storeName) ? '\n' + XT.xoverAfterText(it, it.storeName) : '';      // 跨店出差重疊補強（主線 2026-12-10）：各路徑都接在最後
+        if (done.indexOf(String(it.id)) >= 0) {
+          nDone++;
+          if (wn && wn.reopened === true) markGo(el, RT.doneText(tag + it.name, it.summary, wn, it.date) + xo, it, wn);      // 那天已打回待核定（第 2 句＋去核定這天）
+          else if (dk) el.__markDone(RT.dayOkText(tag + it.name, it.summary, dk, it.date) + xo);
+          else el.__markDone('✓ 已核准：' + tag + it.name + ' ' + it.summary + (wn ? '\n⚠ ' + (wn.message || '那天已經核定過，請重新核定一次') : '') + xo);
+          delete S.dayCache[it.date]; return;
+        }
         const sk = skipped.filter(x => String(x.id) === String(it.id))[0];
+        // 那天的核定沒有打回成功（2026-11-26）：這張沒有核准，留在清單上、寫出原因（再按一次）
+        if (sk && REOPEN_RETRY.includes(String(sk.reason || ''))) { const c = el.querySelector('.du-rq-pick'); if (c) c.checked = false; el.__say('bad', '✕ ' + sk.reason); return; }
         // 薪資鎖月（2026-11-15）：那筆沒有被處理，留在清單上、寫出原因（解鎖後可以再核），不算「已被處理過」
         if (sk && /薪資已鎖定/.test(String(sk.reason || ''))) { nLock++; const c = el.querySelector('.du-rq-pick'); if (c) c.checked = false; el.__say('bad', '✕ ' + sk.reason); return; }
         if (sk) { nSkip++; el.__markDone('— 略過：' + tag + it.name + ' ' + it.summary + '（' + sk.reason + '）'); }
@@ -328,6 +339,7 @@ function buildItem(it, card, title, onDone, onBusy) {
   el.__parts = { nameEl, dateEl, l2, evEl, ewEl, otEl, name0: nameEl.textContent, date0: dateEl.textContent };      // 同一次送出的組框要換掉其中幾行（見 buildGroup），拆組時還原
   const wl = reqWarnLines(it);                    // 事假前一天／出差前一週／本月事假第 3 次起／本月第 N 次忘刷（2026-11-06，提醒不擋）
   if (wl.length) el.append(h('div', 'du-rq-warn', wl.map(w => '⚠ ' + w).join('\n') + '（提醒，不影響核准）'));
+  if (it.day_approved === true) el.append(h('div', 'du-rq-warn du-rq-reopen', RT.PRE_TEXT));      // 補單核准後打回（2026-11-26 第 5 題 A）：打卡端判「現在核准會打回」才帶；不加確認視窗
 
   const acts = h('div', 'du-rq-acts');
   const ok = h('button', 'du-rq-ok btn', '核准', { type: 'button' }), no = h('button', 'du-rq-no btn ghost', '退回', { type: 'button' });
@@ -391,7 +403,9 @@ function buildItem(it, card, title, onDone, onBusy) {
         watchJob(r.job, (j) => {
           if (j.state === 'done') {
             const r2 = j.result || {};      // 那天已經核定過的提醒（r.warn）背景送出也要給主管看
-            el.__markDone((decision === 'approve' ? '✓ 已核准：' : '✕ 已退回：') + it.name + ' ' + it.summary + (r2.warn ? '\n⚠ ' + (r2.message || '那天已經核定過，請重新核定一次') : '') + xAfter(decision));
+            if (decision === 'approve' && r2.reopened === true) markGo(el, RT.doneText(it.name, it.summary, r2, it.date) + xAfter(decision), it, r2);
+            else if (decision === 'approve' && r2.day_ok === true) el.__markDone(RT.dayOkText(it.name, it.summary, r2, it.date) + xAfter(decision));
+            else el.__markDone((decision === 'approve' ? '✓ 已核准：' : '✕ 已退回：') + it.name + ' ' + it.summary + (r2.warn ? '\n⚠ ' + (r2.message || '那天已經核定過，請重新核定一次') : '') + xAfter(decision));
             if (card) { refreshTitle(card, title); syncBatch(card); }
             if (decision === 'approve') delete S.dayCache[it.date];
             if (onDone) onDone(decision, r2);
@@ -400,7 +414,10 @@ function buildItem(it, card, title, onDone, onBusy) {
         return;
       }
       // 那天已經核定過（Eason 2026-11-13 紅燈 a2 選 A）：照常核准，提醒重新核定一次，假別才會寫進薪資
-      el.__markDone((decision === 'approve' ? '✓ 已核准：' : '✕ 已退回：') + it.name + ' ' + it.summary + (r && r.warn ? '\n⚠ ' + (r.message || '那天已經核定過，請重新核定一次') : '') + xAfter(decision));
+      // 補單核准後打回（2026-11-26）：那天已打回＝第 2 句＋「去核定這天」；核定已包含＝第 3 句
+      if (decision === 'approve' && r && r.reopened === true) markGo(el, RT.doneText(it.name, it.summary, r, it.date) + xAfter(decision), it, r);
+      else if (decision === 'approve' && r && r.day_ok === true) el.__markDone(RT.dayOkText(it.name, it.summary, r, it.date) + xAfter(decision));
+      else el.__markDone((decision === 'approve' ? '✓ 已核准：' : '✕ 已退回：') + it.name + ' ' + it.summary + (r && r.warn ? '\n⚠ ' + (r.message || '那天已經核定過，請重新核定一次') : '') + xAfter(decision));
       if (card) { refreshTitle(card, title); syncBatch(card); }
       if (decision === 'approve') delete S.dayCache[it.date];     // 那天的核定頁要重抓才看得到預填
       if (onDone) onDone(decision, r);
@@ -411,4 +428,20 @@ function buildItem(it, card, title, onDone, onBusy) {
   const run = async (d) => { if (onBusy && onBusy(true) === false) { say('bad', '✕ 前一筆還在處理中（送出或送出後重新讀取），請等它完成再按'); msg.dataset.holdMsg = '1'; return; } try { await decide(d); } finally { if (onBusy) onBusy(false); } };
   ok.onclick = () => run('approve'); no.onclick = () => run('reject');
   return el;
+}
+
+// ---- 補單核准後打回待核定（2026-11-26）----
+// 打卡端 Requests.gs REQ_REOPEN_FAIL_MSG_（打回失敗，逐句表第 7 句）、REQ_REOPEN_READ_MSG_（判斷時讀不到核定，主管 2026-11-26 定案）：批次略過的理由逐字；這兩種單子沒核准、留在清單上再按一次
+const REOPEN_RETRY = ['這天的核定沒有打回成功，這張還沒核准，請再按一次', '這天的核定讀不到，這張還沒核准，請再按一次'];
+// 「去核定這天」：記下要看哪天哪位，換到核定工時分頁（一頁核定／完整頁開頁時讀 S.goReopen）
+// 核准成功那一格換成完成字，後面接「去核定這天」（不動 __markDone 本身：連續核定那包也改這支檔）
+function markGo(el, text, it, r) { el.__markDone(text); el.append(reopenGo(it, r)); }
+export function reopenGo(it, r) {
+  const b = h('button', 'btn sm du-reopen-go', RT.GO_TEXT, { type: 'button' });
+  b.onclick = () => {
+    S.goReopen = { date: RT.dateOf(r, it.date), store: it.store || '', emp_id: String((r && r.emp_id) || it.emp_id || '') };
+    delete S.dayCache[S.goReopen.date];
+    if (location.hash === '#/duty/approve' && S.rerender) S.rerender(); else location.hash = '#/duty/approve';
+  };
+  return b;
 }

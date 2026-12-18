@@ -12,10 +12,10 @@ export const otOk = (oc) => !!oc && typeof oc === 'object' && oc.v === 1;
 /** 試算框每一行 → [{text, cls}]；cls：'' 一般、'ok' 綠、'bad' 紅、'dim' 灰、'est' 黃 */
 export function otLines(oc) {
   if (!otOk(oc)) return [];
-  if (oc.na === 'rest_nopunch') return [{ text: '這天是休息日又沒有打卡，核定時不能只憑加班單（加班單只是憑證）', cls: 'dim' }];      // 第 20 句
+  if (oc.na === 'rest_nopunch') return [{ text: '這天班表是休假又沒有打卡，核定時不能只憑加班單（加班單只是憑證）', cls: 'dim' }];      // 第 20 句（2026-11-30 主管定案「休息日」改「班表是休假」，跟核定卡片擋下那句同一個說法）
   if (oc.na) return NA[oc.na] ? [{ text: '這天沒辦法試算（' + NA[oc.na] + '），請自己核對上面的打卡。', cls: 'dim' }] : [];             // 第 19 句
   const out = [], own = oc.own || {};
-  out.push({ text: own.est ? '本店：還沒核定，照打卡估 ' + f(own.h) + ' 小時（' + (own.range || '') + '，含這張加班單）'          // 第 3 句
+  out.push({ text: own.est ? '本店：還沒核定，照打卡' + (own.miss === true ? '＋忘打卡單' : '') + '估 ' + f(own.h) + ' 小時（' + (own.range || '') + '，含這張加班單）'          // 第 3 句
                            : '本店：已核定 ' + f(own.h) + ' 小時（' + (own.range || '') + '）', cls: '' });                        // 第 2 句
   for (const p of Array.isArray(oc.peers) ? oc.peers : []) {
     if (!p) continue;

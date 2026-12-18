@@ -491,6 +491,7 @@ nav.tabs a .badge{display:inline-block;margin-left:5px;min-width:18px;height:18p
 .du-store-bar select{min-width:200px;max-width:100%}
 .du-ov-back{font-size:calc(13px * var(--fz));margin-left:auto}
 .du-ro{display:inline-block;margin-left:8px;color:#6b7785;font-size:calc(12px * var(--fz));font-weight:600;vertical-align:middle}
+.du-leftnote{margin:0 0 8px;background:#f1f3f5;color:#4b5563;border-radius:8px;padding:7px 10px;font-size:calc(13px * var(--fz));font-weight:600}      /* 離職隔天起、只能看的明細上方提示（2026-11-22） */
 .du-where{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;background:#eef3f8;color:#3b5a78;font-size:calc(12px * var(--fz));font-weight:700;vertical-align:middle;white-space:nowrap}
 .du-capsys{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;background:#fdecea;color:#a3231c;font-size:calc(12px * var(--fz));font-weight:700;vertical-align:middle;white-space:nowrap}      /* 單日滿 10 小時系統代打下班（2026-11-14） */
 .du-support{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;background:#fdf1e4;color:#8a4a12;font-size:calc(12px * var(--fz));font-weight:700;vertical-align:middle;white-space:nowrap}      /* 支援（原單位）：別單位到這家店支援的同仁（2026-10-26） */
@@ -899,6 +900,7 @@ body.embed .dq-legend{border-color:var(--dzy-line);border-radius:var(--dzy-radiu
 .dq-who{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;flex:1}
 .dq-who .du-support,.dq-who .du-where{margin-left:0;white-space:normal}
 .dq-plantxt{font-size:calc(12.5px * var(--fz));font-weight:700;color:#7a5a2e;background:#f6ead3;border-radius:8px;padding:1px 7px;line-height:1.5;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.dq-lefttag{font-size:calc(12px * var(--fz));font-weight:700;color:#6f665f;background:#eee9e4;border-radius:999px;padding:0 8px;line-height:1.6;white-space:nowrap}      /* 姓名旁「已離職 M/D」（離職隔天起、只能看，2026-11-22） */
 .dq-ctop .dq-tag,.dq-ctop .dq-mright{flex:none;max-width:45%}
 .tl-track{background:#fff;border:1px solid #ddd5ca}
 .tl-grid{background:#e6dfd5}

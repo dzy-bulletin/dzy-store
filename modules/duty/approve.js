@@ -14,7 +14,7 @@ import { api } from '../../js/api.js';
 import { leaveOverText } from './core-calc.js';      // 2026-11-18 第 5 題提醒（另起一行：上面那行同時有別的分支在改）
 import * as OM from './over-manual.js';      // 手動修改後重算紅框（2026-11-25 Eason，另起一行同上）
 import { lateLeadNote } from './core-calc.js';      // 上午整段沒到改算遲到的灰字（2026-11-26，另起一行同上）
-import { planFlags, REASONS, pendSplit, planOtText } from './quick-calc.js';
+import { planFlags, REASONS, pendSplit, planOtText, leftView as leftViewOf, approveOnly as approveOnlyOf, proxyAllowed as proxyAllowedOf, proofShown as proofShownOf } from './quick-calc.js';
 import { leaveIncrements, leaveShort } from './leave-batch.js';
 import * as UX from './ux-b1.js';      // 考勤第 1 批（2026-12-02）：額度看副本、確認框改頁內提示、版本被退的重新載入（另起一行）
 import { pendingFor } from './pend-gate.js';
@@ -26,6 +26,7 @@ import { canBg, watchJob, refreshJobs, rejectBar } from './bg.js';
 import { mirrorLine, mirrorFlags } from './mirror-line.js';      // 「資料更新於」那一行＋只讀 mini 的過期黃條（第 1 階段）
 import { isRecent, RECENT_TEXT } from './check-nowait.js';
 import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：別家這天的單、要重核；伺服器沒附就一個字都不多      // 核定前檢查不等副本（2026-12-04）：剛有異動的人卡片多一行提示
+import * as RT from './reopen-text.js';      // 補單核准後打回待核定（2026-11-26，另起一行）
 
 // 2026-11-15 考勤核定合成一頁時間軸（docs/duty-timeline/）：所有人都用新頁（quick.js）；舊的完整頁只留系統管理員從新頁最下面切回，
 // 到 FULL_UNTIL 為止當緊急備用（Eason 定 14 天），之後連程式一起刪。卡片的編輯（buildCard）搬進新頁的「細調」，所以這支檔留著。
@@ -37,8 +38,8 @@ export function renderApprove(ctx) {
   el.innerHTML = `<div class="du-datebar"><button type="button" class="btn ghost du-nav" id="duPrev" aria-label="前一天">‹</button>
     <input type="date" id="duDate" aria-label="日期"><button type="button" class="btn ghost du-nav" id="duNext" aria-label="後一天">›</button>
     <button type="button" class="btn ghost" id="duToday">今天</button></div>
-    <div id="duBg"></div><div id="duRet"></div><div id="duPend"></div><div id="duDayBox"></div>`;
-  const dateIn = el.querySelector('#duDate'), pendEl = el.querySelector('#duPend'), box = el.querySelector('#duDayBox'), retEl = el.querySelector('#duRet');
+    <div id="duBg"></div><div id="duReo"></div><div id="duRet"></div><div id="duPend"></div><div id="duDayBox"></div>`;
+  const dateIn = el.querySelector('#duDate'), pendEl = el.querySelector('#duPend'), box = el.querySelector('#duDayBox'), retEl = el.querySelector('#duRet'), reoEl = el.querySelector('#duReo');
   const live = () => el.isConnected;
   el.insertBefore(backBar(ctx), el.firstChild);      // 舊畫面（管理員緊急備用）：上面一顆「回到新畫面」
   // 考勤副本（2026-11-14）：背景送出被打卡系統退回的，列在最上面；點了跳到那天那位
@@ -48,11 +49,13 @@ export function renderApprove(ctx) {
   const pendPanel = pendingPanel(pendEl, (date, key) => { cancelSyncWaits(); S.focusEmp = key; loadDay(date); });
   const loadPending = pendPanel.load, drawPending = pendPanel.draw;
   const loadReturns = returnsPanel(retEl, (date, key) => { cancelSyncWaits(); S.focusEmp = key; loadDay(date); }, (date) => { if (S.date === date) loadDay(date); }, live).load;
+  const loadReopens = reopensPanel(reoEl, (date, key) => { cancelSyncWaits(); S.focusEmp = key; loadDay(date); }, live).load;      // 補單核准後打回（2026-11-26 第 3 題 A）
   box.addEventListener('hr-returned', () => loadReturns());
   box.addEventListener('duty-reload-day', e => { const d = e.detail || {}; S.focusEmp = rowKey(d.emp); delete S.dayCache[d.date]; loadDay(d.date); });   // 背景送出被退回：重新載入那天
   // 核定成功後即時從提醒移除（不必重打後端）
   box.addEventListener('emp-approved', e => {
     loadReturns();      // 重核後人資退回就結案（伺服器做），清單重讀
+    loadReopens();      // 補單打回：重核後結案（伺服器做），清單重讀
     const d = e.detail; if (!d || !S.pend) return;
     if (pendDrop(d)) drawPending();
   });
@@ -275,6 +278,8 @@ export function renderApprove(ctx) {
   if (S.pend) drawPending();
   loadPending();
   loadReturns();
+  loadReopens();
+  if (S.goReopen) { const g = S.goReopen; S.goReopen = null; S.date = g.date; S.focusEmp = rowKey({ store: g.store || '', emp_id: g.emp_id }); }      // 申請審核按了「去核定這天」（2026-11-26）
   // 假別清單與額度要在畫員工卡之前到（原頁也是先 loadLeaveOptions 再 loadDay；2026-11-02 起兩個同時抓、都到了才畫）；失敗不擋人，退回內建清單
   loadDay(S.date, S.leave ? null : loadLeave({ now: true }));      // 同上：開頁不等額度重讀（額度只是畫面提示，真正的閘在送出前 leaveFreshOk）
 }
@@ -335,12 +340,16 @@ export function returnsPanel(retEl, onPick, onCancel, live) {
   }
   // 核定後有新單（要重核）清單（2026-12-10 跨店出差重疊三項補強第 3 項，design §4）：放在人資退回下面；全部門市不列（伺服器沒有合併版）；
   //   伺服器開關關（找不到這個功能）、讀不到＝整塊不畫，不跳錯
+  S.redoRedraw = () => { if (live() && redoAll.length) drawRedo(redoAll); };      // 補單後打回那一框讀完時叫一次（見 reopensPanel）
   function loadRedo() {
     if (S.all || !live()) return;
     call('duty_redo_list').then(r => { if (live()) drawRedo(Array.isArray(r && r.items) ? r.items : []); }, () => { if (live()) drawRedo([]); });
   }
-  function drawRedo(items) {
+  let redoAll = [];      // 伺服器回的原清單（打回那一框讀到後要重畫，把那天的人去掉）
+  function drawRedo(all) {
+    redoAll = all;
     if (redoEl) { redoEl.remove(); redoEl = null; }
+    const items = all.filter(it => !(S.reopenKeys && S.reopenKeys.has(String(it.date) + '|' + String(it.emp_id))));      // 補單打回（2026-12-16 v2）：同一人同一天已在「補單後打回」那一框 → 這一框不再列（打回框優先）；沒有打回清單＝全留，跟主線一樣
     if (!items.length) return;
     const card = h('div', 'du-pa du-redo-list');
     card.append(h('div', 'du-pa-title', '核定後有新單（要重核）' + items.length + ' 筆'));
@@ -380,6 +389,41 @@ export function returnsPanel(retEl, onPick, onCancel, live) {
     retEl.append(card);
   }
   return { load: loadReturns };
+}
+
+// ---------- 補單核准後打回待核定（2026-11-26 主管照推薦，第 3 題 A；伺服器 duty_reopen_list）：沒有就整塊不畫（開關沒開的店永遠沒有）----------
+// 照人資退回那一框的樣子：標題「補單後打回 N 筆，請重新核定」、說明一行、每列日期＋名字（點了跳到那天那位）＋「出差單核准後打回」；重新送出核定就結案（伺服器做）
+export function reopensPanel(reoEl, onPick, live) {
+  S.reopenKeys = null;      // 這一頁還沒讀到打回清單：「要重核」那一框先照主線全列，讀到後去掉重複的那天（見 returnsPanel.drawRedo）
+  function keys(items) {      // 「要重核」是這家店單店的清單（全部門市不列），所以只用 日期＋員編 對
+    const k = S.all ? null : new Set(items.map(it => String(it.date) + '|' + String(it.emp_id)));
+    const changed = String([...(S.reopenKeys || [])].sort()) !== String([...(k || [])].sort());
+    S.reopenKeys = k && k.size ? k : null;
+    if (changed && S.redoRedraw) S.redoRedraw();
+  }
+  function load() {
+    // 伺服器沒說要讀（mgr_day 沒帶 reopen_on：開關關、也沒有開著的打回）＝不送請求、不畫；名單晚一點才到時，到了帶 reopen_on 再讀一次（2026-12-17）
+    if (S.reopenOn !== true) { reoEl.innerHTML = ''; keys([]); S.reopenWant = () => { if (live()) load(); }; return; }
+    (S.all ? callAll('duty_reopen_list') : call('duty_reopen_list')).then(r => { if (live()) draw(Array.isArray(r.items) ? r.items : []); }, () => { if (live()) { reoEl.innerHTML = ''; keys([]); } });
+  }
+  function draw(items) {
+    reoEl.innerHTML = '';
+    keys(items);
+    if (!items.length) return;
+    const card = h('div', 'du-pa du-reopen-list');
+    card.append(h('div', 'du-pa-title', RT.panelTitle(items.length)), h('div', 'du-pa-sub', RT.PANEL_SUB));
+    items.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).forEach(it => {
+      const row = h('div', 'du-pa-group');
+      row.append(h('div', 'du-pa-date', C.weekdayLabel(it.date)));
+      const right = h('div', 'du-hrret-item');
+      const chip = h('button', 'du-chip', (it.emp_name || it.emp_id) + (it.storeName ? '・' + it.storeName : ''), { type: 'button' });
+      chip.onclick = () => onPick(it.date, rowKey(it));
+      right.append(chip, h('div', 'du-hrret-why', RT.rowText(it)));
+      row.append(right); card.append(row);
+    });
+    reoEl.append(card);
+  }
+  return { load, has: () => !!reoEl.firstChild };      // has：現在畫著這一框（開關沒開的店永遠 false，不多發請求）
 }
 
 // ---------- 送出前先檢查（2026-11-14 Eason「五個全做」第 1 項，docs/duty-easy/）----------
@@ -551,7 +595,10 @@ const NOT_COUNT_REASONS = ['下班後私人逗留', '等人來載', '忘按下�
 const NC_WHY = '請先選不算工時的原因（會留在核定紀錄）';      // 就是送出時「✕ …」那句，single 改成不能按時直接寫在送出鈕下面
 function buildCard(emp, date, bopt) {
   const br = brkOf(emp);
-  const readOnly = !canWriteRow('hours', emp.emp_id, emp.store);      // 不在核定工時名單（只看）：不出現送出核定，欄位不可改
+  // 離職隔天起、只能看（2026-11-22，伺服器補回來的列帶 left_view）：一律唯讀；不給作廢、退回店長重核、看證明（伺服器也照擋）
+  const leftView = leftViewOf(emp);
+  const apOnly = approveOnlyOf(emp);      // 離職同仁可核到完（2026-11-23）：只看名單的人也能核；不給幫同仁開單
+  const readOnly = leftView || !(canWriteRow('hours', emp.emp_id, emp.store) || apOnly);      // 不在核定工時名單（只看）：不出現送出核定，欄位不可改
   const dirMe = dirProxyHere(emp.store, emp.emp_id);      // 這家店的總監層級（2026-12-01）：幫同仁開單不受 4 天限制（今天和以前的日子）；不是總監＝false，下面每一處都跟以前一樣
   // 手動修改只留一條路（2026-11-24 Eason 方案一，docs 見 PR）：只有一頁核定的手動區（fineCard）、而且有權限核定的卡才用。
   // single＝手動區一開就全部攤開、上方不再有「核定 N 小時」「收起」「手動改時段」，整張卡只有最下面一顆紅色「送出核定 N 小時」；其餘（完整頁、只看）逐字照舊
@@ -652,8 +699,10 @@ function buildCard(emp, date, bopt) {
     body.append(h('div', 'du-redo', XT.redoText(emp)));
   }
   XT.docLines(emp, (emp.approved && emp.approved.periods) || [], date).forEach(x => body.append(h('div', 'du-xdoc' + (x.red ? ' red' : ''), x.text)));
+  // ---- 補單核准後打回待核定（2026-11-26 第 3 題 A）：原本核了什麼、因為哪張單回來（伺服器 mgr_day 帶 reopen；開關沒開的店不會有）----
+  if (emp.reopen && !single) body.append(h('div', 'du-hrret du-reopen-note', RT.cardText(emp.reopen), { role: 'note' }));      // 一頁核定的細調卡（single）：外面那張卡已經寫了
   // ---- 人資退回待重核（2026-11-13）：店長看到理由；人資（return_ok）可以退回已核定的這天 ----
-  if (emp.hr_return) {
+  if (leftView) { /* 只能看：人資退回的說明與退回鈕都不出現 */ } else if (emp.hr_return) {
     nameEl.append(h('span', 'du-hrret-tag', '人資退回'));
     body.append(h('div', 'du-hrret', '人資退回，要重新核定：' + emp.hr_return.reason + '（' + emp.hr_return.by_name + '）。請核對後重新送出核定，送出就結案。'));
   } else if (emp.return_ok) {
@@ -1138,7 +1187,7 @@ function buildCard(emp, date, bopt) {
     // 先選了不算工時的原因、再把時段改到蓋住超額：紅框消失時把紅框流程填的那句清掉（不然核定紀錄會留下跟事實相反的原因），重新檢查一次（2026-11-26 #412 驗收補修）
     if (OM.shouldClearNotCount(od, diffIn.value, card.__ncWrote)) { diffIn.value = ''; card.__notCount = ''; card.__ncWrote = ''; queueCheck(); }
     if (overBlock) {
-      const noLine = false, canProxy = proxyOpen(date);
+      const noLine = false, canProxy = !apOnly && proxyOpen(date);
       mini.className = 'du-mini bad'; mini.textContent = '還不能核定';
       verdict.className = 'du-verdict gray du-verdict-over';
       verdict.append(h('div', 'du-verdict-t', OM.overTitle(od.over, od.overMin)));
@@ -1243,7 +1292,7 @@ function buildCard(emp, date, bopt) {
       verdict.append(h('div', 'du-verdict-t', payLock ? '這個月薪資已鎖定，不能核定' : '還不能核定' + (ps ? '（照打卡＋單算：' + ps + '）' : '')));
       if (probs.length) {
         const docs = probs.filter(DOC_RULES), fixes = probs.filter(p => !DOC_RULES(p));
-        const noLine = /沒綁 LINE/.test(msg), canProxy = noLine || proxyOpen(date) || dirMe;
+        const noLine = /沒綁 LINE/.test(msg), canProxy = !apOnly && (noLine || proxyOpen(date) || dirMe);
         if (docs.length) {
           verdict.append(h('div', 'du-needk', '要補齊：'));
           const ul = h('ul', 'du-needs');
@@ -1287,6 +1336,7 @@ function buildCard(emp, date, bopt) {
   // 主管代開加班／忘打卡單（2026-11-06 核定綁定申請單）：核定被擋「缺單」、而且那天超過 4 天（同仁自己補不了）才出現；送總監層級審
   let proxyBox = null;
   const proxyForm = (d, noLine, why0) => {
+    if (!proxyAllowedOf(emp)) return;      // 離職隔天起的列（只能看、可核到完）不開代開表單：每個呼叫點都經過這裡（B4，2026-12-17；伺服器也擋）
     if (proxyBox) proxyBox.remove();
     proxyBox = h('div', 'du-proxy');
     const kind = h('select', 'du-proxy-kind'); [['ot', '加班單'], ['miss', '忘打卡單'], ['leave', '假單'], ['trip', '出差單']].forEach(([v, t]) => kind.append(h('option', null, t, { value: v })));
@@ -1406,7 +1456,7 @@ function buildCard(emp, date, bopt) {
     if (readOnly) return false;
     if (/^核定和打卡差/.test(msg)) { diffBox.hidden = false; diffIn.focus(); return true; }
     const noLine = /沒綁 LINE/.test(msg);                // 打卡端判斷的：沒綁 LINE 的同仁 7 天內也能代開（2026-11-09）
-    if (/^這天還不能核定/.test(msg) && (noLine || proxyOpen(approveDate) || dirMe)) { proxyForm(approveDate, noLine, msg); return true; }
+    if (/^這天還不能核定/.test(msg) && proxyAllowedOf(emp) && (noLine || proxyOpen(approveDate) || dirMe)) { proxyForm(approveDate, noLine, msg); return true; }      // 離職同仁可核到完：送出被擋後也不打開代開表單（B4）
     return false;
   }
 
@@ -1471,6 +1521,7 @@ function buildCard(emp, date, bopt) {
       if (s && e) periods.push({ start: s, end: e }); else if (s || e) half = true;
     });
     if (half) return say('bad', '✕ 有一段只填了上班或下班時間，請補齊兩邊，或按該段的 － 移除。');
+    if (C.offDayNoProof({ offDay, segments: emp.segments, reqs: card.__dayReqs, date, empId: emp.emp_id, leaveDay: C.planIsLeaveDay(emp.plan), hours: C.sumPeriods(periods).total + tripH() })) return say('bad', '✕ ' + C.OFF_NO_PROOF_TEXT);      // 班表休假只有加班單不給核定（2026-11-23 Eason；範圍與字 2026-11-30 主管定案）
     // 第三輪審查：送出的內容以「現在畫面上的」為準；中間每個等待（確認框、重讀）之後都要跟這份一樣才送
     const formNow = () => { const ps = []; periodRows.querySelectorAll('.du-prow').forEach(r => { const a = r.querySelector('.p-start').value, b = r.querySelector('.p-end').value; if (a && b) ps.push([a, b]); }); return JSON.stringify([ps, leaveList(), lateIn.value, diffIn.value.trim(), JSON.stringify(dupPicks || null)]); };
     const form0 = formNow();
@@ -1563,8 +1614,8 @@ function buildCard(emp, date, bopt) {
   markSys(); syncLabel();      // single：這一刻（班表預填）就是系統建議的起點；之後 __applyReq、__propose 預填完會再記一次
 
   // ---- 已核准的申請（2026-10-09，照 manager.html __applyReq）：還沒核定就幫主管預填；已核定過不覆蓋，改給一顆「依申請重新填」。
-  //      預填只是畫面上的值，主管按送出核定才算數（核准申請本身不寫入核定）。加班在上班日接在班表後面（2026-11-09）；
-  //      班表排休那天（2026-10-29）加班申請的時段就是當天工時 → 依加班申請預填、標「來自加班申請」，並收掉補申請提示。
+  //      預填只是畫面上的值，主管按送出核定才算數（核准申請本身不寫入核定）。
+  //      加班單只是憑證、不是時數的依據（2026-11-23 Eason）：上班日不再把加班單接在班表後面；班表排休那天上班時段只照打卡（打卡＋單），沒打卡＝留空。
   // 卡片裡審申請（第 2 項）：核准後重讀那天已核准的申請、重新預填，再重算送出前檢查
   card.__applyPending = (list, all) => {
     const old = body.querySelector('.du-inreq'); if (old) old.remove();
@@ -1615,9 +1666,9 @@ function buildCard(emp, date, bopt) {
     // 同一天多張申請（2026-10-29，照 manager.html 2026-10-26；spec §1.1）：不同假別（出差＋天災假）一起填、各成一列；
     // 同一種假別兩張（多半一張是舊單）或兩張忘打卡，自動填會互蓋——不自動填，逐張列出給主管選，舊單可作廢。
     const plan = C.reqPlan(reqs), fillables = plan.fillables, multi = plan.multi;
+    // 加班單只是憑證、不是時數的依據（2026-11-23 Eason，上班日、休息日都一樣）：加班單時段不帶進上班時段。
+    // 原本排休日把加班單時段直接填成上班時段（沒打卡＋出差單時同一段算兩次）、上班日把沒涵蓋到的加班單接在時段後面（打卡＋單算不出時段、或「依申請重新填」時會留下來）
     const otP = offDay ? C.otPeriods(reqs) : [];
-    const workOt = !offDay && pv.mode === 'plan' && !multi ? C.otPeriods(reqs) : [];      // 上班日已核准的加班：和手機一樣接在時段後面（2026-11-09 Eason）
-    const otMissing = workOt.filter(o => !((emp.approved && emp.approved.periods) || []).some(p => p && p.start <= o.start && p.end >= o.end));
     if (offDay && offHint && otP.length) offHint.remove();      // 加班申請沒填時段＝帶不進來，提示留著（2026-10-29 Fable 審查）
     if (card.__rbox) card.__rbox.remove();      // 卡片裡核准後重套：換掉舊的那一框
     // 已核定過、而且核定跟申請單一致（2026-11-15）：綠框寫「核定已跟申請單一致」、不給「依申請重新填」、一開始收起
@@ -1629,7 +1680,7 @@ function buildCard(emp, date, bopt) {
     const note = h('div', 'du-reqnote'); note.hidden = true;
     const setNote = t => { note.textContent = t; note.hidden = !t; };
     let tag = null;
-    const canVoid = !readOnly || canWriteRow('req', emp.emp_id, emp.store) || canVoidRow(emp.emp_id, emp.store);     // 能核他工時、或能審他申請的人（Eason 2026-10-29 選 2A）、或有考勤作廢（2026-11-13）；伺服器再驗一次
+    const canVoid = !leftView && (!readOnly || canWriteRow('req', emp.emp_id, emp.store) || canVoidRow(emp.emp_id, emp.store));     // 能核他工時、或能審他申請的人（Eason 2026-10-29 選 2A）、或有考勤作廢（2026-11-13）；伺服器再驗一次
     const hrsSum = C.reqHoursSummary(reqs);
     reqs.forEach(r => {
       const row = h('div', 'du-reqrow');
@@ -1646,7 +1697,7 @@ function buildCard(emp, date, bopt) {
         fb.onclick = () => { fill([r]); setNote('已依「' + r.summary + '」填好，其他申請沒有填進去，確認後按送出核定。'); };
         acts.append(fb);
       }
-      if (r.attach_id) acts.append(proofButton(r, row));
+      if (!proofShownOf(emp, r)) { /* 離職隔天起（只能看、可核到完、這張單標 left_view）：不顯示看證明（伺服器帶日期的證明只認在職名單，B3） */ } else if (r.attach_id) acts.append(proofButton(r, row));
       else if (r.has_attach) row.append(h('div', 'du-reqproof', '📎 有附證明（打卡系統還沒更新，暫時打不開）'));
       if (canVoid) {
         const vb = h('button', 'btn sm ghost du-reqvoid', '作廢', { type: 'button', title: '作廢＝這張單不算' });
@@ -1660,7 +1711,7 @@ function buildCard(emp, date, bopt) {
       rbox.append(row);
     });
     rbox.append(note);
-    if (reqs.some(r => r.attach_id || r.has_attach) && !nameEl.querySelector('.du-proofmark')) nameEl.append(h('span', 'du-proofmark', '📎', { title: '這天有附證明的申請', 'aria-label': '有附證明' }));
+    if (reqs.some(r => proofShownOf(emp, r) && (r.attach_id || r.has_attach)) && !nameEl.querySelector('.du-proofmark')) nameEl.append(h('span', 'du-proofmark', '📎', { title: '這天有附證明的申請', 'aria-label': '有附證明' }));
     // 看證明（2026-10-30）：帶 date，營運系統與打卡端都用那天已核准的申請核對（不是待審清單）
     function proofButton(r, row) {
       const b = h('button', 'btn sm ghost du-reqatt', '📎 看證明', { type: 'button' });
@@ -1726,10 +1777,10 @@ function buildCard(emp, date, bopt) {
     function fill(list) {
       const isOff = offDay && list === fillables;
       card.__lastFilled = list.map(r => r.id).concat(isOff && otP.length ? reqs.filter(r => r.kind === 'ot').map(r => r.id) : []);
-      if (isOff && otP.length) {
+      if (isOff && otP.length) {      // 排休日有加班單：上班時段只照打卡（打卡＋單，同 __propose）；沒打卡、或打卡都不在加班單裡＝留空（出差時數照出差單帶進假別列）
+        const pr = corePeriods({ segs: C.segsWithDupPicks(emp.segments, dupGroups, dupPicks), plan: emp.plan, reqs, brk: br, date });      // date 同 __propose（主線 2026-11-26）
         periodRows.textContent = '';
-        otP.forEach(p => periodRows.append(periodRow(p, refresh)));
-        if (!tag) { tag = h('span', 'du-fromreq', '來自加班申請'); periodRows.parentNode.insertBefore(tag, periodRows); }
+        (pr && pr.periods.length ? pr.periods : [null]).forEach(p => periodRows.append(periodRow(p, refresh)));
       }
       const lvFill = C.reqLeaveLines(list);
       const noTimeLv = list.filter(r => (r.kind === 'leave' || r.kind === 'trip') && !r.start).reduce((a, r) => a + (Number(r.hours) || 0), 0);      // 沒填時段的假單＋出差合計（兩張半天＝整天）
@@ -1751,19 +1802,10 @@ function buildCard(emp, date, bopt) {
         }
       });
       if (lvFill.length) setLeaveLines(lvFill);
-      if (list === fillables && otMissing.length) {
-        const cur = readRows().filter(x => x.start && x.end).map(x => ({ start: x.start, end: x.end }));
-        const add = otMissing.filter(o => !cur.some(c => c.start === o.start && c.end === o.end));
-        if (cur.length && !C.analyzePeriods(cur.concat(add)).warnings.some(w => !/跨夜/.test(w))) {
-          card.__otRows = add.map(p => { const el = periodRow(p, refresh); periodRows.append(el); return el; });
-          card.__lastFilled = card.__lastFilled.concat(reqs.filter(r => r.kind === 'ot').map(r => r.id));
-          if (add.length && !tag) { tag = h('span', 'du-fromreq', '來自加班申請'); periodRows.parentNode.insertBefore(tag, periodRows); }
-        } else if (cur.length) setNote('加班單和班表時段重疊，沒有自動帶入，請自己確認。');
-      }
       refresh();
       if (readOnly) lockBody();
     }
-    const fillable = otP.length > 0 || fillables.length > 0 || otMissing.length > 0;
+    const fillable = otP.length > 0 || fillables.length > 0;
     if (!multi && fillable && emp.approved && !matched) {
       const b = h('button', 'du-reqfill', '這天已核定過，依申請重新填', { type: 'button' });
       if (readOnly) b.hidden = true;
@@ -1787,9 +1829,13 @@ function buildCard(emp, date, bopt) {
   const lockBody = () => body.querySelectorAll('input,select,button').forEach(x => { if (!x.closest('.du-reqbox') && !x.closest('.du-hrret-box') && !x.closest('.du-dirproxy')) x.disabled = true; });      // 人資退回鈕（2026-11-13）不鎖；總監開單（2026-12-01，只有總監層級才有）不鎖
   if (readOnly) {                                                // 只看：姓名旁「唯讀」小字，內文所有欄位與按鈕鎖住（申請說明框裡的「作廢」另外判斷：能審他申請的人可以作廢）
     nameEl.append(h('span', 'du-ro', '唯讀'));
+    if (leftView) {      // 2026-11-23 定稿（2026-11-30 主管 6A 照用）；只有開關開著時伺服器才會標 left_view
+      const lm = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(emp.last_day || ''));
+      body.prepend(h('div', 'du-leftnote', '已離職' + (lm ? '（離職日 ' + Number(lm[1]) + '/' + Number(lm[2]) + '）' : '') + '，已核定的日子只能查看，不能重新核定或作廢'));
+    }
     lockBody();
     // 只看名單的總監層級（2026-12-01）：卡片唯讀、不做送出前檢查，另給一顆「總監幫同仁開單」（今天和以前的日子）；伺服器再驗名單與身分
-    if (dirMe && date <= C.taipeiToday()) {
+    if (dirMe && proxyAllowedOf(emp) && date <= C.taipeiToday()) {      // 離職隔天起只能看的列不給（B4，2026-12-17）
       const dirBtn = h('button', 'btn sm ghost du-dirproxy du-dirproxy-open', '總監幫同仁開單（不受 ' + PROXY_AFTER_DAYS + ' 天限制）', { type: 'button' });
       dirBtn.onclick = () => proxyForm(date, false, '');
       body.append(dirBtn);

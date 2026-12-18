@@ -442,6 +442,9 @@ export function planOffText(plan) {
   return (plan.day_type === 'L' ? PLAN_LEAVE_TEXT[plan.leave] : PLAN_OFF_TEXT[plan.day_type]) || '排休';
 }
 const planSegsOk = plan => !!plan && plan.work === true && Array.isArray(plan.segs) && plan.segs.length > 0 && plan.segs.every(s => s && s.start && s.end);
+/** 班表這天不上班（核定卡片 mode 'off'）：休息日、例假、國定假日假、特休、事假等排假（plan.work === false）。
+ *  核定卡片（planPrefill）與伺服器審加班單試算（server/ot-check.js 第 20 句）共用這一支，2026-11-30 主管定案兩邊範圍一致。 */
+export const planIsOff = plan => !planSegsOk(plan) && !!plan && plan.work === false;
 /** 員工卡的班別文字與預填時段。回 { mode, text, initial, offPunch }：
  *  mode＝'plan'（班表上班）／'off'（班表休假）／'default'（沒排班，用個人預設時間）／'none'（都沒有）；
  *  text＝姓名旁的小字（null＝不顯示）；initial＝預填時段（[null]＝一列空白）；offPunch＝排休卻有打卡、還沒核定（提示補加班申請；有已核准加班申請時由畫面收掉）。
@@ -457,7 +460,7 @@ export function planPrefill(emp, plan, br) {
       + (plan.station ? '・' + plan.station : '');      // 班別名稱、工作站從下面比對那行搬上來（2026-11-03 Eason：班表不要顯示兩次）
     return { mode: 'plan', text, initial: keep || (segs.length === 1 ? one(segs[0].start, segs[0].end) : segs), offPunch: false };
   }
-  if (plan && plan.work === false) {
+  if (planIsOff(plan)) {
     return { mode: 'off', text: planOffText(plan), initial: keep || [null], offPunch: !approved && !!(emp.segments && emp.segments.length) };
   }
   if (emp && emp.shift_in && emp.shift_out) {
@@ -468,6 +471,37 @@ export function planPrefill(emp, plan, br) {
 /** 排休那天已核准的加班申請 → 預填時段（每筆有起訖時間的加班一段）；上班日不用（加班只顯示，維持現狀） */
 export function otPeriods(reqs) {
   return (reqs || []).filter(r => r && r.kind === 'ot' && r.start && r.end).map(r => ({ start: r.start, end: r.end }));
+}
+// 休息日只有加班單（2026-11-23 Eason）：「休息日出勤一定會有出差單或者打卡紀錄，只有加班單不給核定通過，因為無法證明有出勤」。
+// 班表這天不上班（plan.work === false：休息日、例假、國定假日假、特休、事假等排假都算，2026-11-30 主管定案範圍不變）＋這天沒有打卡段＋沒有已核准出差單
+//   ＋要核定的時數（上班時段＋出差列）大於 0 → 前端擋送出。只擋畫面；打卡系統後端不擋（2026-11-30 主管定案）。
+// 文字 2026-11-30 主管定案（逐字，原暫定稿寫「休息日」，範圍比實際窄）
+export const OFF_NO_PROOF_TEXT = '這天班表是休假，沒有打卡、也沒有已核准的出差單，無法證明有出勤，不能核定時數（加班單只是憑證）。';
+// 2026-12-18 主管定案「算出勤證明」：排休日同仁來上班、上下班卡都忘了打，事後補了「已核准的忘打卡單」，這天算有出勤證明。
+//   休息日（H）、例假（R）：忘打卡單只是出勤證明，時數仍要有加班單當憑證（只有忘打卡單、沒有加班單＝照舊擋）。
+//   請假類日子（班表 day_type 'L'：特休、事假、病假、國定假日假、補休等，plan.leave 是假別代碼）：2026-12-18 主管原話「單獨算出勤證明」——已核准的忘打卡單單獨就算，不要求加班單
+//     （打卡端 Requests.gs reqBindCheck_ 只有休息日、例假才要求核定時數全算加班；請假類日子 8 小時內有加班單反而擋 ot_void，所以不能再要求加班單，否則兩邊互卡）。
+//   核定卡片、一頁核定（quick.js 只檢查前）、審加班單第 20 句三處共用這一支；呼叫端用 planIsLeaveDay(plan) 算好 leaveDay 帶進來（不帶＝當休息日、例假＝要加班單，最保守）。
+//   只認：已核准（status 'approved'、不是待審）、是這位同仁（emp_id）、是當天（date）、補「上班＋下班」（miss_type both）、同日一張、同日不跨午夜。
+//   最保守、不放寬：只補上班或只補下班、補中間休息、同一天有兩張以上、跨午夜、缺日期或員編 → 不算證明（照舊擋）。呼叫端一定要帶 date、empId。
+const hasHm = v => /^\d{1,2}:\d{2}$/.test(String(v == null ? '' : v));
+const approvedOf = (reqs, kind, date, empId) => (reqs || []).filter(r => r && r.kind === kind && r.pending !== true && r.status === 'approved' && !r.voided_at
+  && date != null && date !== '' && r.date === date && empId != null && empId !== '' && String(r.emp_id) === String(empId));
+/** 班表這天是「請假類」日子（day_type 'L'：特休、事假、病假、國定假日假、補休等）：planIsOff 為真、day_type 'L'、不是總部同仁整天去門市（away）。休息日 H、例假 R 都不是 */
+export const planIsLeaveDay = plan => planIsOff(plan) && plan.day_type === 'L' && !plan.away;
+export function missProof(reqs, date, empId, leaveDay) {
+  const miss = approvedOf(reqs, 'miss', date, empId);
+  if (miss.length !== 1) return false;
+  const m = miss[0];
+  if (m.miss_type !== 'both' || !hasHm(m.start) || !hasHm(m.end) || !(hhmmToMin(m.end) > hhmmToMin(m.start))) return false;
+  if (leaveDay === true) return true;      // 請假類日子：忘打卡單單獨算證明（2026-12-18 主管「單獨算出勤證明」）
+  return approvedOf(reqs, 'ot', date, empId).some(r => Number(r.hours) > 0 || (hasHm(r.start) && hasHm(r.end)));      // 休息日、例假：時數的憑證要有已核准的加班單
+}
+export function offDayNoProof(o) {
+  const { offDay, segments, reqs, hours, date, empId, leaveDay } = o || {};
+  if (!offDay || (segments || []).length || !(Number(hours) > 0.005)) return false;
+  if ((reqs || []).some(r => r && r.kind === 'trip' && r.pending !== true)) return false;
+  return !missProof(reqs, date, empId, leaveDay === true);
 }
 /**
  * 已核准申請的時數合計（只給畫面「共 N 小時」用，不影響核定）。出差在核定時數裡等同打卡，加班單是「超過 8 小時」那段的憑證：
@@ -617,15 +651,17 @@ export function ft8Summary(emp, workH, leaves, date) {
   const leave = round2((leaves || []).reduce((a, x) => a + (x && x.type && x.type !== '出差' ? Number(x.hours) || 0 : 0), 0));
   // 同一天在同一單位別家店上班的時數也算進 8 小時（同打卡端跨店相加；2026-11-18 張淳 總部 6.75＋金山 2 被寫「還差 1.25 小時」）
   const others = elsewhereHours(emp), other = round2(others.reduce((a, x) => a + x.h, 0));
-  const work = round2(Number(workH) || 0), sum = round2(work + trip + leave + other);
+  const plv = peerLeave(emp);      // 2026-12-16 甲案：別家已核定那幾家的已核准假單（打卡端 reqFt8_ 合計也加）；沒有 elsewhere_hint_lv＝0＝主線
+  const work = round2(Number(workH) || 0), sum = round2(work + trip + leave + other + plv);
   const out = { work, trip, leave, sum, gap: sum >= FT8_H - 0.005 ? 0 : round2(FT8_H - sum) };
   if (out.gap && isVoteDay(date)) Object.assign(out, { gap: 0, vote: true });      // 投票日：不足 8 小時不用補單
+  if (plv > 0) out.plv = plv;
   return others.length ? Object.assign(out, { other, others }) : out;
 }
 export const FT8_VOTE_NOTE = '（投票日，不足 ' + FT8_H + ' 小時不用補假單）';
 export function ft8Text(s) {
   if (!s) return '';
-  const oth = (s.others || []).map((x) => '＋' + x.label + ' ' + x.h).join('');
+  const oth = (s.others || []).map((x) => '＋' + x.label + ' ' + x.h).join('') + (s.plv > 0 ? '＋別家假單 ' + s.plv : '');
   return '正職上班日：上班 ' + s.work + '＋出差 ' + s.trip + '＋假單 ' + s.leave + oth + '＝' + s.sum + '／' + FT8_H + ' 小時' + (s.vote ? FT8_VOTE_NOTE : '') + (s.gap ? '，還差 ' + s.gap + ' 小時，要有已核准的假單或補休單' : '');
 }
 /* ── 卡片只顯示打卡系統的結論（2026-11-25 Eason 開工確認 A，docs 見 PR）──
@@ -697,7 +733,7 @@ export function ft8PassText() {
  *  waiting＝打卡系統還在確認（句尾說等確認）；不是正職上班日、沒有同一單位別家的時數＝null */
 export function crossFact(emp, waiting) {
   if (!emp || emp.ft !== true || !emp.plan || emp.plan.day_type !== 'W') return null;
-  const xs = elsewhereHours(emp);
+  const xs = elsewhereHours(emp);      // 別家已核定＝寫「已核定」句型與核定時數（2026-11-27）；跟判斷同一份（2026-12-16 甲案）
   if (!xs.length) return null;
   return '今天也在' + xs.map((x) => x.label + (x.est ? '有打卡，約 ' + x.h + ' 小時（那邊還沒核定）' : '上班 ' + x.h + ' 小時（那邊已核定）')).join('、') +
     (waiting ? '；兩家合計、要不要加班單，等打卡系統確認後才會寫' : '');
@@ -726,8 +762,31 @@ export function ft8Line(emp, s, own, ck) {
    這裡只產生卡片提醒，擋不擋看打卡端。別家還沒核定時照打卡估（上班卡往後、下班卡往前取到 15 分）。 */
 const q15up = (m) => Math.ceil(m / 15) * 15, q15dn = (m) => Math.floor(m / 15) * 15;
 const hmMinL = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(String(t || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
-/** emp.elsewhere 裡同一單位、有上班的店 → [{label, code, h, est, fs}] */
-export function elsewhereHours(emp) {
+/** emp.elsewhere 裡同一單位、有上班的店 → [{label, code, h, est, fs}]。
+ *  別家時數只有這一份（2026-12-16 主管定案甲案：提示句與判斷同一個來源）：
+ *    別家（emp.elsewhere 裡同一單位的每一家）「全部」都有 hint（伺服器 emp.elsewhere_hint[店代碼]，只從新鮮、同一單位的副本附，只給 ft8_on 的人）
+ *      ＝每家用核定時數，est false；核定 0＝當作沒在那家上班（下面 h > 0 濾掉）；
+ *    只要有一家沒有 hint（還沒核定、副本不新鮮、舊伺服器、示範模式、門市共用登入）＝全部照打卡估（＝主線；elsewhere.approved 主線寫法一律 null），est true。
+ *      不混合加總（#421 驗收 2026-12-16）：打卡端 reqPeerAdd_ 有一家還沒核定就整段放行，混合會比主線多寫「還差 N 小時」。
+ *  吃這一份的：提示句（crossOt.text、crossFact）、滿 8 小時合計（ft8Summary → 一鍵分類、送檢查的內容）、兩家合計與加班歸屬（crossOt 的數字）。
+ *  punch＝'punch'：不讀 hint，只看打卡（主線寫法）——給 quick-calc.js otExcess 看「別家有沒有打卡」的跡象用（已核定卡的加班判斷本來就讀 ft8_peer 的核定時數，不動）。
+ *  沒有 elsewhere_hint＝跟主線逐字相同 */
+export const hintOf = (emp) => {
+  const h = emp && emp.elsewhere_hint;
+  if (!h || typeof h !== 'object' || Array.isArray(h)) return null;
+  const ok = (c) => Object.prototype.hasOwnProperty.call(h, c) && h[c] != null && Number.isFinite(Number(h[c]));
+  const list = (Array.isArray(emp.elsewhere) ? emp.elsewhere : []).filter((x) => x && x.unit !== false);
+  return list.every((x) => ok(String(x.code || ''))) ? h : null;      // 全部都有才用（空清單＝沒有別家，回 h 也不會被讀到）
+};
+/** 別家已核定（有 hint）那幾家這天的已核准假單合計（伺服器 elsewhere_hint_lv；只算 emp.elsewhere 裡同一單位的店，ft8Own 清掉 elsewhere 就是 0） */
+export function peerLeave(emp) {
+  const hint = hintOf(emp), lv = emp && emp.elsewhere_hint_lv;
+  if (!hint || !lv || typeof lv !== 'object' || Array.isArray(lv)) return 0;
+  const codes = new Set((Array.isArray(emp.elsewhere) ? emp.elsewhere : []).filter((x) => x && x.unit !== false).map((x) => String(x.code || '')));
+  return round2(Object.keys(lv).filter((c) => codes.has(c) && Object.prototype.hasOwnProperty.call(hint, c)).reduce((a, c) => a + (Number.isFinite(Number(lv[c])) && Number(lv[c]) > 0 ? Number(lv[c]) : 0), 0));
+}
+export function elsewhereHours(emp, punch) {
+  const hint = punch === 'punch' ? null : hintOf(emp);
   return (Array.isArray(emp && emp.elsewhere) ? emp.elsewhere : []).filter((x) => x && x.unit !== false).map((x) => {
     const segs = Array.isArray(x.segs) ? x.segs : [];
     let fs = null, est = 0;
@@ -739,11 +798,14 @@ export function elsewhereHours(emp) {
       const qa = q15up(a), qb = q15dn(b);
       if (qb > qa) est += qb - qa;
     });
-    const ap = x.approved != null && isFinite(Number(x.approved)) ? Number(x.approved) : null;
+    const a0 = hint ? hint[String(x.code || '')] : x.approved;      // hintOf 已確認每家都有數字
+    const ap = a0 != null && isFinite(Number(a0)) ? Number(a0) : null;
     return { label: String(x.label || '別店'), code: String(x.code || ''), h: round2(ap != null ? ap : est / 60), est: ap == null, fs };
   }).filter((x) => x.h > 0);
 }
 /** 卡片提醒：{text, comb, need, absLabel, atSup, here}；不是正職上班日、沒有同一單位別家的上班 → null。ownH＝這家要核定的時數、ownFs＝這家最早開始（分鐘，可省） */
+//   2026-12-16 甲案：句子與數字（comb、need、atSup、here）用同一份別家時數（elsewhereHours：已核定＝核定時數、沒核定＝照打卡估）。
+//   別家都核定 0 小時＝等同沒在那家上班 → null（沒有提示句、也沒有跨店數字）
 export function crossOt(emp, ownH, ownFs) {
   if (!emp || emp.ft !== true || !emp.plan || emp.plan.day_type !== 'W') return null;
   const others = elsewhereHours(emp);
@@ -760,7 +822,7 @@ export function crossOt(emp, ownH, ownFs) {
   });
   const atSup = abs ? round2(Math.min(need, abs.h)) : 0, atHome = round2(need - atSup);
   const here = abs && abs.self ? atSup : (support ? 0 : atHome);
-  const est = others.some((x) => x.est);
+  const est = others.some((x) => x.est);      // 全部照估或全部核定（hintOf 全有才用），不會混合；照估＝括號掛在整串最後（＝主線）
   let text = '今天也在' + others.map((x) => x.label + '上班 ' + x.h + ' 小時').join('、') + (est ? '（那邊還沒核定，照打卡估）' : '') + '，合計 ' + comb + ' 小時';
   if (need <= 0.005) text += '，沒超過 ' + FT8_H + ' 小時，不用加班單';
   else if (abs && abs.self) text += '；超過 ' + FT8_H + ' 小時的 ' + atSup + ' 小時算這家的加班，要有 ' + atSup + ' 小時加班單' + (atHome > 0.005 ? '（另外 ' + atHome + ' 小時算原單位）' : '');
@@ -771,7 +833,7 @@ export function crossOt(emp, ownH, ownFs) {
 export function crossNotes(emp, notes, ownH, ownFs) {
   const list = Array.isArray(notes) ? notes.slice() : [];
   const x = crossOt(emp, ownH, ownFs);
-  if (!x) return list;
+  if (!x || !x.text) return list;
   return list.filter((n) => !/不用加班單）$/.test(String(n))).concat([x.text]);
 }
 /** 代開假單預填時數：還差的時數往上取到半小時（LINE 申請最小 0.5 小時） */

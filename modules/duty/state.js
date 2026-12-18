@@ -16,7 +16,7 @@ export const S = { key: null, admin: false, asStore: '', asName: '', stores: nul
 
 export function reset(key) {
   cancelSyncWaits();      // 換登入：正在等的「資料更新中」全部取消
-  S.key = key; S.asStore = ''; S.asName = ''; S.stores = null; S.meta = { clockStore: '', label: '', breakStart: '', breakEnd: '' }; S.date = null; S.dayCache = {}; S.dayTok++;
+  S.key = key; S.asStore = ''; S.asName = ''; S.stores = null; S.reopenOn = null; S.reopenWant = null; S.meta = { clockStore: '', label: '', breakStart: '', breakEnd: '' }; S.date = null; S.dayCache = {}; S.dayTok++;
   S.pend = null; S.pendPrev = ''; S.pendPrevWait = false; S.pendPrevFail = false; S.pendGen = (S.pendGen || 0) + 1; S.pendAll = false; S.focusEmp = null; S.elsewhere = []; S.leave = null; S.leaveP = null; S.reqCount = 0; S.reqAt = 0; S.metaBy = {}; S.leaveBy = {}; S.recent = {}; S.reqPre = null; S.dqFull = false;
   S.leaveMirrorStale = false; S.leaveErr = false; S.leaveStale = false; S.leaveGotAt = 0; S.leaveMirrorAt = 0;      // 換登入／換模式：上一個人的額度狀態不留（第三輪審查）
   carry.unsure.clear(); carry.fails = [];      // 換登入：上一個人的「結果不確定」「沒送出」不留
@@ -122,7 +122,7 @@ export function setStore(code, name) {
 // 讀取類動作（其他動作都算寫入）：寫入後把「上次看到的名單」丟掉，下次一定等新資料（剛核定完不能先秀核定前的樣子）
 const READS = new Set(['all', 'hr_return_list', 'mgr_day', 'mgr_req_day', 'mgr_req_pending', 'mgr_pending_approvals', 'mgr_roster', 'mgr_pending_devices', 'mgr_notices',
   'mgr_line_binds', 'mgr_qr_token', 'payroll_leave_options', 'payroll_annual_left', 'line_hub_attach_get', 'admin_stores', 'mgr_req_month',
-  'mirror_jobs', 'mirror_ack', 'm_notice_ack', 'mgr_approve_check', 'duty_redo_list']);      // duty_redo_list：要重核清單（2026-12-10，唯讀）      // mgr_approve_check：送出前只檢查，不寫入（2026-11-14）      // 背景送出的進度、按知道了：不動考勤資料，不清上次看到的名單
+  'mirror_jobs', 'mirror_ack', 'm_notice_ack', 'mgr_approve_check', 'duty_redo_list', 'duty_reopen_list']);      // duty_reopen_list：補單後打回清單（唯讀；外審 2026-12-18 N9-4）      // duty_redo_list：要重核清單（2026-12-10，唯讀）      // mgr_approve_check：送出前只檢查，不寫入（2026-11-14）      // 背景送出的進度、按知道了：不動考勤資料，不清上次看到的名單
 // 核定「資料更新中」（2026-11-21，sync-wait.js）：伺服器說 Mac mini 副本還在更新時，自動等、自動再送（最多 90 秒）；
 //   等的時候畫面上方橫幅顯示 SYNC_WAIT_MSG（2026-12-02 起「正在等打卡系統更新資料…」；伺服器回的字不同、畫面不顯示，只看 reason 認等待）；同一個動作＋同一份內容在等的時候再按＝同一個結果（不多送）
 let syncN = 0;
@@ -179,6 +179,11 @@ async function call1(action, body, fix) {
     if ((action === 'mgr_day' || (action === 'all' && body && body.op === 'mgr_day')) && r && typeof r === 'object' && S.key === k) {      // 單店、全部門市都更新（外部審查第二輪 A）
       S.kzOn = r.kz_on === true || (Array.isArray(r.employees) && r.employees.some((e) => e && e.kz_on === true));
       try { if (S.kzOn) localStorage.setItem('dzystore_kzon', '1'); else localStorage.removeItem('dzystore_kzon'); } catch (x) { /* 存不了：手冊照主線 */ }
+    }
+    // 補單打回的框（2026-12-17）：伺服器在 mgr_day 帶 reopen_on（開關開、或這家還有開著的打回）才讀打回清單；沒帶＝不讀（開關關＝跟主線一樣不多送）
+    if ((action === 'mgr_day' || (action === 'all' && body && body.op === 'mgr_day')) && r && typeof r === 'object' && Array.isArray(r.employees) && S.key === k) {      // 只看真的名單（「還沒有上次資料」那種回應不算）
+      S.reopenOn = r.reopen_on === true;
+      if (S.reopenOn && typeof S.reopenWant === 'function') { const f = S.reopenWant; S.reopenWant = null; f(); }
     }      // 送出前檢查在背景跑、可能晚到：不拿它的休息帶蓋掉剛讀到的
     // 考勤副本（2026-11-14）：Mac mini 副本讀的資料標 __mirror；有 ver 的人核定時可以背景送（bg.js canBg）
     if (r && r.mirror_at) for (const f of ['employees', 'items']) if (Array.isArray(r[f])) for (const x of r[f]) if (x && typeof x === 'object') x.__mirror = true;

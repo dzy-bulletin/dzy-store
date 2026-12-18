@@ -614,7 +614,7 @@ function dutyStore(code) {
   return db.duty2[code];
 }
 function withFake(code, fn) { const prev = curFake; curFake = code && code !== 'TEST1' ? DUTY2_FAKE : null; try { return fn(); } finally { curFake = prev; } }
-const ALL_OPS = { mgr_day: 'employees', mgr_pending_approvals: 'items', mgr_req_pending: 'items', mgr_req_day: null, payroll_leave_options: null, mgr_req_month: 'items', hr_return_list: 'items', duty_wait_list: 'items' };
+const ALL_OPS = { mgr_day: 'employees', mgr_pending_approvals: 'items', mgr_req_pending: 'items', mgr_req_day: null, payroll_leave_options: null, mgr_req_month: 'items', hr_return_list: 'items', duty_wait_list: 'items', duty_reopen_list: 'items' };
 // 合併時要併的清單（mgr_req_month 有兩份：申請 items、核定 leaves）
 const listsOfOp = op => (op === 'mgr_req_month' ? ['items', 'leaves', 'log'] : ALL_OPS[op] ? [ALL_OPS[op]] : []);
 // 支援標示（對照 server/proxy/duty.js filterFor 的 support_from，2026-10-26）：示範人物的 support＝{門市代號: {員編: 原單位名稱}}，只在個人登入時加
@@ -711,6 +711,24 @@ function defaultReqs() {
 function planOtReq() {      // 排休那天的加班申請（已核准）：核定頁依申請時段預填、標「來自加班申請」
   const at = (n, hm) => taipeiDay(n) + 'T' + hm + ':00+08:00';
   return { id: 'R5', created_at: at(-1, '18:00'), emp_id: 'E07', name: '同仁庚', kind: 'ot', date: taipeiDay(), leave_type: '', start: '13:00', end: '17:00', hours: 4, miss_type: '', reason: '休假日支援備料', attach_id: '', status: 'approved', decided_at: at(-1, '20:00'), decided_by: '門市營運系統' };
+}
+// 補單核准後打回待核定（2026-11-26；打卡端 Requests.gs reqReopenJudge_ 的示範版）：e2e 設 d.reopenOn＝true 才有（沒設＝跟今天一樣）。
+//   請假／出差／加班單核准時那天已核定（d.approved）→ 「已包含」只看 e2e 給的 d.reopenCovered（單號陣列）；其他一律打回：拿掉 d.approved／d.leave 那天、記一筆 d.reopens
+const REOPEN_KINDS = ['leave', 'trip', 'ot'];
+const mdOf = (date) => (+String(date).slice(5, 7)) + '/' + (+String(date).slice(8, 10));
+function reopenJudge(d, r) {
+  if (!d.reopenOn || !REOPEN_KINDS.includes(r.kind) || !d.approved[r.date + r.emp_id]) return null;
+  if (d.reopenLockUnknown) return 'unknown';      // 讀不到鎖月（定案 B）：照常核准、不打回，只回原本那句「請重新核定一次」（Requests.gs reqReopenLockOk_ 不通過、走原本 warn 那段）
+  return (d.reopenCovered || []).includes(String(r.id)) ? 'covered' : 'reopen';
+}
+const unknownWarn = (r) => ({ warn: 'already_approved_day', warn_dates: [r.date], message: mdOf(r.date) + ' 已經核定過，請重新核定一次，假別才會寫進薪資' });
+function reopenDo(d, r, by) {
+  const k = r.date + r.emp_id, a = d.approved[k] || {};
+  const before = { periods: (a.periods || []).map(p => p.start + '-' + p.end).join(','), approved_hours: Number(a.approved_hours) || 0, status_text: a.status_text || '', manager_name: a.manager_name || '', entered_at: a.entered_at || (r.date + 'T21:00:00+08:00'), leaves: [] };
+  delete d.approved[k]; delete d.leave[k];
+  d.reopens = d.reopens || [];
+  if (!d.reopens.some(x => x.status === 'open' && x.emp_id === r.emp_id && x.date === r.date)) d.reopens.push({ id: d.reopens.length + 1, emp_id: r.emp_id, date: r.date, emp_name: r.name, req_id: String(r.id), kind: r.kind, summary: reqSummary(r), by_name: by, created_at: new Date().toISOString(), before, status: 'open' });
+  return { warn: 'already_approved_day', warn_dates: [r.date], message: mdOf(r.date) + ' 原本已核定，已打回待核定，請重新核定這天', reopened: true, revoked: { approved: 1, leave: 0, before }, date: r.date, emp_id: r.emp_id, kind: r.kind, summary: reqSummary(r) };
 }
 function reqSummary(r) {     // Requests.gs reqSummary_
   const md = parseInt(r.date.slice(5, 7), 10) + '/' + parseInt(r.date.slice(8, 10), 10);
@@ -921,6 +939,17 @@ function duty(action, me, s, b) {
     if (action === 'mgr_req_pending') r.data.items = r.data.items.map(it => (ms.mine(it.emp_id) ? { ...it, self: true } : it));
     if (action === 'mgr_req_day') Object.keys(r.data.by_emp).forEach(e => { if (ms.mine(e)) r.data.by_emp[e] = r.data.by_emp[e].map(x => ({ ...x, self: true })); });
   }
+  // 離職隔天起、只能看（2026-11-22，對照 server/proxy/duty.js rules.att_past）：e2e 設 d.leftView＝{ emp_id: 離職日 } 才有。
+  //   個人登入時 mgr_day 那天 ≤ 離職日、已核定的列標 left_view／last_day、return_ok:false；mgr_req_day 那人的單 void_ok:false、標 left_view。
+  //   伺服器的放行與寫入一律擋由 test/server/att-past-1122.test.js 驗，這裡只讓畫面拿得到同樣形狀的資料
+  if (r.ok && me.person && d.leftView && typeof d.leftView === 'object') {
+    const L = (e) => (Object.prototype.hasOwnProperty.call(d.leftView, String(e)) ? String(d.leftView[String(e)]) : '');
+    // d.leftApprove＝{ emp_id: true }（2026-11-23 方案 A、離職隔天起）：can_approve 的人，那天 ≤ 離職日、還沒核定的列也留著，標 approve_only／last_day／return_ok:false（不標 left_view）
+    const LA = (e) => !!(d.leftApprove && typeof d.leftApprove === 'object' && d.leftApprove[String(e)] === true);
+    if (action === 'mgr_day' && Array.isArray(r.data.employees)) r.data.employees = r.data.employees.filter((e) => !L(e.emp_id) || (r.data.date <= L(e.emp_id) && (e.approved || LA(e.emp_id)))).map((e) => (!L(e.emp_id) ? e : e.approved ? Object.assign({}, e, { left_view: true, last_day: L(e.emp_id), return_ok: false }) : Object.assign({}, e, { approve_only: true, last_day: L(e.emp_id), return_ok: false })));
+    if (action === 'mgr_req_day' && r.data.by_emp) Object.keys(r.data.by_emp).forEach((e) => { if (L(e)) r.data.by_emp[e] = r.data.by_emp[e].map((x) => Object.assign({}, x, { void_ok: false, left_view: true, last_day: L(e) })); });
+    if (action === 'payroll_leave_options') ['quotas', 'events'].forEach((m) => { if (r.data[m] && typeof r.data[m] === 'object') { r.data[m] = Object.assign({}, r.data[m]); Object.keys(r.data[m]).forEach((e) => { if (L(e) && !(d.leftApprove && d.leftApprove[e] === true)) delete r.data[m][e]; }); } });      // 假別額度不吃離職名單（伺服器照名單過濾，她不在裡面）
+  }
   if (r.ok && me.person) {
     const per = PM && PM.personaOf(db, s.sub);
     markSupport(per, tgt || s.code, action, r.data);
@@ -1007,13 +1036,15 @@ function dutyDo(d, action, b) {
       const ret = (d.returns || []).find(x => x.status === 'open' && x.emp_id === r.emp_id && x.date === date);
       if (ret) out.hr_return = { id: ret.id, emp_id: ret.emp_id, date: ret.date, emp_name: ret.emp_name, reason: ret.reason, by_name: ret.by_name, created_at: ret.created_at, lock_unknown: false };
       out.return_ok = !!(d.returnOk && a && !ret);
+      const reo = (d.reopens || []).find(x => x.status === 'open' && x.emp_id === r.emp_id && x.date === date);      // 補單核准後打回（2026-11-26，伺服器 attachReopens）
+      if (reo) out.reopen = { id: reo.id, emp_id: reo.emp_id, date: reo.date, emp_name: reo.emp_name, req_id: reo.req_id, kind: reo.kind, summary: reo.summary, by_name: reo.by_name, created_at: reo.created_at, before: clone(reo.before) };
       if (f.dup) {                                      // 重複打卡（2026-11-06）：打卡後端回 dup_groups；認定後打卡段改成合併後的那份（f.dup_segs／dup_ref）
         out.dup_groups = f.dup.map(g => ({ type: g.type, cards: g.cards.map(c => ({ ...c })) }));
         if (a && a.dup_ignore && a.dup_ignore.length && f.dup_segs) { out.segments = f.dup_segs.map(x => ({ ...x })); out.reference = f.dup_ref; }
       }
       return out;
     }).sort((x, y) => (dutyHas(y.emp_id) ? 1 : 0) - (dutyHas(x.emp_id) ? 1 : 0));
-    return ok(Object.assign({ date, employees }, d.kzOn ? { kz_on: true } : {}));      // 曠職功能啟用（伺服器開關開才帶 kz_on；e2e 設 d.kzOn 才有）
+    return ok(Object.assign({ date, employees }, d.kzOn ? { kz_on: true } : {}, d.reopenOn || (d.reopens || []).some(x => x.status === 'open') ? { reopen_on: true } : {}));      // reopen_on：補單打回的框要不要讀（伺服器：營運系統開關開、或這家還有開著的打回；示範版用打卡端開關 d.reopenOn 代替，2026-12-17）      // 曠職功能啟用（伺服器開關開才帶 kz_on；e2e 設 d.kzOn 才有）
   }
   if (action === 'mgr_pending_approvals') {
     const items = [], ym = today.slice(0, 7);
@@ -1254,6 +1285,7 @@ function dutyDo(d, action, b) {
     d.approved[date + emp.emp_id] = rec; d.leave[date + emp.emp_id] = leaves;
     for (const x of (d.returns || [])) if (x.status === 'open' && x.emp_id === emp.emp_id && x.date === date) x.status = 'resolved';      // 人資退回：重核就結案
     for (const x of (d.waits || [])) if (x.status === 'open' && x.emp_id === emp.emp_id && x.date === date) x.status = 'resolved';      // 等同仁補單：核定成功就結案（2026-11-15）
+    for (const x of (d.reopens || [])) if (x.status === 'open' && x.emp_id === emp.emp_id && x.date === date) x.status = 'resolved';      // 補單打回：重核就結案（2026-11-26）
     (d.hlog = d.hlog || []).push({ at: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 19) + '+08:00', date, emp_id: emp.emp_id, name: emp.name, hours, status, periods: periods.map(p => p.start + '-' + p.end).join(','), by: MGR });   // 核定紀錄（打卡端 approved 分頁只追加）
     return ok({ date, emp_id: emp.emp_id, name: emp.name, periods, approved_hours: hours, ...leaveOut(leaves), status_text: status, manager_name: MGR });
   }
@@ -1283,6 +1315,7 @@ function dutyDo(d, action, b) {
       if (r.date <= today) o.punches = clone(r.punches || []);   // 還沒到的日期沒有打卡可看
       if (r.xover) o.xover = clone(r.xover);      // 跨店出差重疊補強（2026-12-10）：伺服器 markXover 附的別家打卡／核定重疊（e2e 設在申請單上才有）
       if (r.ot_check) o.ot_check = clone(r.ot_check);      // 審單出勤試算（e2e 直接給伺服器 server/ot-check.js 會附的那一欄；真伺服器只在個人登入、DUTY_REQ_OT_CHECK=1 時附）
+      if (r.date <= today && reopenJudge(d, r) === 'reopen') o.day_approved = true;      // 補單核准後打回（2026-11-26）：現在核准會打回
       return o;
     });
     return ok({ items });
@@ -1298,8 +1331,10 @@ function dutyDo(d, action, b) {
     { const deny = reqDeny(d, r, b.__who); if (deny) return deny; }
     if (payLockMsg(d, r.date)) return fail('BAD_INPUT', payLockMsg(d, r.date));      // 薪資鎖月：看申請單的日期（權限先擋，同真伺服器）
     if (decision === 'approve' && d.decideFail && d.decideFail[String(r.id)]) return fail('BAD_INPUT', d.decideFail[String(r.id)]);      // e2e：伺服器拒絕核准（申請和打卡對不上）
+    if (decision === 'approve' && d.reopenFail && d.reopenFail.includes(String(r.id)) && reopenJudge(d, r) === 'reopen') return fail('BAD_INPUT', '這天的核定沒有打回成功，這張還沒核准，請再按一次');      // e2e：打回失敗
+    const rj = decision === 'approve' ? reopenJudge(d, r) : null, extra = rj === 'reopen' ? reopenDo(d, r, MGR) : rj === 'unknown' ? unknownWarn(r) : rj === 'covered' ? { day_ok: true, message: mdOf(r.date) + ' 的核定已經包含這張單，不用重新核定' } : {};
     r.status = decision === 'approve' ? 'approved' : 'rejected'; r.decided_at = new Date().toISOString(); r.decided_by = MGR; r.reject_reason = decision === 'reject' ? reason : '';
-    return ok({ id: r.id, status: r.status });
+    return ok(Object.assign({ id: r.id, status: r.status }, extra));
   }
   if (action === 'mgr_req_decide_batch') {      // Requests.gs handleMgrReqDecideBatch_：只能核准、最多 30 筆，不是審核中的略過並說原因
     if (String(b.decision || '') !== 'approve') return fail('BAD_INPUT', '批次只能核准；退回請一筆一筆處理');
@@ -1307,15 +1342,20 @@ function dutyDo(d, action, b) {
     if (!ids.length) return fail('BAD_INPUT', '請先勾選要核准的申請');
     if (ids.length > 30) return fail('BAD_INPUT', '一次最多核准 30 筆');
     for (const id of ids) { const r0 = d.reqs.find(x => String(x.id) === id); const deny = r0 && r0.status === 'pending' ? reqDeny(d, r0, b.__who) : null; if (deny) return deny; }      // 有一筆核不了＝整批擋（同伺服器）
-    const done = [], skipped = [], now = new Date().toISOString();
+    const done = [], skipped = [], now = new Date().toISOString(), warn_items = [], day_ok_items = [], hit = {};
     ids.forEach(id => {
       const r = d.reqs.find(x => String(x.id) === id);
       if (!r) return skipped.push({ id, reason: '找不到這筆申請' });
       if (r.status !== 'pending') return skipped.push({ id, reason: r.status === 'cancelled' ? '同仁已經取消這筆申請' : '這筆已經處理過了' });
       if (payLockMsg(d, r.date)) return skipped.push({ id, reason: payLockMsg(d, r.date) });      // 薪資鎖月：那筆略過並說原因，其他照做
+      const key = r.date + r.emp_id, rj = hit[key] ? null : reopenJudge(d, r);      // 補單打回（2026-11-26）：同一批同人同日只打回一次
+      if (rj === 'reopen' && d.reopenFail && d.reopenFail.includes(String(r.id))) return skipped.push({ id, reason: '這天的核定沒有打回成功，這張還沒核准，請再按一次' });
+      if (rj === 'reopen') { warn_items.push(Object.assign({ id }, reopenDo(d, r, MGR))); hit[key] = true; }
+      else if (rj === 'unknown') warn_items.push(Object.assign({ id }, unknownWarn(r)));
+      else if (rj === 'covered') day_ok_items.push({ id, day_ok: true, message: mdOf(r.date) + ' 的核定已經包含這張單，不用重新核定' });
       r.status = 'approved'; r.decided_at = now; r.decided_by = MGR; r.reject_reason = ''; done.push(id);
     });
-    return ok({ done, skipped });
+    return ok(Object.assign({ done, skipped }, warn_items.length ? { warn_items } : {}, day_ok_items.length ? { day_ok_items } : {}));
   }
   if (action === 'mgr_req_day') {
     const date = String(b.date || '');
@@ -1393,6 +1433,8 @@ function dutyDo(d, action, b) {
     return ok({ id: r.id, summary: reqSummary(r) });
   }
   // 等同仁補單（2026-11-15，營運系統 proxy/duty.js localAction duty_wait_*，docs/duty-timeline）：同一人同一天只能一筆在等；核定成功就結案
+  if (action === 'duty_reopen_list') d.reopenListCalls = (d.reopenListCalls || 0) + 1;      // e2e：開關關時一次都不該讀（2026-12-17）
+  if (action === 'duty_reopen_list') return ok({ items: (d.reopens || []).filter(x => x.status === 'open').map(x => ({ id: x.id, emp_id: x.emp_id, date: x.date, emp_name: x.emp_name, req_id: x.req_id, kind: x.kind, summary: x.summary, by_name: x.by_name, created_at: x.created_at, before: clone(x.before) })) });      // 補單核准後打回（2026-11-26）
   if (action === 'duty_wait_list') return ok({ items: (d.waits || []).filter(x => x.status === 'open').map(x => ({ id: x.id, emp_id: x.emp_id, date: x.date, emp_name: x.emp_name, what: x.what, req_ids: x.req_ids, by_name: x.by_name, created_at: x.created_at, can_cancel: true })) });
   if (action === 'duty_wait_add') {
     const what = String(b.what ?? '').trim();

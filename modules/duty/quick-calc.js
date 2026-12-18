@@ -85,6 +85,7 @@ export function dayLabel(date, today) {
 export function reqDecidable(it, canWrite) {
   if (!it || it.self === true || it.can_decide === false) return false;
   const isProxy = it.upper_kind === 'director' || !!it.proxy_by;
+  if (it.left_decide === true) return it.can_decide === true;      // 離職前送出、還沒審的單（2026-11-23，伺服器開關開著才標）：照伺服器的 can_decide
   return isProxy ? it.can_decide === true : !!canWrite(it.kind === 'miss' ? 'hours' : 'req', it.emp_id, it.store);
 }
 
@@ -383,7 +384,7 @@ const minHm = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + St
  * 只有已核准假單的別家不算上班（同 server/ot-check.js）。
  */
 function crossNeed(emp, hours) {
-  const ew = C.elsewhereHours(emp);
+  const ew = C.elsewhereHours(emp, 'punch');      // 只看別家有沒有打卡（跡象、新不新鮮）；時數下面讀 ft8_peer 的核定時數（2026-12-16 甲案前就是核定時數，不動）
   const pr = emp.ft8_peer, by = pr && typeof pr === 'object' && pr.ok === true && Array.isArray(pr.by) ? pr.by : null;
   const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
   const worked = (by || []).filter((b) => b && (b.approved != null || b.punched || num(b.tp) > 0));
@@ -422,7 +423,7 @@ export function otExcess(emp, reqs) {
     const dt = emp.plan && emp.plan.day_type, rest = dt === 'H' || dt === 'R';
     if (!dt && OT_FLAG_CFG.unknownDay !== 'workday') return null;      // 班表查不到：判斷不出該有多少加班，不列（見上面）
     let need = rest ? hours : Math.max(0, C.round2(hours - OK_MAX_H)), cross = null;
-    if (rest) { if (C.elsewhereHours(emp).length) return null; }      // 休息日／例假：照舊（別家也上班＝這裡看不全，不列）
+    if (rest) { if (C.elsewhereHours(emp, 'punch').length) return null; }      // 休息日／例假：照舊（別家也上班＝這裡看不全，不列）
     else {
       const x = crossNeed(emp, hours);      // undefined＝沒有跨店跡象（照單店比）；null＝有跡象但算不準、不列；物件＝兩家合計算出這家該有的加班
       if (x === null) return null;
@@ -594,7 +595,7 @@ function classifyRaw(inp) {
       if ((r.miss_type === 'in' || r.miss_type === 'out') ? nOpen > 1 : nOpen > 0) return full('還有別段沒打卡', '一張忘打卡單只補一段，其他段還是忘打卡');
       if (!mp.length || !missUsed(mp, r)) return mismatch('打卡 ' + (segs.length ? segs.map(C.segmentText).join('、') : '沒有') + '，和忘打卡單對不上');
       const hasNoIn = segs.some((x) => !x.in && x.out), hasNoOut = segs.some((x) => x.in && !x.out);
-      if (pv.mode === 'off') return full('排休日有忘打卡單', '排休日要有加班單，不能用忘打卡單增加工時');
+      if (pv.mode === 'off') return full('排休日有忘打卡單', C.planIsLeaveDay(emp.plan) ? '這天班表是請假類日子：已核准的忘打卡單（上班＋下班）可單獨當出勤證明，時段與時數請按「手動修改」核對' : '排休日要有加班單；忘打卡單只是出勤證明，不能單獨增加工時');
       if (r.miss_type === 'in' && !(hasNoIn && nOpen === 1)) return full('忘打卡單和沒打的卡對不上', '單子補上班，但打卡不是缺上班卡');
       if (r.miss_type === 'out' && !(hasNoOut && nOpen === 1)) return full('忘打卡單和沒打的卡對不上', '單子補下班，但打卡不是缺下班卡');
       if (r.miss_type === 'both' && !(pv.mode === 'plan' && segs.length === 0)) return full('忘打卡單和沒打的卡對不上', '補上班＋下班只能用在有班表、整天沒打卡的人');
@@ -619,16 +620,17 @@ function classifyRaw(inp) {
     const k = emp.kz, ps = pv.mode === 'plan' ? emp.plan.segs : null;
     const kzAct = { id: 'kz', label: KT.TEXT.btn, primary: true, disabled: false, hours: Number(k.h) || 0, span: String(k.span || '') };
     const proxyAct = { id: 'proxy', label: '主管幫同仁開忘打卡單', primary: false, missType: 'both', defStart: ps ? ps[0].start : '', defEnd: ps ? ps[ps.length - 1].end : '' };
+    const px = proxyAllowed(emp) ? (a) => a : (a) => a.filter((x) => x.id !== 'proxy');      // 離職同仁可核到完的列（B4，2026-12-17）：拿掉代開鈕（伺服器擋），其他照舊；在職同仁＝原樣
     if (pv.mode === 'plan' && isTripPlan(emp.plan)) {      // 出差班（2026-11-30）：先引導出差單；「認定曠職」退到後面（前面一定有別的鈕），不拿掉
       const tripAct = Object.assign({}, proxyAct, { label: TRIP_TEXT.btnProxy, primary: true, kindDef: 'trip' });
       const kzLater = Object.assign({}, kzAct, { primary: false });
       if (k.self === true) return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: TRIP_TEXT.kzSelf, kz: k,
-        actions: ((emp.no_line || inp.director === true) && date <= today ? [tripAct] : []).concat([skip(TRIP_TEXT.skipKz), kzLater]) });      // 總監層級（2026-12-01）也給
-      return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: TRIP_TEXT.kzLate, kz: k, actions: [tripAct, skip(TRIP_TEXT.skipKz), kzLater] });
+        actions: px(((emp.no_line || inp.director === true) && date <= today ? [tripAct] : []).concat([skip(TRIP_TEXT.skipKz), kzLater])) });      // 總監層級（2026-12-01）也給
+      return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: TRIP_TEXT.kzLate, kz: k, actions: px([tripAct, skip(TRIP_TEXT.skipKz), kzLater]) });
     }
     if (k.self === true) return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.selfNote(), kz: k,
-      actions: ((emp.no_line || inp.director === true) && date <= today ? [proxyAct] : []).concat([kzAct]) });      // 總監層級（2026-12-01）也給
-    return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.TEXT.late, kz: k, actions: [proxyAct, kzAct] });
+      actions: px(((emp.no_line || inp.director === true) && date <= today ? [proxyAct] : []).concat([kzAct])) });      // 總監層級（2026-12-01）也給
+    return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.TEXT.late, kz: k, actions: px([proxyAct, kzAct]) });
   }
   if (date === today && !complete) return Object.assign(base, { status: 'blocked', tag: '今天還沒下班', note: '打完下班卡再核定', actions: [skip('先跳過，下班後再核')] });      // 主管自己選到今天：還沒打完卡不算缺卡
   const old = !(today <= '2026-11-28' && date >= '2026-11-01') && date < C.addDaysStr(today, -PROXY_AFTER_DAYS);
@@ -650,7 +652,10 @@ function classifyRaw(inp) {
     const TT = TRIP_TEXT;
     Object.assign(base, { status: 'blocked', tag, note: trip ? (old ? TT.noteOld : noLine ? TT.noteNoLine : TT.noteSelf) : old ? '超過 ' + PROXY_AFTER_DAYS + ' 天：加班、忘打卡同仁自己補不了；請假、出差只有這個月的日子還能自己補。也可以由主管幫同仁開單' : noLine ? '同仁沒綁 LINE，自己補不了單，可以由主管幫同仁開單' : '請同仁到 LINE 補忘打卡單' });
     if (dirP && !old && !noLine) base.note = trip ? DIR_TEXT.trip : DIR_TEXT.miss;      // 總監層級在 4 天內（2026-12-01）
-    if (canProxy && proxy && !inp.person) {
+    if (approveOnly(emp)) {      // 離職同仁可核到完（2026-11-23）：同仁補不了單、主管也不能代開 → 只能手動修改照實際時間核定（第 3 題定稿）
+      base.note = '這位同仁已離職，補不了單，請按「手動修改」照實際上班時間核定';
+      base.actions = [fullAct, skip('先跳過')];
+    } else if (canProxy && proxy && !inp.person) {
       base.note = trip ? (old ? TT.notePersonOld : TT.notePersonNoLine) : (old ? '超過 ' + PROXY_AFTER_DAYS + ' 天' : '同仁沒綁 LINE') + '；幫同仁開單要用個人帳號登入（門市帳號不能開）';
       base.actions = [fullAct, skip('先跳過')];
     } else if (canProxy && proxy) {
@@ -764,6 +769,32 @@ export function checkTargets(people) {
   return s.ok.concat(s.abnormal.filter((p) => !p.doneBefore && !p.pendReq && !p.hasPend && !(p.actions || []).some((a) => a.decide)));      // hasPend：還沒核定、有待審單（2026-11-18 第 7 題）
 }
 /**
+ * 班表休假、沒有出勤證明（打卡、已核准出差單、已核准忘打卡單＋加班單）卻算得出要核定的時段 → true（2026-12-18）：
+ * 跟核定卡片送出時、審加班單第 20 句同一個判斷（calc.js offDayNoProof）。一頁核定的「只檢查」前先看這個，true 就不送檢查、不給一鍵，只剩手動修改。
+ */
+export function offDayNoProofOf(emp, date, reqs, core) {
+  if (!emp || !core || !Array.isArray(core.periods) || !core.periods.length) return false;
+  return C.offDayNoProof({ offDay: C.planIsOff(emp.plan), segments: emp.segments, reqs, date, empId: emp.emp_id, leaveDay: C.planIsLeaveDay(emp.plan), hours: C.sumPeriods(core.periods).total });
+}
+/**
+ * 一頁核定「送去只檢查」的人與內容（quick.js checkPlan 呼叫；2026-12-18 從 quick.js 搬出來，讓單元測試守得到「沒有出勤證明的休假日不送檢查」那一行）：
+ * 回 [{ p, emp, it, core }]。env＝{ empOf(key)→mgr_day 那一列, reqsOf(key)→這天已核准＋待審的申請, brkOf(emp)→不打卡休息帶 }。
+ * 順序：checkTargets 挑人 → corePeriods 算時段 → 班表休假沒有出勤證明就不送（跟核定卡片送出時同一個判斷，不會被升成核定通過，只剩手動修改）→ precheckItem 組內容。
+ */
+export function checkPlanItems(people, date, env) {
+  const out = [];
+  if (!date) return out;
+  checkTargets(people).forEach((p) => {
+    const emp = env.empOf(p.key); if (!emp) return;
+    const reqs = env.reqsOf(p.key) || [];
+    const core = corePeriods({ segs: emp.segments, plan: emp.plan, reqs, brk: env.brkOf(emp) });
+    if (offDayNoProofOf(emp, date, reqs, core)) return;
+    const it = precheckItem(p, emp, core); if (!it) return;      // 前端先擋（Q2 noCheck）、或沒有東西可送：不送檢查，照原本分類
+    out.push({ p, emp, it, core });
+  });
+  return out;
+}
+/**
  * 送去只檢查的那一筆（mgr_approve_check items[]）：p＝classify 結果、emp＝mgr_day 那一列、core＝corePeriods 結果（可為 null）。
  * 時段用打卡＋單算好的（core）；有 Q2 假別列就帶上 leaves 與 late_min ''（同手動修改卡片）。前端先擋（noCheck）、或沒有東西可送 → null（不檢查、照原本分類）。
  */
@@ -829,6 +860,7 @@ export function classify(inp) {
       const [g, x] = gaps[0];
       // 送去只檢查的內容要跟改之前逐欄相同（不可降的標準）：改之前就會擋的卡（連同別家也不滿 8）照舊不帶原本的按鈕內容；
       // 改之前不擋（這家不滿 8、但加上別家已滿 8）的卡照舊用原本那顆按鈕的內容（ft8Check，precheckItem 用）
+      //   2026-12-16 甲案：ft8Summary 的別家時數跟提示句同一份（已核定＝核定時數＋那家已核准假單、沒核定＝照打卡估）；沒有 elsewhere_hint＝跟主線逐字相同
       const before = sends.some((s0) => { const f = C.ft8Summary(inp.emp, C.sumPeriods((s0.periods || []).map((p) => ({ start: p.start, end: p.end }))).total, s0.leaves, inp.date); return f && f.gap; });
       const a0 = res.actions && res.actions[0] && res.actions[0].id !== 'full' ? res.actions[0] : null;
       const ft8Check = before ? null : ((a0 && a0.payload) || res.payload || null);
@@ -879,6 +911,28 @@ export function classify(inp) {
 export function allDoneText(skipN) {
   if (skipN > 0) return '還有 ' + skipN + ' 人先跳過、沒有核定。按上方「前一天」回到那天，再按「取消跳過」就能處理';
   return '到昨天為止都核定完了。今天的班還沒結束，下班後隔天再核定；上個月沒核定的日子請用上方的日期選到那天確認';      // 今天不列入待核定，不能說「本月都核定完了」（2026-11-16 Eason）；只讀得到本月，不宣稱全部完成（2026-11-15 舊完整頁收掉，改指上方日期）
+}
+
+/** 離職隔天起、只能看的列（2026-11-22，伺服器契約 rules.att_past：mgr_day 補回來的列帶 left_view:true、last_day）。
+ *  畫面一律唯讀：不算可核定、不給重新核定／作廢／看證明；伺服器也照擋（proxy/duty.js），這裡只是不出現按鈕。 */
+//   approve_only 的列一旦在頁面上變成「已核定」（2026-12-17 合併 #532：送出成功先顯示 emp.approved、mini 店不重讀、guardApproved 在舊副本上疊回核定、背景送出中的 queued）
+//   也算只能看：伺服器那天會改標 left_view，這裡不等重讀就照同一規則，不給「手動修改（重新核定）」。背景被退回（approved 清掉）＝回到可核到完
+export const leftView = (emp) => !!(emp && (emp.left_view === true || (emp.approve_only === true && !!emp.approved)));
+/** 離職同仁「還沒核定」、可以核到完的列（2026-11-23，伺服器只在管理系統開關開著、這個人 can_approve、日期 ≤ 離職日、那天還沒核定時標 approve_only:true）。
+ *  只給「核定」：可以核（只看名單的人也一樣，伺服器照放行），不給幫同仁開單、等同仁補單（伺服器照擋）。沒有這欄＝照舊 */
+export const approveOnly = (emp) => !!(emp && emp.approve_only === true);
+/** 幫同仁開單（代開）的入口可不可以出現（2026-12-17 外部審查第 1 輪 B4）：離職隔天起的列——只能看（leftView）、可核到完（approveOnly）——一律不給，
+ *  伺服器本來就擋（proxy/duty.js mgr_req_proxy 對 pastDays 的人）。完整頁每個打開代開表單的入口（核定前檢查、送出被擋後、總監幫同仁開單、proxyForm 本身）
+ *  與一頁核定卡片的代開鈕都照這一個判斷。沒有這兩個標記（在職同仁、開關關、離職日當天）＝true＝跟主線相同 */
+export const proxyAllowed = (emp) => !leftView(emp) && !approveOnly(emp);
+/** 已核准申請的「看證明」（含姓名旁 📎、「有附證明」字樣）可不可以出現（B3）：帶日期看證明時，伺服器只認在職名單（工時／申請／只看），
+ *  離職隔天起的人（那張單標 left_view、或整張卡只能看／可核到完）一律 403，所以不出現。待審單的證明（申請審核頁、不帶日期）不經過這裡 */
+export const proofShown = (emp, r) => !leftView(emp) && !approveOnly(emp) && !(r && r.left_view === true);
+/** 姓名旁的小標籤「已離職 M/D」；不是只能看的列、或離職日格式不對＝''（不顯示） */
+export function leftTag(emp) {
+  if (!leftView(emp)) return '';
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(emp.last_day || ''));
+  return m ? '已離職 ' + Number(m[1]) + '/' + Number(m[2]) : '';
 }
 
 /** 把一整天的人分成畫面上的幾區（先跳過的 blocked 與只能到完整頁的異常不算「還剩」） */
