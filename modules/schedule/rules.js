@@ -30,6 +30,10 @@ export const RULES5_FROM = '2026-11-29';
  *  總部畫面平日補假日預填的 L國 對計時＝移到別天）、央廚固定排班（checkSelfMonth 以一整期檢查時的計時）共用 ptHolChecks（2026-11-28 主管「總部也改」「央廚也改」） */
 export const PT_HOL_MOVE_FROM = '2026-11-29';
 export const ptHolMove = (periodStart) => !!periodStart && periodStart >= PT_HOL_MOVE_FROM;
+/** 計時同仁一週（期別第 1 天起每 7 天）例假（R）最多一天（P10）的第一期：T03＝2026-12-27 起（主管 2026-12-21：王禹婕 1/10、1/13 兩天標例、1/15 標休，系統沒擋照樣鎖定）。
+ *  多出來的休假要改成「休」（休息日）——例假與休息日出勤的加班費算法不同。正職是四週變形、一週可以兩天例假，不受影響；T02 以前的期別不追溯。 */
+export const PT_ONE_REST_FROM = '2026-12-27';
+export const ptOneRest = (periodStart) => !!periodStart && periodStart >= PT_ONE_REST_FROM;
 /** 計時國定假日沒上班排「國定假日假」（2026-12-10 主管定案；_brain_out/sch-pt-holiday-1210 design-v2 R1–R28）：暫緩清單（R10，定案 6／開工 Q2＝a）。
  *  清單內的節日完全照現行（不換、不出 C10／C11，保留藍字 C4）。主管在 T04 排班前定案後改這份清單（清空＝照一般規則）。 */
 export const PT_GUO_HOLD = ['2027-02-04', '2027-02-05', '2027-02-06', '2027-02-07', '2027-02-08'];
@@ -449,6 +453,7 @@ export function checkPeriod(ctx) {
         const gw = wk.filter((d) => guoSet.has(d) && mine[d].day_type === 'L' && mine[d].leave === '國');
         const ghol = (ctx.ptHol && ctx.ptHol[e]) || hol;
         const gwhy = gw.length ? `（${gw.map((d) => `${md(d)} ${ghol.days[d]}`).join('、')}已排國定假日假）` : '';
+        if (rs > 1 && ptOneRest(start)) { const rd = wk.filter(d => mine[d] && mine[d].day_type === 'R'); add('P10', 'block', e, rd[1], `${who} ${md(rd[1])} 這週已經有例假（${md(rd[0])}），一週只能有一天例假，多的休假請改成休息日`); }
         if (rs < 1) { if (gw.length) add('C10', 'block', e, wk[0], `${who} ${md(wk[0])}～${md(wk[6])}：這週還要再排一天例假${gwhy}`, 'warn'); else add('P1', 'block', e, wk[0], `${who} ${md(wk[0])} 這週沒有例假`); }
         if (!hs.length) { if (gw.length) add('C10', 'block', e, wk[0], `${who} ${md(wk[0])}～${md(wk[6])}：這週還要再排一天休息日${gwhy}`, 'warn'); else add('P2', 'block', e, wk[0], `${who} ${md(wk[0])} 這週沒有休息日`); }
         hs.filter(d => mine[d].shift_id).forEach(d => add('P2', 'warn', e, d, `${who} ${md(d)} 休息日出勤，要付加班費`));
