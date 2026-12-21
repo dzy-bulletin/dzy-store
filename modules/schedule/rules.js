@@ -34,6 +34,11 @@ export const ptHolMove = (periodStart) => !!periodStart && periodStart >= PT_HOL
  *  多出來的休假要改成「休」（休息日）——例假與休息日出勤的加班費算法不同。正職是四週變形、一週可以兩天例假，不受影響；T02 以前的期別不追溯。 */
 export const PT_ONE_REST_FROM = '2026-12-27';
 export const ptOneRest = (periodStart) => !!periodStart && periodStart >= PT_ONE_REST_FROM;
+/** P10 的一條訊息（門市 checkPeriod、總部 checkSelfPeriod、央廚 checkSelfMonth 共用同一句）：wk＝一週 7 天、mine＝這個人的格子；一週超過 1 天例假就掛在第 2 個 R */
+function ptOneRestAdd(add, e, who, mine, wk) {
+  const rd = wk.filter(d => mine[d] && mine[d].day_type === 'R');
+  if (rd.length > 1) add('P10', 'block', e, rd[1], `${who} ${md(rd[1])} 這週已經有例假（${md(rd[0])}），一週只能有一天例假，多的休假請改成休息日`);
+}
 /** 計時國定假日沒上班排「國定假日假」（2026-12-10 主管定案；_brain_out/sch-pt-holiday-1210 design-v2 R1–R28）：暫緩清單（R10，定案 6／開工 Q2＝a）。
  *  清單內的節日完全照現行（不換、不出 C10／C11，保留藍字 C4）。主管在 T04 排班前定案後改這份清單（清空＝照一般規則）。 */
 export const PT_GUO_HOLD = ['2027-02-04', '2027-02-05', '2027-02-06', '2027-02-07', '2027-02-08'];
@@ -433,6 +438,14 @@ export function checkPeriod(ctx) {
         const rh = inPeriod.filter(d => mine[d] && (mine[d].day_type === 'R' || mine[d].day_type === 'H')).length;
         if (rh < needRH) add('F2', 'block', e, start, `${who} 這期${fullPeriod ? '' : `（在職 ${inPeriod.length} 天）`}例假加休息日只有 ${rh} 天，至少要 ${needRH} 天`);
       }
+      // 總部自填的計時（ctx.ptOne，checkSelfPeriod 帶進來；其他規則照正職）：一週（期別第 1 天起每 7 天）例假最多 1 天（P10），週界與生效日同門市計時
+      if (ctx.ptOne && ctx.ptOne[e] && ptOneRest(start)) {
+        for (let w = 0; w < 4; w++) {
+          const wk = dates.slice(w * 7, w * 7 + 7).filter(d => employed(st, d));
+          if (wk.length < 7 || wk.some(d => !mine[d])) continue;
+          ptOneRestAdd(add, e, who, mine, wk);
+        }
+      }
       // 休息日加班每人每期最多 2 天：自動排班自己守，手動排超過只提醒（2026-10-11 Eason 審查決定 3）
       const otDays = inPeriod.filter(d => mine[d] && mine[d].day_type === 'H' && mine[d].shift_id);
       if (otDays.length > FT_OT_MAX) add('F8', 'warn', e, otDays[FT_OT_MAX], `${who} 這期排了 ${otDays.length} 天休息日加班，超過每期 ${FT_OT_MAX} 天（要付加班費）`);
@@ -453,7 +466,7 @@ export function checkPeriod(ctx) {
         const gw = wk.filter((d) => guoSet.has(d) && mine[d].day_type === 'L' && mine[d].leave === '國');
         const ghol = (ctx.ptHol && ctx.ptHol[e]) || hol;
         const gwhy = gw.length ? `（${gw.map((d) => `${md(d)} ${ghol.days[d]}`).join('、')}已排國定假日假）` : '';
-        if (rs > 1 && ptOneRest(start)) { const rd = wk.filter(d => mine[d] && mine[d].day_type === 'R'); add('P10', 'block', e, rd[1], `${who} ${md(rd[1])} 這週已經有例假（${md(rd[0])}），一週只能有一天例假，多的休假請改成休息日`); }
+        if (rs > 1 && ptOneRest(start)) ptOneRestAdd(add, e, who, mine, wk);
         if (rs < 1) { if (gw.length) add('C10', 'block', e, wk[0], `${who} ${md(wk[0])}～${md(wk[6])}：這週還要再排一天例假${gwhy}`, 'warn'); else add('P1', 'block', e, wk[0], `${who} ${md(wk[0])} 這週沒有例假`); }
         if (!hs.length) { if (gw.length) add('C10', 'block', e, wk[0], `${who} ${md(wk[0])}～${md(wk[6])}：這週還要再排一天休息日${gwhy}`, 'warn'); else add('P2', 'block', e, wk[0], `${who} ${md(wk[0])} 這週沒有休息日`); }
         hs.filter(d => mine[d].shift_id).forEach(d => add('P2', 'warn', e, d, `${who} ${md(d)} 休息日出勤，要付加班費`));
@@ -573,7 +586,9 @@ export function checkSelfPeriod(ctx) {
   const ft = [{ from_date: '0000-01-01', kind: 'ft', target_min: null, week_min: null, same_days: 0, allowed_shifts: [], allowed_shifts_hol: [], backup: 0 }];
   const terms = {};
   for (const st of ctx.staff) terms[st.emp_id] = ft;
-  return checkPeriod(Object.assign({ actuals: {}, demand: {}, pins: {}, pairs: [], monthOtMin: {}, stations: {}, stationNeed: {} }, ctx, { terms, holPt: ptHolKinds(ctx.staff, ctx.period) }))
+  const ptOne = {};
+  for (const st of ctx.staff) if (st && st.emp_kind === 'pt') ptOne[st.emp_id] = true;      // 計時一週一例（P10，PT_ONE_REST_FROM 起；checkPeriod 的正職分支用）
+  return checkPeriod(Object.assign({ actuals: {}, demand: {}, pins: {}, pairs: [], monthOtMin: {}, stations: {}, stationNeed: {} }, ctx, { terms, holPt: ptHolKinds(ctx.staff, ctx.period), ptOne }))
     .filter(r => r.code !== 'N0');
 }
 
@@ -681,6 +696,17 @@ export function checkSelfMonth(ctx) {
         if (hs < 1 && missing < lack) add('W2', 'block', e, hOt || at, hOt ? `${who} ${md(hOt)} 休息日加班（要付加班費），${md(wk[0])} 這週就沒有休息日了` : `${who} ${md(wk[0])} 這週沒有休息日，每週至少要 1 天休息日`);
         const mins = known.reduce((a, d) => { const sh = cellShift(shifts, mine[d]); return a + (sh ? shiftMinutes(sh) : 0); }, 0);
         if (mins > WEEK_NORMAL) add('W3', 'warn', e, at, `${who} ${md(wk[0])} 這週排了 ${hm(mins)}，超過 40 小時的部分算加班`);
+      }
+    }
+
+    // 央廚計時（emp_kind＝'pt'）一週例假最多 1 天（P10，跟門市 P10 同一句）：一週＝週日到週六（跟上面 W1／W2 同一個切法；央廚的 T 期從週日開始，剛好等於期別每 7 天一週）；
+    //   整週 7 天都在職、格子都已填才看；生效＝這一週的第一天 ≥ PT_ONE_REST_FROM（T03＝2026-12-27 起，不追溯）。央廚 soft：block 降成提醒
+    if (st.emp_kind === 'pt') {
+      for (let ws = addDays(first, -weekday(first)); ws <= last; ws = addDays(ws, 7)) {
+        if (!ptOneRest(ws)) continue;
+        const wk = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
+        if (wk.some((d) => !employed(st, d) || !mine[d])) continue;
+        ptOneRestAdd(add, e, who, mine, wk);
       }
     }
 
