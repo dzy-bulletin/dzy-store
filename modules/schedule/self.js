@@ -10,6 +10,7 @@ import { moduleResetKey } from '../../js/auth.js';
 import { createPeriodCache, cacheGet, cachePut, cacheClear, prefetch } from './pcache.js';
 import { onPick, saveNotice, markFails } from './autosave.js';
 import { startTiming } from './timing.js';
+import { saveBlockOn } from './rules.js';
 
 const DIR_NOTE = '總監的班表由系統從管理系統的總監名單自動帶入：週六休息日、週日例假、國定假日、其他平日出差（只顯示，不算工時）。';
 export const H = { key: null, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '' };
@@ -150,6 +151,7 @@ function bindShiftCard(ctx, el, D) {
 }
 
 // ---------------------------------------------------------------- 我的班表
+// 2026-12-21 起 T03（12/27）以後的期別：改完還有紅字（不含還沒填完）伺服器不給存（rules.js SAVE_BLOCK_FROM）；以前的期照下面這條
 // 2026-11-03 Eason：總部改四週一期、存檔就生效（跟央廚一樣不用主管核准）；違反規定照存，上方提醒清單紅字
 export function renderSelf(ctx) {
   const key = moduleResetKey(ctx.session);
@@ -196,7 +198,7 @@ function drawSelf(ctx) {
   const fillTag = `<span class="tag ${row.filled >= row.days ? 'on' : ''}" id="hqStatus">${row.filled >= row.days ? '這一期填完了' : `已填 ${row.filled}／${row.days} 天`}</span>`;
   const acts = editable && shifts.length ? `<div class="row sc-acts"><label class="sc-chk" for="hqFillShift">平日上</label><select id="hqFillShift" aria-label="平日上哪個班">${shifts.map((s) => `<option value="${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('')}</select><button type="button" class="btn ghost" id="hqFill">填入空白的天</button>${dirMe ? '' : '<button type="button" class="btn ghost" id="hqRedo">清空這一期</button>'}</div><p class="hint">填入：週六休息日、週日例假、平日國定假日放假。${dirMe ? '' : '「清空這一期」會把這一期清成空白（請假也清），再用「填入空白的天」重填。'}填入、清空都只動明天起，今天和之前的格子不會動。</p>` : '';
   const hint = (dirMe ? `<p class="hint mt" id="hqDirSelf">${esc(DIR_NOTE)}你可以點日期改自己的某一天，改過的不會被系統蓋回；不能清空。</p>` : '') + (editable
-    ? '<p class="hint mt">點日期選班別或休假，存了就生效，約 1 分鐘內送到 LINE。四週變形：這一期（28 天）要有 4 天例假、4 天休息日，每兩週至少 2 天例假、最多連上 12 天；不合規定的地方會在上面紅字提醒。</p>'
+    ? '<p class="hint mt">點日期選班別或休假，存了就生效，約 1 分鐘內送到 LINE。四週變形：這一期（28 天）要有 4 天例假、4 天休息日，每兩週至少 2 天例假、最多連上 12 天；不合規定的地方會在上面紅字提醒。' + (saveBlockOn(periodDates(H.period)[0]) ? '<b>這一期起，你改的班只要還有紅字（還沒填完的天數不算）就不能存檔，請先改到合規定再存。</b>' : '') + '</p>'
     : `<p class="hint mt" id="hqLocked">${parseLabel(H.period) < parseLabel(D.curPeriod || 'T01') ? '這一期已經過了，只能看不能改。' : '這一期現在還不能改。'}</p>`);
   const empPick = meOn.length > 1 ? `<div class="row mt"><label class="sc-chk" for="hqEmpSel">員編</label><select id="hqEmpSel" aria-label="要看哪個員編的班表">${meOn.map((x) => `<option value="${esc(x)}" ${x === emp ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
   const lockNote = row.lockBefore && periodDates(H.period)[0] < row.lockBefore ? `<p class="hint" id="hqLockNote">${md(row.lockBefore)} 以前的班在${esc(row.lockStore || '打卡的店')}，這裡只能看。</p>` : '';

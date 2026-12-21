@@ -2,7 +2,7 @@
 // 檢查直接用 rules.js 的 checkSelfMonth。簡化處（真伺服器才有）：fixed 的「1 分鐘合併重送」這裡改成立刻入列；每期開始前 10 天自動產生下一期改成每次動作前補產（同伺服器 tick 的補產規則，不看 06:00）。
 // 央廚（fixed）上線就自動切換（modeFrom＝MODE_FROM，開起來就已經有班表；2026-10-27 起畫面與產生都以 T 期為單位）；沒設固定班別的人平日空白，fixedShift 設好後自動補上他從明天起的平日。
 // e2e 看發布：db.sched[<店>].pubs[<期>]＝[{seq, kind:'publish', status, payload:{cells…}}]。
-import { checkSelfMonth, checkSelfPeriod, comboError, orderTwo, employed, holName } from '../modules/schedule/rules.js';
+import { checkSelfMonth, checkSelfPeriod, comboError, orderTwo, employed, holName, saveBlockOn, saveBlocks, softExempt } from '../modules/schedule/rules.js';
 import { periodOf, periodNo, periodDates, periodStart, periodEnd, label, addDays, diffDays, weekday, todayTaipei, parseLabel } from '../modules/schedule/period.js';
 
 const ok = (data) => ({ ok: true, data: data === undefined ? {} : data });
@@ -192,6 +192,13 @@ function results(st, emps, month, hol) {
   return checkSelfPeriod({ period: month, staff, shifts: Object.assign({}, st.shifts, st.__ext || {}), days, holidays: hol });
 }
 
+// 總部、央廚自填「有紅字就擋存檔」（同 server schedule-hq.js guardSave，2026-12-21；rules.js SAVE_BLOCK_FROM 起的期別）：回擋下的說明（沒擋回 null）
+function blockMsg(periodFirst, rs, emps, clearOnly) {
+  if (clearOnly || !saveBlockOn(periodFirst)) return null;
+  const bl = saveBlocks(rs, emps);
+  return bl.length ? `還有 ${bl.length} 個地方不合規定，不能存檔：` + bl.slice(0, 3).map((x) => x.msg).join('；') + (bl.length > 3 ? '…' : '') + '。請先改好再存' : null;
+}
+
 // 總監上總部班表・做法甲（同 server/sched-dir.js、schedule-hq.js overlay，2026-12-02）：示範資料 st.dirs＝名單快照 [{emp_no, name, clock_emp, spans:[[起,迄|null]], ver}]、
 //  st.dirCells＝{平台工號:{日期:格}}（沒有打卡帳號的總監被代改的格）。系統格不存進 st.days，selfLoad 時即時算（sys:1）；示範模式沒有名單同步，e2e 直接放 st.dirs
 const dirActive = (r) => !!(r.spans && r.spans.length && r.spans[r.spans.length - 1][1] == null);
@@ -255,7 +262,8 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
     if (st.mode !== 'fixed') return fail('BAD_INPUT', '這家店不是央廚固定排班');
     const edit = () => (pa.scheduleAdmin ? null : fail('FORBIDDEN', '只有廠長（本店店長同等職）、人資主管或管理員可以改央廚班表'));
     autoGen(st, hol, today);      // 每期補產（同伺服器 tick）
-    const fixedResults = () => checkSelfMonth({ month, dates: span, staff: st.staff, shifts: st.shifts, days: Object.fromEntries(st.staff.map((s) => [s.emp_id, st.days[s.emp_id] || {}])), holidays: hol, soft: true });
+    const fixedOn = saveBlockOn(span[0]);      // T03 起不再 soft（同 server fixedCheck）：還沒填完等代碼仍黃字，其餘紅字
+    const fixedResults = () => { const rs = checkSelfMonth(Object.assign({ month, dates: span, staff: st.staff, shifts: st.shifts, days: Object.fromEntries(st.staff.map((s) => [s.emp_id, st.days[s.emp_id] || {}])), holidays: hol }, fixedOn ? {} : { soft: true })); return fixedOn ? softExempt(rs) : rs; };
     if (action === 'fixedLoad') {
       const dates = span;
       const cells = {};
@@ -281,6 +289,7 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
         if (!nKept) return ok(Object.assign({ version: st.fixedVersion }, bulk));
       }
       let n = 0; const touched = [];
+      const snapDays = Object.fromEntries(Object.keys(cellsIn).map((emp) => [emp, JSON.stringify(st.days[emp] || {})]));      // 擋存檔時還原
       for (const emp of Object.keys(cellsIn)) {
         if (!st.staff.some((s) => s.emp_id === emp)) return fail('BAD_INPUT', '找不到這位同仁');
         for (const d of Object.keys(cellsIn[emp] || {})) {
@@ -296,9 +305,11 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
         }
       }
       if (!n) return fail('BAD_INPUT', '沒有要存的格子');
+      const rs = fixedResults(), blk = blockMsg(span[0], rs, Object.keys(cellsIn), Object.values(cellsIn).every((row) => Object.values(row || {}).every((c) => c && c.t === '')));
+      if (blk) { for (const emp of Object.keys(snapDays)) st.days[emp] = JSON.parse(snapDays[emp]); return fail('BAD_INPUT', blk); }
       st.fixedVersion++;
       publishDates(st, touched);
-      return ok(Object.assign({ version: st.fixedVersion, results: fixedResults() }, bulk || {}));
+      return ok(Object.assign({ version: st.fixedVersion, results: rs }, bulk || {}));
     }
     if (action === 'fixedStation') {
       if (Number(b.version) !== st.fixedVersion) return fail('CONFLICT', '別人剛改過央廚班表，請重新整理後再改');
@@ -538,11 +549,14 @@ export function hqAction(action, me, b, db, hol, pa, seedStores) {
       items.push([d, r.cell]);
     }
     if (!items.length) return fail('BAD_INPUT', '沒有要存的格子');
+    const snapE = JSON.stringify(st.days[e] || {});      // 擋存檔時還原
     prefill(e);
     for (const [d, c] of items) { if (!c) delete st.days[e][d]; else putDay(st, e, d, c, 'self'); }
+    const rs = results(st, [e], month, hol), blk = blockMsg(spanD(month)[0], rs, [e], items.every(([, c]) => !c));
+    if (blk) { st.days[e] = JSON.parse(snapE); return fail('BAD_INPUT', blk); }
     const n = putMonth(st, e, month, { status: 'approved' });
     publish(st, month);      // 真伺服器是 1 分鐘合併重送；示範模式立刻送
-    return ok(Object.assign({ version: n.version, results: results(st, [e], month, hol) }, bulk || {}));
+    return ok(Object.assign({ version: n.version, results: rs }, bulk || {}));
   }
   if (action === 'selfSubmit' || action === 'selfWithdraw' || action === 'selfApprove' || action === 'selfReject') return fail('BAD_INPUT', '總部班表存檔就生效，不用送出或核准，請重新整理');
   return fail('NOT_FOUND', '找不到這個功能');

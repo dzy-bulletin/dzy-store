@@ -11,6 +11,7 @@ import { getSession } from '../../js/auth.js';
 import { termAt } from './rules.js';
 import { leaveOf } from './calc.js';
 import { shiftCode } from './hours.js';
+import { termFromWarn, termLateInfo, termMd } from './termguard.js';
 
 export function renderStaff(ctx) {
   const el = ctx.el, D = S.data;
@@ -45,7 +46,8 @@ export function renderStaff(ctx) {
     const t = effOf(st);
     const al = (t.allowed_shifts || []).length, alh = (t.allowed_shifts_hol || []).length;
     const hrs0 = hoursOf(t);
-    const tags = `${awayTag(st)}${st.leave_date ? `<span class="tag">${esc(st.leave_date)} 離職</span>` : ''}${!t.kind ? '<span class="tag sc-tw">還沒設身分</span>' : ''}${!st.hire_date && !st.leave_date ? '<span class="tag sc-tw">還沒填報到日期</span>' : ''}${t.kind === 'pt' && t.backup ? '<span class="tag sc-ti">備援</span>' : ''}`;
+    const late = termLateInfo(st, D.terms, D.dates);
+    const tags = `${awayTag(st)}${st.leave_date ? `<span class="tag">${esc(st.leave_date)} 離職</span>` : ''}${!t.kind ? `<span class="tag sc-tw">${late ? esc(late.tag) : '還沒設身分'}</span>` : ''}${!st.hire_date && !st.leave_date ? '<span class="tag sc-tw">還沒填報到日期</span>' : ''}${t.kind === 'pt' && t.backup ? '<span class="tag sc-ti">備援</span>' : ''}`;
     return `<div class="sc-srow${isLeft(st) ? ' gone' : ''}" role="button" tabindex="0" data-emp="${esc(st.emp_id)}" aria-expanded="false">
       <div class="c-nm"><b class="sc-sname">${esc(st.name)}</b><small>${esc(st.emp_id)}${st.hire_date ? '・報到 ' + esc(slash(st.hire_date)) : ''}</small></div>
       <div class="c-kd">${esc(kindOf(t))}</div>
@@ -64,6 +66,7 @@ export function renderStaff(ctx) {
   };
   const editHtml = (st) => {
     const eff = effOf(st);
+    const late = termLateInfo(st, D.terms, D.dates);       // 最早那筆身分開始日晚於報到日：紅字講清楚怎麼修
     // 同一人可以有好幾筆身分設定（依日期生效）：按鈕選哪一筆就編哪一筆；預設是這期生效的那筆（2026-10-28 Eason）
     const list = D.terms[st.emp_id] || [];
     let sel = (S.termSel || {})[st.emp_id] || eff.from_date || '';
@@ -78,7 +81,7 @@ export function renderStaff(ctx) {
     const showDel = list.length > 1 && !isNew && sel !== list[0].from_date;
     const stOpts = stations.filter((x) => x.active || x.id === st.default_station).map((x) => `<option value="${esc(x.id)}" ${x.id === st.default_station ? 'selected' : ''}>${esc(x.name)}${x.active ? '' : '（已停用）'}</option>`).join('');
     return `<div class="sc-staff" data-emp="${esc(st.emp_id)}" data-sel="${esc(sel)}">
-      <div class="sc-ph"><h3>${esc(st.name)}</h3><span class="hint">${esc(st.emp_id)}</span>${awayTag(st)}${st.leave_date ? `<span class="tag">${esc(st.leave_date)} 離職</span>` : ''}${!eff.kind ? '<span class="tag bad">還沒設正職或計時</span>' : ''}${!st.hire_date && !st.leave_date ? '<span class="tag bad">還沒填報到日期</span>' : ''}${eff.kind === 'pt' && eff.backup ? '<span class="tag sc-ti">備援</span>' : ''}<span class="sc-x" role="button" tabindex="0" aria-label="關閉">✕</span></div>
+      <div class="sc-ph"><h3>${esc(st.name)}</h3><span class="hint">${esc(st.emp_id)}</span>${awayTag(st)}${st.leave_date ? `<span class="tag">${esc(st.leave_date)} 離職</span>` : ''}${!eff.kind ? `<span class="tag bad">${late ? esc(late.tag) : '還沒設正職或計時'}</span>` : ''}${!st.hire_date && !st.leave_date ? '<span class="tag bad">還沒填報到日期</span>' : ''}${eff.kind === 'pt' && eff.backup ? '<span class="tag sc-ti">備援</span>' : ''}<span class="sc-x" role="button" tabindex="0" aria-label="關閉">✕</span></div>
       <div class="sc-pb">
         <section class="sc-sec"><h4>基本資料</h4><div class="sc-f2">
           <label class="sc-fl"><span>報到日期</span><input type="date" class="f-hire" value="${esc(st.hire_date || '')}"></label>
@@ -86,6 +89,7 @@ export function renderStaff(ctx) {
           <label class="sc-fl"><span>生日</span><input type="date" class="f-bday" value="${esc(st.birthday || '')}"></label>
           <label class="sc-fl"><span>手機</span><input type="tel" class="f-phone" value="${esc(st.phone || '')}" maxlength="20"></label></div></section>
         <section class="sc-sec"><h4>身分（依日期生效）</h4>
+          ${late ? `<p class="err sc-late" role="alert">${esc(late.text)}</p>` : ''}
           ${hist}
           <div class="sc-f2">
             <label class="sc-fl"><span>身分</span><select class="f-kind"><option value="">請選擇</option><option value="ft" ${t.kind === 'ft' ? 'selected' : ''}>正職（四週變形）</option><option value="pt" ${t.kind === 'pt' ? 'selected' : ''}>計時（每週一例一休）</option></select></label>
@@ -237,6 +241,12 @@ export function renderStaff(ctx) {
       try {
         const newTerm = list.length > 0 && sel === '__new';
         if (newTerm && !f('.f-from').value) { say(f('.f-msg'), '新增一筆身分設定：請填「身分從哪天開始」', true); f('.f-from').focus(); return; }
+        // 防呆（2026-12-21）：這筆會是最早那筆身分、開始日又晚於報到日 → 報到日到開始日前一天沒有身分；先講清楚再存。
+        // 既有最早那筆重存（開始日唯讀）只在這次改了報到日才提醒，不然每次存都跳；沒選身分（kind 空）不存身分，不提醒
+        if (f('.f-kind').value && (list.length === 0 || newTerm || f('.f-hire').value !== (st.hire_date || ''))) {
+          const w = termFromWarn({ hire: f('.f-hire').value || null, from: list.length > 0 && !newTerm ? sel : (f('.f-from').value || null), terms: list, editing: list.length > 0 && !newTerm ? sel : null });
+          if (w && !(await confirmBox(w.text, `確定從 ${termMd(w.from)} 開始`))) { f('.f-from').focus(); return; }
+        }
         const savedR = await call('saveStaff', { staff: { emp_id: emp, hire_date: f('.f-hire').value || null, leave_date: f('.f-leave').value || null, birthday: f('.f-bday').value || null, phone: f('.f-phone').value || null, ...(f('.f-dst') ? { default_station: f('.f-dst').value || null } : {}),
           prio: f('.f-prio').value === '' ? null : Number(f('.f-prio').value), pref_shift: f('.f-pref').value || null } });
         const kind = f('.f-kind').value;

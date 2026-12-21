@@ -2,6 +2,7 @@
 // 班別、同仁身分是必要（沒設好擋自動排班），每天每班人數是建議（黃字），工作站／指定／營業額選填。
 // D＝load 回傳；純函式，畫面（board.js）與測試共用。
 import { termAt, employed, isRedDay } from './rules.js';
+import { termLateInfo } from './termguard.js';
 
 const NAME_MAX = 5;
 // ids：只算這些班別／站別（停用的不算）
@@ -15,7 +16,8 @@ export function setupChecklist(D) {
 
   const inPeriod = (D.staff || []).filter((st) => !st.ext && dates.some((d) => employed(st, d)));      // 總部支援的人（ext）不用設身分
   const missing = inPeriod.filter((st) => dates.some((d) => employed(st, d) && !termAt(D.terms || {}, st.emp_id, d)));
-  const names = missing.slice(0, NAME_MAX).map((st) => st.name).join('、') + (missing.length > NAME_MAX ? ` 等 ${missing.length} 人` : '');
+  // 身分是有設、但開始日晚於報到日才缺的人，名字後面補一句（2026-12-21：店長以為存檔失敗）；完全沒設的照舊
+  const names = missing.slice(0, NAME_MAX).map((st) => { const late = termLateInfo(st, D.terms || {}, dates); return late ? `${st.name}（${late.short}）` : st.name; }).join('、') + (missing.length > NAME_MAX ? ` 等 ${missing.length} 人` : '');
   items.push({ key: 'terms', label: '同仁身分', level: 'must', ok: inPeriod.length > 0 && !missing.length,
     text: !inPeriod.length ? '同仁身分：這一期還沒有在職的同仁，請先到「同仁」確認名單'
       : missing.length ? `同仁身分：${missing.length} 人還沒設正職或計時：${names}` : `同仁身分：${inPeriod.length} 人都設好`, tab: 'staff' });

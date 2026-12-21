@@ -10,6 +10,7 @@ import { moduleResetKey } from '../../js/auth.js';
 import { createPeriodCache, cacheGet, cachePut, cacheClear, prefetch } from './pcache.js';
 import { onPick, saveNotice, markFails } from './autosave.js';
 import { startTiming } from './timing.js';
+import { saveBlockOn } from './rules.js';
 
 export const F = { key: null, period: null, data: null, loading: null, sel: null, msg: '', err: '' };
 // 設定頁（班別、站別）改了東西後，央廚班表／固定班別的快取要作廢，下次進去重讀（不然新站別、新班別要換期才看得到）
@@ -126,7 +127,7 @@ function drawFixed(ctx) {
   const tog = stList.length ? stToggleHtml('fxStToggle') : '';
   const acts = (D.canEdit ? `<div class="row sc-acts mt"><button type="button" class="btn" id="fxGen">重新產生這一期（明天起；手改的不會被蓋掉）</button><button type="button" class="btn ghost" id="fxClear">清空這一期（明天起）</button>${tog}</div><p class="hint fx-genhint" id="fxGenHint">清空的格子按「重新產生」會補回固定班別；要那天不上班，請改成「休」或請假。「清空這一期」會把這一期明天起所有人的格子清成空白（請假、手改的也清），之後再按「重新產生」重排。</p>`
     : `<p class="hint mt">你只能查看央廚班表，修改請找廠長。</p>${tog ? `<div class="row sc-acts mt">${tog}</div>` : ''}`);
-  el.innerHTML = head(D, `央廚 ${D.staff.length} 位同仁`, `<p class="hint mt fx-hint">平日＝固定班別、週六休息日、週日例假、國定假日／補假＝國定假日假。每期開始前 10 天自動排好下一期。廠長改格子立即生效，系統約 1 分鐘內合併送到 LINE。有「・」的是手改過的格子。</p>${acts}`)
+  el.innerHTML = head(D, `央廚 ${D.staff.length} 位同仁`, `<p class="hint mt fx-hint">平日＝固定班別、週六休息日、週日例假、國定假日／補假＝國定假日假。每期開始前 10 天自動排好下一期。廠長改格子立即生效，系統約 1 分鐘內合併送到 LINE。有「・」的是手改過的格子。${saveBlockOn(periodDates(F.period)[0]) ? '<b>這一期起，改了格子後那位同仁還有紅字（還沒填完的天數不算）就不能存檔，請先改到合規定再存。</b>' : ''}</p>${acts}`)
     + resultsHtml(D.results)
     + `<div class="card sc-gridcard"><div class="scroll"><table class="sc-grid fx-grid"><thead><tr><th class="sc-name">同仁</th>${th}</tr></thead><tbody>${rows}${stRows}</tbody></table></div></div>`;
   if (F.sel && D.canEdit) {

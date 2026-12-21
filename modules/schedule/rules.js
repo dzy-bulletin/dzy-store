@@ -34,6 +34,18 @@ export const ptHolMove = (periodStart) => !!periodStart && periodStart >= PT_HOL
  *  多出來的休假要改成「休」（休息日）——例假與休息日出勤的加班費算法不同。正職是四週變形、一週可以兩天例假，不受影響；T02 以前的期別不追溯。 */
 export const PT_ONE_REST_FROM = '2026-12-27';
 export const ptOneRest = (periodStart) => !!periodStart && periodStart >= PT_ONE_REST_FROM;
+/** 總部、央廚自填「有紅字就擋存檔」（主管 2026-12-21「改成擋送出」）：期別第 1 天 ≥ 這天才擋，以前的期照舊存（違反規定照存、只在畫面紅字／黃字提醒）。
+ *  只看「這次存檔有改到的同仁」存完之後的結果；沒改到的人身上既有的紅字不影響別人存檔。
+ *  SAVE_BLOCK_EXEMPT＝存檔時不拿來擋的代碼：V1（還有天數沒排／沒選，一格一格填的過程一定有）；C5（國定假日表過期，整家店的事、不是這位同仁能改）；
+ *  C6（不在職卻有舊格子，存檔時連清空都不行，本人改不掉）；S1／S2（身分設定，總部自填沒有、央廚不走這條）。
+ *  休假天數不足（F1／F2）、一週兩例（P10）等本來就只在「整期都排滿」才出，不用另外排除。央廚畫面這幾個代碼照舊顯示黃字（見 softExempt），其餘擋存檔的項目顯示紅字。 */
+export const SAVE_BLOCK_FROM = '2026-12-27';
+export const saveBlockOn = (periodStart) => !!periodStart && periodStart >= SAVE_BLOCK_FROM;
+export const SAVE_BLOCK_EXEMPT = ['V1', 'C5', 'C6', 'S1', 'S2'];
+/** 擋存檔的紅字：results 裡 level＝block、不在 EXEMPT、而且是 empIds（這次有改到的同仁）的那幾條 */
+export const saveBlocks = (results, empIds) => (results || []).filter((r) => r.level === 'block' && !SAVE_BLOCK_EXEMPT.includes(r.code) && r.emp_id && empIds.includes(r.emp_id));
+/** 央廚畫面（期別第 1 天 ≥ SAVE_BLOCK_FROM、不用 soft 檢查）：不擋存檔的代碼維持黃字，其餘 block 保留紅字。原地修改並回傳 results */
+export const softExempt = (results) => { for (const r of results) if (r.level === 'block' && SAVE_BLOCK_EXEMPT.includes(r.code)) r.level = 'warn'; return results; };
 /** P10 的一條訊息（門市 checkPeriod、總部 checkSelfPeriod、央廚 checkSelfMonth 共用同一句）：wk＝一週 7 天、mine＝這個人的格子；一週超過 1 天例假就掛在第 2 個 R */
 function ptOneRestAdd(add, e, who, mine, wk) {
   const rd = wk.filter(d => mine[d] && mine[d].day_type === 'R');
