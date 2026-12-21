@@ -269,10 +269,10 @@ export function buildPlan(D, parsed, picks) {
   const staff = (D.staff || []).filter((st) => !st.ext && dates.some((d) => employed(st, d)));
   const byNorm = {};
   for (const st of staff) (byNorm[norm(st.name)] = byNorm[norm(st.name)] || []).push(st);
-  // 名字比對：完全相同 → 唯一；不然看 Excel 那格有沒有「含」某位同仁的名字（「E11 林秀縈」「林秀縈(正職)」）；兩個以上算對不上。
+  // 名字比對：完全相同 → 唯一；不然看 Excel 那格有沒有「含」某位同仁的名字（「E11 沈小明」「沈小明(正職)」）；兩個以上算對不上。
   // 「含」要是獨立的一段：名字前後緊貼著同一類的字（中文貼中文、數字貼數字、英文貼英文）就不算——
   // 名冊有「王明」、Excel 寫「王明華」是另一個人，原本會直接當成王明寫進去（2026-11-10 挑錯 #10）
-  // 班表上有兩位同名同仁（Eason 2026-11-13 紅燈 s2 選 A）：Excel 要寫「工號＋姓名」（E11 林秀縈）才對得到；只寫名字回 AMB（不匯入、說明原因）
+  // 班表上有兩位同名同仁（Eason 2026-11-13 紅燈 s2 選 A）：Excel 要寫「工號＋姓名」（E11 沈小明）才對得到；只寫名字回 AMB（不匯入、說明原因）
   const AMB = { amb: true };
   const autoEmp = (name) => {
     const t = norm(name);

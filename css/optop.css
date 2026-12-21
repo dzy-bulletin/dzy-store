@@ -1,0 +1,102 @@
+/* 營運工具改版（2026-12-19）：嵌在管理系統時，所有分頁共用的「頁頂一行」＋首頁「待辦與異常」的新排法。
+   只在 body.embed:not(.embed-only) 生效：獨立網址、考勤管理、排班管理（?only=）完全不受影響。字級一律 calc(Npx * var(--fz))。
+   結構：js/optop.js（頁頂）、js/home-view.js（首頁）。範本是開收班巡檢頂部（css/checklist.css .ck-top／.ck-seg），分段按鈕的長相跟它一致。
+   class 前綴：op-（頁頂）、oph-（首頁），已 grep 確認沒有撞到既有 class。 */
+
+/* ---- 營運工具改版統一色票（2026-12-19）：全部取自原型 proto.html 的 CSS（:root 與 .btn.pri／.seg／.card／.st 等）。頁頂、首頁、庫存盤點、收支登記都只讀這組變數，不再各自寫色碼。
+   主色 --op-primary（主按鈕、手機選中的分類鈕）＝原型 .btn.pri #0071e3；--op-link（連結、加減號、選中的分類文字）＝原型 --blue #0066cc；
+   語意色：支出金額／偏低／錯誤紅＝原型 --red #c0392b、可入帳綠＝--grn #1f7a35、提醒橘＝--org #8a4f00；中性色與圓角陰影同原型 .card／.seg／.sel。 */
+body.embed:not(.embed-only){
+  --op-primary:#0071e3; --op-primary-hover:#0062c4; --op-link:#0066cc; --op-soft:#e8f0fc;
+  --op-danger:#c0392b; --op-danger-soft:#fdecea; --op-ok:#1f7a35; --op-ok-soft:#e6f4ea; --op-warn:#8a4f00; --op-warn-soft:#fff1dc;
+  --op-ink:#1d1d1f; --op-muted:#6e6e73; --op-field:#d5d5db; --op-hair:#f0f0f3; --op-head:var(--op-head); --op-chip:#f3f3f6; --op-seg:#e8e8ed; --op-zero:#c7c7cc; --op-chev:#b0b0b6; --op-dot-warn:#ff9f0a;
+  --op-card-r:14px; --op-card-sh:0 1px 2px rgba(0,0,0,.05); --op-ctl-r:10px;
+}
+/* 三頁的卡片一致（收支右欄的「本月摘要＋最近記的」是上下接在一起的兩張卡，圓角在 css/cashbook.css 設）：白底、14px 圓角、極淡陰影、沒有框線（原型 .card）。.btn 以外的主按鈕也用 --op-primary */
+body.embed:not(.embed-only) :is(.oph-card,.oph-qa,.inv2-sum,.inv2-cats,.inv2-sec,.cbx-form,.cbx-todo){border:0;border-radius:var(--op-card-r);box-shadow:var(--op-card-sh)}
+body.embed:not(.embed-only) :is(.inv2-fin,#cbSubmit){background:var(--op-primary);border-color:var(--op-primary);color:#fff;border-radius:var(--op-ctl-r)}
+body.embed:not(.embed-only) :is(.inv2-fin,#cbSubmit):hover:not(:disabled){background:var(--op-primary-hover)}
+
+/* ---- 拿掉營運系統自己畫的大標題與「姓名・門市 換店」：DOM 留著給讀螢幕的人（#pageTitle、#embedWho），畫面上看不到 ---- */
+body.embed:not(.embed-only) .topbar{position:absolute;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ---- 頁頂一行：左＝門市（多店是下拉）＋首頁的今日提示；右＝子分頁（分段按鈕） ---- */
+body.embed .op-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 14px}
+body.embed .op-top-l{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;min-width:0;max-width:100%}
+body.embed .op-top-r{margin-left:auto;min-width:0;max-width:100%;position:relative}
+body.embed .op-store1{font-size:calc(17px * var(--fz));font-weight:900;overflow-wrap:anywhere;padding:0 2px}
+body.embed .op-store-wrap{display:inline-block;max-width:100%}
+body.embed select.op-store{-webkit-appearance:none;appearance:none;max-width:100%;min-height:44px;padding:0 36px 0 14px;font:inherit;font-weight:700;font-size:calc(15px * var(--fz));color:var(--op-ink);
+  border:1px solid var(--op-field);border-radius:var(--op-ctl-r);cursor:pointer;
+  background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%236e6e73' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 13px center}
+body.embed select.op-store:disabled{opacity:.6;cursor:progress}
+body.embed .op-today{color:var(--op-muted);font-size:calc(14px * var(--fz));white-space:nowrap}
+body.embed .op-today b{color:var(--op-ink);font-weight:800}
+body.embed .op-top .op-err{flex:1 0 100%;margin:0}
+body.embed .op-top .op-err:empty{display:none}
+
+/* 分段按鈕（照 .ck-seg）。class 仍帶 tabs，所以 nav.tabs a[data-tab] 的既有掛勾照舊；這裡把 app.css 的底線分頁樣式全部蓋掉 */
+body.embed:not(.embed-only) nav.tabs.op-seg{position:relative;top:auto;z-index:auto;display:flex;flex-wrap:nowrap;gap:2px;margin:0;padding:3px;overflow:visible;max-width:100%;background:var(--op-seg);border:0;border-radius:var(--op-ctl-r)}
+body.embed:not(.embed-only) nav.tabs.op-seg a,body.embed .op-more{display:flex;align-items:center;justify-content:center;flex:0 0 auto;min-width:44px;min-height:38px;padding:0 14px;border:0;border-radius:10px;background:none;
+  color:var(--op-ink);font:inherit;font-weight:700;font-size:calc(14px * var(--fz));text-decoration:none;white-space:nowrap;text-align:center;cursor:pointer}
+body.embed:not(.embed-only) nav.tabs.op-seg a.on,body.embed .op-more.on{background:#fff;color:var(--op-ink);box-shadow:0 1px 3px rgba(0,0,0,.14)}
+body.embed:not(.embed-only) nav.tabs.op-seg a:hover:not(.on),body.embed .op-more:hover:not(.on){background:rgba(255,255,255,.55)}
+body.embed .op-pop{display:contents}      /* 電腦版：全部分頁排成一排，「更多」不出現 */
+body.embed .op-more{display:none}
+
+/* ---- 手機（≤860px）：門市在上、分段按鈕滿版在下；分頁超過 3 個時只留前 2 個，其餘收進「更多 ⋯」 ---- */
+@media (max-width:860px){
+  body.embed .op-top-r{width:100%;margin-left:0}
+  body.embed:not(.embed-only) nav.tabs.op-seg{width:100%}
+  body.embed:not(.embed-only) nav.tabs.op-seg a,body.embed .op-more{flex:1 1 0;min-height:44px;padding:0 8px}
+  body.embed .op-more{display:flex}
+  body.embed .op-pop{display:none}
+  body.embed nav.op-seg.open .op-pop{display:flex;flex-direction:column;gap:2px;position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:180px;max-width:calc(100vw - 24px);padding:4px;background:#fff;border:1px solid var(--op-field);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.16)}
+  body.embed:not(.embed-only) nav.tabs.op-seg .op-pop a{flex:none;justify-content:flex-start;padding:0 14px}
+  body.embed:not(.embed-only) nav.tabs.op-seg .op-pop a.on{background:var(--op-soft);box-shadow:none}
+  body.embed .op-today{white-space:normal}
+}
+
+/* ---- 首頁：待辦與異常 ---- */
+body.embed .oph-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+@media (min-width:861px){body.embed .oph-grid.has-qa{grid-template-columns:minmax(0,1fr) 300px}}
+body.embed .oph-main{display:grid;gap:12px;min-width:0}
+body.embed .oph-card{padding:4px 18px 6px;margin:0}
+body.embed .oph-gh{display:flex;align-items:center;gap:10px;padding:10px 0 8px;border-bottom:1px solid var(--op-hair)}
+body.embed .oph-ic{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--op-chip);font-size:calc(17px * var(--fz));line-height:1}
+body.embed .oph-gh h2{flex:1;min-width:0;margin:0;font-size:calc(17px * var(--fz));font-weight:800}
+body.embed .oph-tag{flex:none;border-radius:6px;padding:3px 9px;font-size:calc(12.5px * var(--fz));font-weight:700;white-space:nowrap}
+body.embed .oph-tag.lv-error{background:var(--op-danger-soft);color:var(--op-danger)}
+body.embed .oph-tag.lv-warn{background:var(--op-warn-soft);color:var(--op-warn)}
+body.embed .oph-tag.lv-todo{background:var(--op-soft);color:var(--op-link)}
+/* 每件事一行：顏色點＋主句＋灰色小字說明＋›（整行是連結，點了直接到那頁）。蓋掉舊的 .todo-row 左色條卡片樣式 */
+body.embed .oph .todo-row,body.embed .oph .todo-row.lv-error,body.embed .oph .todo-row.lv-warn,body.embed .oph .todo-row.lv-todo,body.embed .oph .todo-row.lv-note{
+  display:flex;align-items:center;justify-content:flex-start;gap:12px;min-height:48px;margin:0;padding:11px 0;border:0;border-top:1px solid var(--op-hair);border-radius:0;background:none;box-shadow:none;
+  color:var(--op-ink);font-weight:400;font-size:calc(15px * var(--fz));text-decoration:none}
+body.embed .oph .todo-body>.todo-row:first-child{border-top:0}
+body.embed .oph a.todo-row:hover{background:var(--op-head);box-shadow:none}
+body.embed .oph .todo-row .dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--op-primary)}
+body.embed .oph .todo-row.lv-error .dot{background:var(--op-danger)}
+body.embed .oph .todo-row.lv-warn .dot{background:var(--op-dot-warn)}
+body.embed .oph .todo-row .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+body.embed .oph .todo-row .m{line-height:1.4;overflow-wrap:anywhere}
+body.embed .oph .todo-row small{color:var(--op-muted);font-size:calc(13px * var(--fz));line-height:1.4;overflow-wrap:anywhere}
+body.embed .oph .todo-row.lv-note{color:var(--op-muted);font-size:calc(13.5px * var(--fz))}
+body.embed .oph .todo-row .go{flex:none;color:var(--op-chev);font-size:calc(20px * var(--fz));line-height:1}
+/* 庫存偏低：下面一排小標籤（品名＋數量），最後一個「…還有 N 項」 */
+body.embed .oph-chips-slot{display:none}
+body.embed .oph-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+body.embed .oph-chips span{border-radius:6px;padding:2px 8px;background:var(--op-chip);color:#3a3a3e;font-size:calc(12.5px * var(--fz))}
+body.embed .oph-chips span b{color:var(--op-danger);font-weight:700}
+body.embed .oph-chips span.more{color:var(--op-muted)}
+/* 沒有待辦的功能：最下面一行灰字 */
+body.embed .oph-clear{margin:0;padding:6px 4px;color:var(--op-muted);font-size:calc(14px * var(--fz))}
+/* 電腦版右欄「常用」：手機不顯示 */
+body.embed .oph-qa{margin:0;padding:0;overflow:hidden}
+body.embed .oph-qa h2{margin:0;padding:14px 16px 6px;color:var(--op-muted);font-size:calc(15px * var(--fz));font-weight:700}
+body.embed .oph-qa a{display:flex;align-items:center;gap:12px;min-height:52px;padding:11px 16px;border-top:1px solid var(--op-hair);color:var(--op-ink);font-weight:700;font-size:calc(15px * var(--fz));text-decoration:none}
+body.embed .oph-qa a:hover{background:var(--op-head)}
+body.embed .oph-qa .m{flex:1;min-width:0}
+body.embed .oph-qa .go{flex:none;color:var(--op-chev);font-size:calc(20px * var(--fz));line-height:1}
+@media (max-width:860px){body.embed .oph-qa{display:none}}
+@media (max-width:480px){body.embed .oph-card{padding:2px 14px 4px}}

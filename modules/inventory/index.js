@@ -22,7 +22,7 @@ function lockBar() {
     + (S.canUnlock ? '<button class="btn ghost sm" type="button" id="invUnlockBtn">🔓 解鎖</button>' : '<span class="inv-lockhint">要修改請店長解鎖。</span>') + '</div>';
 }
 function lockView(el) {
-  el.querySelectorAll('input, select, textarea, button').forEach(x => { if (!x.matches('[data-act="tog"]') && !x.closest('.inv-sync')) x.disabled = true; });   // 收合分類照常可按；貨單價格同步那一區（.inv-sync）照常可按
+  el.querySelectorAll('input, select, textarea, button').forEach(x => { if (!x.matches('[data-act="tog"], .inv2-keep') && !x.closest('.inv-sync')) x.disabled = true; });   // 收合分類照常可按；嵌入版的找品項、分類跳轉、「更多」只是看（.inv2-keep）也照常可按；貨單價格同步那一區（.inv-sync）照常可按
   el.classList.add('inv-locked');
 }
 const VIEWS = { cart: c => renderZone(c, 'cart'), stock: c => renderZone(c, 'stock'), price: renderPrice, print: renderPrint, history: renderHistory, import: renderImport };

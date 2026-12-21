@@ -7,6 +7,7 @@ import { lateMinusBrk } from '../schedule/compare.js';      // 2026-11-26 晚到
 import { corePeriods, leaveOverText } from './core-calc.js';
 import * as KT from './kuangzhi-text.js';
 import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：伺服器沒附 xdocs／redo 時整段不參與      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz，沒有就整段不參與
+import { over8On, over8Of, over8Text } from './over8.js';      // 上班＋請假超過 8 小時擋核定（2026-12-19；mgr_day 該列帶 over8_on:1 才作用）
 
 export const OK_MAX_H = 8;           // 一鍵核定的班表時數上限（Eason 定案）
 export const DIFF_MIN = 30;          // 核定和打卡差達這個分鐘數，伺服器要原因（規則 4）
@@ -28,6 +29,8 @@ export const READ_BATCH_DAYS = 3;    // 自動找日期時，每批最多同時�
 export const isTripName = (n) => { const s = String(n == null ? '' : n).trim(); return s === '差' || s.includes('出差'); };
 export const isTripPlan = (plan) => !!plan && plan.work === true && (plan.trip === true || isTripName(plan.shift_name));
 // 新字（網頁專用，伺服器不讀；曠職原有的句子仍在 kuangzhi-text.js 一字不改）。每一句另有候選版本，見 PR 說明的候選表
+// 離職同仁（只能看／可核到完，proxyAllowed＝false）的句 4：拿掉「補不了的請主管幫同仁開單；」（伺服器擋代開、鈕也拿掉了，不再引導主管去開單）。其餘一字不改；在職同仁照 KT.TEXT.late
+export const LEFT_LATE_TEXT = '超過 4 天，同仁自己補不了加班、忘打卡單；請假、出差只有這個月的日子還能自己補。確定沒來可以認定曠職。';
 export const TRIP_TEXT = {
   noteSelf: '這天班表排出差。請同仁到 LINE 開出差單；有進辦公室上班的話，請同仁補忘打卡單',                                                          // 取代「請該同仁到 LINE 補忘打卡單」
   noteOld: '這天班表排出差。超過 ' + PROXY_AFTER_DAYS + ' 天：主管可以幫同仁開出差單（當月的同仁也能自己到 LINE 補，已認定曠職的除外）；有進辦公室上班的話，改開忘打卡單',               // 取代「超過 N 天，同仁自己補不了單，可以由主管幫同仁開單」
@@ -39,6 +42,17 @@ export const TRIP_TEXT = {
   kzSelf: '班表排的是出差，同仁這天沒有打卡也沒有出差單。請同仁到 LINE 開出差單；確定同仁沒去出差、也沒來上班，才認定曠職。',                    // 取代 KT.TEXT.selfNote
   kzLate: '班表排的是出差，超過 ' + PROXY_AFTER_DAYS + ' 天：主管可以先幫同仁開出差單（當月的同仁也能自己到 LINE 補，已認定曠職的就補不了）；確定同仁沒去出差、也沒來上班，才認定曠職。',        // 取代 KT.TEXT.late
   skipKz: '先跳過，等同仁開出差單',                                                                                                            // 疑似曠職卡新增的「先跳過」（讓「認定曠職」不是第一個鈕）
+};
+
+// 離職同仁（proxyAllowed＝false）的出差班說明：只拿掉「引導主管幫同仁開單／代開」的那個分句，其餘一字不改；在職同仁照 TRIP_TEXT。
+//   noteSelf、kzSelf 本來就沒有引導代開，不需要離職版。btnProxy 是按鈕字（離職列的代開鈕已被 px() 拿掉），不在這裡。
+export const LEFT_TRIP_TEXT = {
+  noteOld: '這天班表排出差。超過 ' + PROXY_AFTER_DAYS + ' 天：當月的同仁也能自己到 LINE 補，已認定曠職的除外',
+  notePersonOld: '這天班表排出差。超過 ' + PROXY_AFTER_DAYS + ' 天：當月的同仁也能自己到 LINE 補',
+  noteNoLine: '這天班表排出差。同仁沒綁 LINE，自己補不了單',
+  notePersonNoLine: '這天班表排出差。同仁沒綁 LINE，自己補不了單',                         // 原句整句都在講「幫同仁開單要用個人帳號」＝拿掉後只剩「沒綁 LINE、補不了單」，同 noteNoLine
+  noteNoProxy: '這天班表排出差。請同仁到 LINE 開出差單',
+  kzLate: '班表排的是出差，超過 ' + PROXY_AFTER_DAYS + ' 天：當月的同仁也能自己到 LINE 補，已認定曠職的就補不了；確定同仁沒去出差、也沒來上班，才認定曠職。',
 };
 
 // 真的重疊才算；「會算成跨夜到隔天」只是提醒，同完整頁 approve.js 的判斷（2026-11-10 Fable 審查）
@@ -149,7 +163,7 @@ export function splitBreak(plan, br) {
 export const hoursOf = (periods) => C.round2(C.sumPeriods(periods || []).total);
 const periodsOfPrefill = (pv) => (pv.initial || []).filter((p) => p && p.start && p.end).map((p) => ({ start: p.start, end: p.end }));
 
-/** 班表本身超過 8 小時（例：8.5 小時）：超過的部分準時下班也要有加班單（加班時數＝核定時數－8；2026-11-20 張羽成案）。
+/** 班表本身超過 8 小時（例：8.5 小時）：超過的部分準時下班也要有加班單（加班時數＝核定時數－8；2026-11-20 吳小明案）。
  *  回一句白話說明；班表 8 小時以內、休息日／例假出勤（整天本來就算加班，另有說明）、沒有班表回 ''。一頁核定那張「班表超過 8 小時」的卡與完整核定頁的班別旁共用 */
 export function planOtText(emp, brk) {
   const plan = emp && emp.plan;
@@ -442,7 +456,7 @@ function classifyRaw(inp) {
     hasPend: pendSplit(reqs).mine.length > 0 };      // 有這位主管審得了的待審單（2026-11-18 第 7 題）：不送檢查、不進一鍵核定（classify 結尾標 pendNote，標籤照原本）
   const pv = C.planPrefill(emp, emp.plan, brk);
   base.planText = pv.mode === 'plan' ? pv.text.replace(/^班表 /, '') : (pv.text || '沒有班表');      // 已核定的人也要寫班表（2026-11-16：原本在已核定分支之後才算，已核定卡片時間軸有班表、文字卻寫「沒有班表」）
-  // 休息日／例假出勤要在班表文字標出來（2026-11-15 Eason）；放在已核定分支之前，已核定的人也要標（2026-11-17 Eason：吳佳宜 11/1 已核定卡片看不出是休息日加班）
+  // 休息日／例假出勤要在班表文字標出來（2026-11-15 Eason）；放在已核定分支之前，已核定的人也要標（2026-11-17 Eason：孫小明 11/1 已核定卡片看不出是休息日加班）
   if (pv.mode === 'plan' && emp.plan && (emp.plan.day_type === 'H' || emp.plan.day_type === 'R')) base.planText += '（' + (emp.plan.day_type === 'R' ? '例假出勤' : '休息日加班') + '：整天算加班，要有加班單）';
   if (emp.approved) {
     base.doneBefore = true;      // 已核定（2026-11-23）：就算被列回異常區，也不送出前檢查（checkTargets／precheckItem 看這個旗標）
@@ -473,7 +487,7 @@ function classifyRaw(inp) {
       // noCheck：不送送出前檢查（precheckItem 回 null）——檢查會過時會被移到「核定通過」一鍵核定，主管就不是二選一（手動修改／作廢加班單）了。#372 合併後由 doneBefore 涵蓋
       return Object.assign(base, { status: 'abnormal', tag: '已核定，加班單比核定多', note, noCheck: true, actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
     }
-    // 2026-11-16 Eason：標「有待審單」；pendReq＝送出前檢查不能把他改成「核定通過」（余忠哲 11/1：先核定 8 小時、隔天才送加班單，卡片卻寫核定通過）
+    // 2026-11-16 Eason：標「有待審單」；pendReq＝送出前檢查不能把他改成「核定通過」（趙小明 11/1：先核定 8 小時、隔天才送加班單，卡片卻寫核定通過）
     if (canHours && reqs.some((r) => r.pending)) return Object.assign(base, { status: 'abnormal', tag: '有待審單', pendReq: true, note: PEND_AFTER_NOTE, actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
     return Object.assign(base, { status: 'done', hours: (() => { try { return Number(emp.approved.approved_hours); } catch (e) { return NaN; } })() });      // 核定時數是怪物件時不拋例外（照原本 Number 的結果，讀不出來＝NaN）
   }
@@ -536,7 +550,7 @@ function classifyRaw(inp) {
     let periods = null, leaves = [], tag = '';
 
     if (r.kind === 'leave' || r.kind === 'trip') {
-      // 班表休假日＋沒打卡＋一張整天假單（有時數）：照假單核定，可一鍵（2026-11-14 Eason：許芷瑄排休那天請喪假 8 小時；班表沒有喪假可排，只能排休）
+      // 班表休假日＋沒打卡＋一張整天假單（有時數）：照假單核定，可一鍵（2026-11-14 Eason：呂小明排休那天請喪假 8 小時；班表沒有喪假可排，只能排休）
       const offLeave = pv.mode === 'off' && !emp.plan.away && r.kind === 'leave' && !r.start && Number(r.hours) > 0;
       if (pv.mode !== 'plan' && !offLeave) return full('排休或沒班表又有' + (r.kind === 'trip' ? '出差單' : '假單'), '這天不是上班日，要自己核對');
       if (r.kind === 'trip' && !(Number(r.hours) > 0)) return full('出差單沒有時數', '整天出差要填時數，請按「手動修改」處理');
@@ -626,11 +640,11 @@ function classifyRaw(inp) {
       const kzLater = Object.assign({}, kzAct, { primary: false });
       if (k.self === true) return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: TRIP_TEXT.kzSelf, kz: k,
         actions: px(((emp.no_line || inp.director === true) && date <= today ? [tripAct] : []).concat([skip(TRIP_TEXT.skipKz), kzLater])) });      // 總監層級（2026-12-01）也給
-      return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: TRIP_TEXT.kzLate, kz: k, actions: px([tripAct, skip(TRIP_TEXT.skipKz), kzLater]) });
+      return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: proxyAllowed(emp) ? TRIP_TEXT.kzLate : LEFT_TRIP_TEXT.kzLate, kz: k, actions: px([tripAct, skip(TRIP_TEXT.skipKz), kzLater]) });
     }
     if (k.self === true) return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.selfNote(), kz: k,
       actions: px(((emp.no_line || inp.director === true) && date <= today ? [proxyAct] : []).concat([kzAct])) });      // 總監層級（2026-12-01）也給
-    return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: KT.TEXT.late, kz: k, actions: px([proxyAct, kzAct]) });
+    return Object.assign(base, { status: 'blocked', tag: KT.TEXT.tagSuspect, note: proxyAllowed(emp) ? KT.TEXT.late : LEFT_LATE_TEXT, kz: k, actions: px([proxyAct, kzAct]) });
   }
   if (date === today && !complete) return Object.assign(base, { status: 'blocked', tag: '今天還沒下班', note: '打完下班卡再核定', actions: [skip('先跳過，下班後再核')] });      // 主管自己選到今天：還沒打完卡不算缺卡
   const old = !(today <= '2026-11-28' && date >= '2026-11-01') && date < C.addDaysStr(today, -PROXY_AFTER_DAYS);
@@ -649,9 +663,9 @@ function classifyRaw(inp) {
     const dirP = inp.director === true && date <= today;      // 總監層級（2026-12-01）：今天和以前的日子都能幫同仁開單，不受 4 天限制；不是總監＝false，下面跟以前一樣
     const canProxy = old || noLine || dirP;
     const trip = !segs.length && pv.mode === 'plan' && isTripPlan(emp.plan);      // 出差班、整天沒打卡、沒有任何單（2026-11-30）：引導開出差單；只換說明字與代開鈕，能不能代開（4 天、沒綁 LINE、個人帳號）的判斷一字不動
-    const TT = TRIP_TEXT;
+    const TT = proxyAllowed(emp) ? TRIP_TEXT : Object.assign({}, TRIP_TEXT, LEFT_TRIP_TEXT);      // 離職同仁：拿掉引導代開的分句（2026-12-19）
     Object.assign(base, { status: 'blocked', tag, note: trip ? (old ? TT.noteOld : noLine ? TT.noteNoLine : TT.noteSelf) : old ? '超過 ' + PROXY_AFTER_DAYS + ' 天：加班、忘打卡同仁自己補不了；請假、出差只有這個月的日子還能自己補。也可以由主管幫同仁開單' : noLine ? '同仁沒綁 LINE，自己補不了單，可以由主管幫同仁開單' : '請同仁到 LINE 補忘打卡單' });
-    if (dirP && !old && !noLine) base.note = trip ? DIR_TEXT.trip : DIR_TEXT.miss;      // 總監層級在 4 天內（2026-12-01）
+    if (dirP && !old && !noLine && proxyAllowed(emp)) base.note = trip ? DIR_TEXT.trip : DIR_TEXT.miss;      // 總監層級在 4 天內（2026-12-01）
     if (approveOnly(emp)) {      // 離職同仁可核到完（2026-11-23）：同仁補不了單、主管也不能代開 → 只能手動修改照實際時間核定（第 3 題定稿）
       base.note = '這位同仁已離職，補不了單，請按「手動修改」照實際上班時間核定';
       base.actions = [fullAct, skip('先跳過')];
@@ -803,7 +817,7 @@ export function precheckItem(p, emp, core) {
   if (core && !core.periods.length) core = null;      // 上班時段全被假單蓋掉（2026-11-18）：當成算不出時段，照原本
   const a0 = Array.isArray(p.actions) && p.actions[0] && p.actions[0].id !== 'full' ? p.actions[0] : null;
   const base = (a0 && a0.payload) || p.payload || p.ft8Check;      // ft8Check：這家不滿 8、改之前不擋的卡照舊送原本按鈕的內容（2026-11-25，見 classify）
-  // 算不出時段（沒班又沒打卡，例：排休那天只有假單）也沒有原本要送的內容：不送檢查，照原本分類（2026-11-14 許芷瑄排休喪假被顯示成 bad_periods）
+  // 算不出時段（沒班又沒打卡，例：排休那天只有假單）也沒有原本要送的內容：不送檢查，照原本分類（2026-11-14 呂小明排休喪假被顯示成 bad_periods）
   if (!core && !(base && ((base.periods || []).length || (base.leaves || []).length))) return null;
   const it = Object.assign({ emp_id: emp.emp_id }, base || {}, core ? { periods: core.periods } : {});
   if (p.leaveCheck) Object.assign(it, { leaves: p.leaveCheck.map((x) => ({ type: x.type, hours: x.hours })), late_min: '' });
@@ -834,6 +848,7 @@ export function leaveNeedText(probs) {
   return parts.length ? parts.join('；') + '，請按「手動修改」' : '';
 }
 
+export const OVER8_TAG = '上班＋請假超過 8 小時';
 /** 全域防呆：任何按鈕要送的時段不合理、或時數不在 0～12 小時 → 只剩「到完整頁核對」，不出現一鍵或照打卡／照班表 */
 export function classify(inp) {
   const res = classifyRaw(inp);
@@ -870,6 +885,17 @@ export function classify(inp) {
       const pendNote = res.hasPend && !res.pendReq ? { pendNote: '有待審單：先審單再核定' } : {};
       return Object.assign(res, { over: false, status: 'abnormal', tag: C.FT8_WAIT_TAG, note: C.ft8WaitNote(g.sum, 'wait'), ft8Wait: g.sum, ft8Base: { hours: C.round2(g.work + g.trip), payload: x }, ft8Check, chk: '', hours: null, payload: null,
         actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] }, pendNote);
+    }
+  }
+  // 上班＋請假合計超過 8 小時（2026-12-19 主管定案「核定時擋」，docs/over8/decisions.md）：任何一顆按鈕的內容超過 → 不給一鍵、只給「手動修改／先跳過」，卡片寫一句（伺服器送出時照擋、只檢查也會標；
+  //   這裡只是提前讓主管看到）。mgr_day 沒帶 over8_on:1（開關關著）＝這段不做事，跟改之前逐字相同。假別看這張卡送檢查的那份（leaveCheck）、沒有就看按鈕自己帶的 leaves
+  if (over8On(inp.emp) && (res.status === 'ok' || res.status === 'abnormal')) {
+    const o8 = sends.map((x) => over8Of({ periods: x.periods, leaves: res.leaveCheck && res.leaveCheck.length ? res.leaveCheck : x.leaves })).find(Boolean);
+    if (o8) {
+      Object.assign(res, { over: false, status: 'abnormal', tag: OVER8_TAG, note: over8Text(o8), chk: '', noCheck: true, hours: null, payload: null,
+        actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
+      delete res.leaveCheck; delete res.ft8Check; delete res.ft8Wait;
+      return res;
     }
   }
   if (C.cap10On(inp.emp)) cap10Mark(inp.emp, res, res.leaveCheck);      // 單日滿 10 小時新定義（2026-11-23）：開關開著才走這條

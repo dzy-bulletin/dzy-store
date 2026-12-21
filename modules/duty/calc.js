@@ -472,11 +472,26 @@ export function planPrefill(emp, plan, br) {
 export function otPeriods(reqs) {
   return (reqs || []).filter(r => r && r.kind === 'ot' && r.start && r.end).map(r => ({ start: r.start, end: r.end }));
 }
+/** 上班日有已核准加班單（有起訖時間），但目前填的上班時段沒有完整涵蓋它 → 回一句不擋的提示；沒有這種情況回 ''（2026-12-19）。
+ *  背景：#373 之後主管定案「加班單只是憑證」，上班日不再把加班時段自動帶進上班時段；沒注意直接送出時，核定時數會比以前少。
+ *  只提示、不改任何時段與時數。呼叫端自己排除休假日（planIsOff）與已核定的人。periods＝[{start,end}]（只看有起訖的）。跨午夜的加班單／時段各自 +24 小時比對。 */
+export function otNotInPeriodsText(reqs, periods) {
+  const iv = (a, b) => { const s = hhmmToMin(a), e = hhmmToMin(b); return s == null || e == null || s === e ? null : [s, e < s ? e + 1440 : e]; };
+  const ps = (periods || []).map(p => p && iv(p.start, p.end)).filter(Boolean).sort((x, y) => x[0] - y[0]);
+  const merged = [];
+  ps.forEach(x => { const l = merged[merged.length - 1]; if (l && x[0] <= l[1]) l[1] = Math.max(l[1], x[1]); else merged.push(x.slice()); });
+  const covered = ([a, b]) => merged.some(m => m[0] <= a && b <= m[1]) || merged.some(m => m[0] <= a + 1440 && b + 1440 <= m[1]);
+  const miss = (reqs || []).filter(r => r && r.kind === 'ot' && !r.pending && (r.status === undefined || r.status === 'approved') && !r.voided_at)
+    .map(r => ({ r, x: iv(r.start, r.end) })).filter(o => o.x && !covered(o.x));
+  if (!miss.length) return '';
+  return '這天有已核准的加班單（' + miss.map(o => o.r.start + '–' + o.r.end).join('、') + '），時段沒有自動帶入，請確認上班時數。';
+}
 // 休息日只有加班單（2026-11-23 Eason）：「休息日出勤一定會有出差單或者打卡紀錄，只有加班單不給核定通過，因為無法證明有出勤」。
 // 班表這天不上班（plan.work === false：休息日、例假、國定假日假、特休、事假等排假都算，2026-11-30 主管定案範圍不變）＋這天沒有打卡段＋沒有已核准出差單
 //   ＋要核定的時數（上班時段＋出差列）大於 0 → 前端擋送出。只擋畫面；打卡系統後端不擋（2026-11-30 主管定案）。
 // 文字 2026-11-30 主管定案（逐字，原暫定稿寫「休息日」，範圍比實際窄）
-export const OFF_NO_PROOF_TEXT = '這天班表是休假，沒有打卡、也沒有已核准的出差單，無法證明有出勤，不能核定時數（加班單只是憑證）。';
+// 2026-12-19：#373 之後忘打卡單可當出勤證明，句子補上這個例外（用語同 quick-calc.js 的「已核准的忘打卡單（上班＋下班）」；只改字、不改擋不擋）
+export const OFF_NO_PROOF_TEXT = '這天班表是休假，沒有打卡、沒有已核准的出差單，也沒有已核准的忘打卡單（上班＋下班），無法證明有出勤，不能核定時數（加班單只是憑證；休息日、例假的忘打卡單還要有已核准的加班單才算）。';
 // 2026-12-18 主管定案「算出勤證明」：排休日同仁來上班、上下班卡都忘了打，事後補了「已核准的忘打卡單」，這天算有出勤證明。
 //   休息日（H）、例假（R）：忘打卡單只是出勤證明，時數仍要有加班單當憑證（只有忘打卡單、沒有加班單＝照舊擋）。
 //   請假類日子（班表 day_type 'L'：特休、事假、病假、國定假日假、補休等，plan.leave 是假別代碼）：2026-12-18 主管原話「單獨算出勤證明」——已核准的忘打卡單單獨就算，不要求加班單
@@ -558,7 +573,7 @@ export function dupLeaveType(list) {
 export const reqKey = r => (r.kind === 'trip' ? '出差' : r.kind === 'leave' ? String(r.leave_type) : 'miss');
 // 回 { fillables, multi, older(r) }：multi＝同一鍵兩張、或假別種數超過 4 → 不自動填，逐張給主管選／作廢；
 // older(r)＝同一鍵（忘打卡還要同 miss_type）有較晚送出的另一張 → 這張可能是舊單
-// 分段請假（2026-11-15 Eason：張羽成 11/4 補休 23:15–23:30＋15:00–16:30 被當成重複）：同一種假（或出差）的幾張單，
+// 分段請假（2026-11-15 Eason：吳小明 11/4 補休 23:15–23:30＋15:00–16:30 被當成重複）：同一種假（或出差）的幾張單，
 // 每張都有填起訖時段、時段兩兩不重疊、時數加總不超過 8 小時＝同一天分段請，不是舊單——合併成一列自動填（reqLeaveLines 同類加總）。
 // 沒填時段、時段重疊、加總超過 8 小時、忘打卡單：照舊不自動填，逐張給主管選。
 const hmMin = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); return m ? +m[1] * 60 + +m[2] : null; };
@@ -649,7 +664,7 @@ export function ft8Summary(emp, workH, leaves, date) {
   if (!emp || emp.ft !== true || !emp.plan || emp.plan.day_type !== 'W') return null;
   const trip = tripHoursOfList(leaves || []);
   const leave = round2((leaves || []).reduce((a, x) => a + (x && x.type && x.type !== '出差' ? Number(x.hours) || 0 : 0), 0));
-  // 同一天在同一單位別家店上班的時數也算進 8 小時（同打卡端跨店相加；2026-11-18 張淳 總部 6.75＋金山 2 被寫「還差 1.25 小時」）
+  // 同一天在同一單位別家店上班的時數也算進 8 小時（同打卡端跨店相加；2026-11-18 錢甲 總部 6.75＋金山 2 被寫「還差 1.25 小時」）
   const others = elsewhereHours(emp), other = round2(others.reduce((a, x) => a + x.h, 0));
   const plv = peerLeave(emp);      // 2026-12-16 甲案：別家已核定那幾家的已核准假單（打卡端 reqFt8_ 合計也加）；沒有 elsewhere_hint_lv＝0＝主線
   const work = round2(Number(workH) || 0), sum = round2(work + trip + leave + other + plv);

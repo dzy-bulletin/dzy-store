@@ -11,6 +11,7 @@ import { tripCoverCards } from '../modules/duty/trip-cover.js';      // 出差�
 import { cardDiffs } from '../modules/duty/core-calc.js';      // 每張卡跟核定差（同打卡端 reqCardDiffs_）   // 假別名稱沿用內建清單，假後端的「薪酬假別表」預設就是這些
 import { inventory as invMock, homeItems as invHome } from './mock-inventory.js';   // 庫存盤點假後端（另一支檔案）
 import { hqCfg, hqAct } from './mock-hq.js';      // 總部同仁出差單（2026-11-27）
+import { over8Of, over8Text, OVER8_PREFIX } from '../modules/duty/over8.js';      // 上班＋請假超過 8 小時擋核定（2026-12-19，同伺服器 proxy/duty.js；e2e 設 window.__over8On＝true 才開）
 const KEY = 'dzystore_mockdb';
 // e2e 注入的資料（window.__E2E_DATA，由測試每次隨機產生）；沒有就用下面內建預設，示範模式不受影響。
 const E2E = () => (typeof window !== 'undefined' && window.__E2E_DATA) || {};
@@ -911,12 +912,26 @@ function duty(action, me, s, b) {
     return fail('CONFLICT', '這位同仁這天的班表（或正職設定）在你打開之後改過了，這次沒有送出，請重新整理看過再核定');
   }
   if (action === 'mgr_approve' && b.mf && !b.bg && !b.dry_run) { const g = pendGateMock(b); if (g) { (window.__dutyPendGated = window.__dutyPendGated || []).push(String(b.emp_id)); return g; } }
+  // 上班＋請假超過 8 小時（2026-12-19，同伺服器 duty.js：approveAugment 之後、送進引擎前擋；背景送出也在入列前擋）。window.__over8On 沒設＝這段不做事（開關關）
+  if (action === 'mgr_approve' && window.__over8On && !b.dry_run) { const o8 = over8Of(b); if (o8) { (window.__over8Blocked = window.__over8Blocked || []).push(String(b.emp_id)); return Object.assign(fail('BAD_INPUT', OVER8_PREFIX + over8Text(o8)), { reason: 'over8_leave' }); } }
   // 核定接 mini（e2e，2026-11-24 #382 第五版）：d.miniAuth 或 window.__dutyMini 開著＝這家店核定由 mini 判（伺服器 miniExec）：核定、審單、作廢不走背景送出（bg 不理），成功的回應帶 mini:true
   const miniOn = !!(d.miniAuth || (typeof window !== 'undefined' && window.__dutyMini)) && ['mgr_approve', 'mgr_req_decide', 'mgr_req_decide_batch', 'mgr_req_void'].includes(action);
   if (miniOn && b && b.bg) { b = Object.assign({}, b); delete b.bg; }
   if (d.mirror && me.person) { const mm = mockMirror(d, action, b, runD, pendGateMock); if (mm) return mm; }
   const r = runD(action, b);
   if (miniOn && r && r.ok && r.data && !(b && b.dry_run)) r.data.mini = true;
+  if (window.__over8On && r && r.ok && r.data) {      // 上班＋請假超過 8 小時：mgr_day 每列帶 over8_on:1；只檢查把「可以」的改成擋（打卡端已擋的在 message、probs 後面補一條）
+    if (action === 'mgr_day' && Array.isArray(r.data.employees)) r.data.employees.forEach(e => { e.over8_on = 1; });
+    if (action === 'mgr_approve_check' && Array.isArray(r.data.results)) {
+      const byEmp = new Map((Array.isArray(b.items) ? b.items : []).map(it => [String(it && it.emp_id), it]));
+      r.data.results = r.data.results.map(x => {
+        const o8 = (x.ok === true || x.error === 'need_diff_reason' || x.error === 'need_request') ? over8Of(byEmp.get(String(x.emp_id))) : null; if (!o8) return x;
+        const t = over8Text(o8);
+        if (x.error === 'need_request') return Object.assign({}, x, { message: String(x.message || '這天還不能核定') + '；' + t }, Array.isArray(x.probs) && x.probs.length ? { probs: x.probs.concat([{ rule: 'over8', text: t }]) } : {});
+        return { emp_id: x.emp_id, ok: false, error: 'need_request', message: OVER8_PREFIX + t, probs: [{ rule: 'over8', text: t }] };
+      });
+    }
+  }
   if (miniOn && r && r.ok && r.data && !(b && b.dry_run) && typeof window !== 'undefined' && window.__dutyMiniNoHours && action === 'mgr_approve') { r.data = Object.assign({}, r.data); delete r.data.approved_hours; }      // e2e（2026-11-24 驗收 B）：mini 回應帶 mini:true 但缺核定時數
   if (r && r.ok && d.mirror) {      // 寫入成功＝那天那位的版本變了（同打卡端：核定、審單都會讓 dutyVerOf_ 變）
     const bump = (date, emp) => { if (!date || !emp) return; d.mirrorVer = d.mirrorVer || {}; d.mirrorVer[date + emp] = (d.mirrorVer[date + emp] || 0) + 1; };
@@ -1106,7 +1121,7 @@ function dutyDo(d, action, b) {
     }
     if (!multi && leaveList(d.leave[date + emp.emp_id]).length > 1) return fail('BAD_INPUT', '這天記了多種假別，請到打卡系統的值班核定頁修改');
     const periods = b.periods || [], hasTrip = leaves.some(x => x.type === '出差');
-    if (b.dry_run === true && !periods.length && !leaves.length) return { ok: false, error: 'bad_periods' };      // 只檢查：沒時段也沒假別＝打卡端 Code.gs 回 bad_periods、不帶說明（2026-11-14 許芷瑄情境；正式核定照舊不擋，免得動到舊測試）
+    if (b.dry_run === true && !periods.length && !leaves.length) return { ok: false, error: 'bad_periods' };      // 只檢查：沒時段也沒假別＝打卡端 Code.gs 回 bad_periods、不帶說明（2026-11-14 呂小明情境；正式核定照舊不擋，免得動到舊測試）
     // 時段每段兩頭都要有、不能是零長度（真後端 bad_periods；12:00–12:00 不能被算成 24 小時，2026-11-09 審查）
     if (periods.some(p => !p || !/^\d{2}:\d{2}$/.test(p.start || '') || !/^\d{2}:\d{2}$/.test(p.end || '') || p.start === p.end)) return fail('BAD_INPUT', '上班時段格式不對，或沒有填任何時段也沒選假別。');
     // 沒單不能核定（伺服器 need_request，11/06 起）：那天打卡缺上班或下班卡、又沒有已核准的忘打卡／加班／假單。示範模式預設不擋；e2e 設 d.needReq 才打開

@@ -5,10 +5,12 @@ import { splitTax, summarize, money } from './calc.js';
 import * as Mem from './memory.js';
 import { S, call, isLocked, monthOf, todayISO, subjectsOf, blankDraft } from './state.js';
 import { runBusy } from './busy.js';
+import { EMBED } from '../../js/config.js';
 
-export function summaryHtml(rows, month) {
+// short＝true（嵌入版新畫面）月份標籤寫「12 月支出」；明細分頁呼叫時不帶，維持原樣「2026-12 支出」
+export function summaryHtml(rows, month, short) {
   const s = summarize(rows);
-  return `<div class="cb-sum" id="cbSum"><div class="exp"><span>${esc(month)} 支出</span><b>${money(s.expense)}</b></div>
+  return `<div class="cb-sum" id="cbSum"><div class="exp"><span>${short ? +String(month).slice(5, 7) + ' 月' : esc(month)} 支出</span><b>${money(s.expense)}</b></div>
     <div class="inc"><span>收入</span><b>${money(s.income)}</b></div>
     <div class="net"><span>淨額</span><b class="${s.net < 0 ? 'minus' : ''}">${money(s.net)}</b></div></div>`;
 }
@@ -44,13 +46,62 @@ function tokenOf(p) {
 }
 const forgetToken = () => { tokenFor = ''; clientToken = ''; };
 
+// ---- 嵌入版（管理系統裡）新畫面：電腦版兩欄（左表單、右本月摘要＋最近記的＋月結待辦），手機一欄。獨立網址的畫面維持原樣（EMBED 才走這支）。
+// 所有 #cb* 掛勾、data-kind、data-inv、data-busy 與原畫面相同，欄位／驗證／送出／照片上傳的程式在下面共用，一行都沒改。
+const taipeiDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+// 月結待辦：與伺服器 /home 的收支登記提醒同一條規則（台北時間每月 6 日起、上個月還沒鎖定），資料用已載入的 S.lockedMonths，不新增 API
+function pendingClose() {
+  const t = taipeiDay(), y = +t.slice(0, 4), m = +t.slice(5, 7);
+  if (+t.slice(8, 10) <= 5) return '';
+  const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+  return S.lockedMonths.indexOf(prev) >= 0 ? '' : String(+prev.slice(5, 7));
+}
+function recentHtml() {
+  const rows = S.rows.filter(r => r.status !== '作廢')
+    .sort((a, b) => a.date !== b.date ? (a.date < b.date ? 1 : -1) : ((b.createdAt || '') < (a.createdAt || '') ? -1 : 1)).slice(0, 5);   // 排序與明細分頁相同：最新在上
+  return `<div class="cbx-rh"><h2>最近記的</h2><a class="cbx-link" id="cbAllLink" href="#/cashbook/list">看全部明細 ›</a></div>`
+    + (rows.length ? `<ul class="cbx-rl" id="cbRecent">${rows.map(r => `<li class="${r.kind === '收入' ? 'income' : 'expense'}"><span class="d">${esc(String(r.date).slice(5).replace('-', '/'))}</span>`
+      + `<span class="t"><span class="n">${esc(r.name)}</span><small>${esc(r.subject)}・${r.hasInvoice ? '發票' : '收據'}</small></span>`
+      + `<span class="a">${r.kind === '收入' ? '+' : '−'}${Number(r.amount).toLocaleString('en-US')}</span></li>`).join('')}</ul>`
+      : '<p class="cbx-empty" id="cbRecent">這個月還沒有記帳</p>');
+}
+function todoHtml() {
+  const m = pendingClose();
+  return m ? `<span class="cbx-st">待辦</span><span class="cbx-tt">${m} 月還沒月結</span><a class="cbx-link" id="cbCloseLink" href="#/cashbook/close">去月結 ›</a>` : '';
+}
+
 export function renderEntry(ctx) {
   const el = ctx.el, D = S.draft;
-  el.innerHTML = `${summaryHtml(S.rows, S.month)}
-  <div class="card cb-card">
-    <div id="cbOk" class="okmsg cb-msg" role="status" hidden></div>
+  const msgs = `<div id="cbOk" class="okmsg cb-msg" role="status" hidden></div>
     <div id="cbErr" class="err cb-msg" role="alert"></div>
-    <div id="cbLockNote" class="note warn" hidden></div>
+    <div id="cbLockNote" class="note warn" hidden></div>`;
+  const photo = `<input id="cbPhoto" type="file" accept="image/*" capture="environment" hidden><input id="cbPhotoPick" type="file" accept="image/*" hidden>`;
+  el.innerHTML = EMBED ? `<div class="cbx">
+  <div class="card cbx-sumcard">${summaryHtml(S.rows, S.month, true)}</div>
+  <div class="card cb-card cbx-form">
+    ${msgs}
+    <div class="cb-seg cbx-kind" id="cbKind"><button type="button" data-kind="支出">支出</button><button type="button" data-kind="收入" class="inc">收入</button></div>
+    <div class="fld"><label for="cbName">項目</label><input id="cbName" type="text" placeholder="例：廠商名—品項" autocomplete="off"></div>
+    <div class="cb-chips" id="cbChips"></div>
+    <div class="cbx-pair">
+      <div class="fld"><label for="cbAmount">金額</label><div class="cbx-amt"><span aria-hidden="true">$</span><input id="cbAmount" type="number" inputmode="numeric" min="1" step="1" placeholder="0"></div></div>
+      <div class="fld"><label for="cbDate">日期</label><input id="cbDate" type="date"></div>
+    </div>
+    <div class="cbx-pair">
+      <div class="fld"><label for="cbSubject">科目</label><select id="cbSubject"></select></div>
+      <div class="fld"><label>單據</label><div class="cb-seg" id="cbInv"><button type="button" data-inv="0">收據</button><button type="button" data-inv="1">發票</button></div></div>
+    </div>
+    <div class="hint" id="cbHint"></div>
+    <div class="cb-tax" id="cbTax"></div>
+    <div class="fld"><label>收據照片</label>${photo}<div class="cbx-photo"><button class="btn ghost" id="cbPhotoCam" type="button">📷 拍收據</button><button class="btn ghost" id="cbPhotoAlbum" type="button">從相簿選</button></div><div class="hint" id="cbPhotoNote"></div></div>
+    <button class="btn wide" id="cbSubmit" type="button" data-busy="送出中">記下這一筆</button>
+    <button class="btn ghost wide" id="cbClear" type="button">清空重填</button>
+  </div>
+  <div class="card cbx-recent" id="cbRecentCard">${recentHtml()}</div>
+  <div class="card cbx-todo" id="cbTodo"${pendingClose() ? '' : ' hidden'}>${todoHtml()}</div>
+</div>` : `${summaryHtml(S.rows, S.month)}
+  <div class="card cb-card">
+    ${msgs}
     <div class="cb-seg" id="cbKind"><button type="button" data-kind="支出">支出</button><button type="button" data-kind="收入" class="inc">收入</button></div>
     <div class="fld"><label for="cbDate">日期</label><input id="cbDate" type="date"></div>
     <div class="fld"><label for="cbName">項目名稱</label><input id="cbName" type="text" placeholder="例：廠商名—品項" autocomplete="off"></div>
@@ -60,10 +111,15 @@ export function renderEntry(ctx) {
     <div class="fld"><label for="cbAmount">金額</label><input id="cbAmount" type="number" inputmode="numeric" min="1" step="1" placeholder="0"></div>
     <div class="fld"><label>單據</label><div class="cb-seg" id="cbInv"><button type="button" data-inv="0">收據／無發票</button><button type="button" data-inv="1">統一發票</button></div></div>
     <div class="cb-tax" id="cbTax"></div>
-    <div class="fld"><label>收據照片</label><input id="cbPhoto" type="file" accept="image/*" capture="environment" hidden><input id="cbPhotoPick" type="file" accept="image/*" hidden><div class="row"><button class="btn ghost" id="cbPhotoCam" type="button">拍收據</button><button class="btn ghost" id="cbPhotoAlbum" type="button">從相簿選</button></div><div class="hint" id="cbPhotoNote"></div></div>
+    <div class="fld"><label>收據照片</label>${photo}<div class="row"><button class="btn ghost" id="cbPhotoCam" type="button">拍收據</button><button class="btn ghost" id="cbPhotoAlbum" type="button">從相簿選</button></div><div class="hint" id="cbPhotoNote"></div></div>
     <button class="btn wide mt" id="cbSubmit" type="button" data-busy="送出中">送出這一筆</button>
     <button class="btn ghost wide mt" id="cbClear" type="button">清空重填</button>
   </div>`;
+  const drawSide = () => {   // 記成功後右欄跟著更新（摘要由下面原本那行換，這裡補最近記的與月結待辦）
+    if (!EMBED) return;
+    const r = el.querySelector('#cbRecentCard'); if (r) r.innerHTML = recentHtml();
+    const t = el.querySelector('#cbTodo'); if (t) { t.innerHTML = todoHtml(); t.hidden = !t.innerHTML; }
+  };
   const $ = id => el.querySelector('#' + id);
   const showMsg = (id, text) => { const e = $(id); if (!e) return; e.textContent = text || ''; if (id === 'cbOk') e.hidden = !text; };
   const clearMsgs = () => { showMsg('cbOk', ''); showMsg('cbErr', ''); };
@@ -181,7 +237,7 @@ export function renderEntry(ctx) {
       if (res.frequent) S.frequent = res.frequent; else S.frequent = Mem.remember(S.frequent, payload.subject, payload.name);
       forgetToken();   // 記成功了，下一筆要用新的識別碼
       if (!el.isConnected) return;
-      el.querySelector('#cbSum').outerHTML = summaryHtml(S.rows, S.month);
+      el.querySelector('#cbSum').outerHTML = summaryHtml(S.rows, S.month, EMBED); drawSide();
       const done = `已記錄：${payload.subject}　${payload.name}　$${payload.amount.toLocaleString('en-US')}（收據編號 ${res.row.seq}）`;
       if (res.warning === 'PHOTO_FAIL') showMsg('cbErr', `⚠️ ${done}　但這張收據照片沒有存成功，請留著紙本收據。`);   // 照片失敗不會害帳記不成，但一定要講出來
       else if (res.recovered || res.duplicate) { const o = $('cbOk'); o.textContent = `這筆其實已經記進去了（收據編號 ${res.row.seq}）。剛才只是網路太慢，不是沒記到，不用再按一次。`; o.hidden = false; }

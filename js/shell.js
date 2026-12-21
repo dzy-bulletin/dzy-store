@@ -18,8 +18,12 @@ import { initAuth, getSession, setSession, clearSession, rememberedCode, login, 
 import { MODULES, ADMIN_TABS } from './registry.js';
 import { esc, busy, setMsg, applyUi } from './ui.js';
 import { applyTheme } from './theme.js';
+import { opTopHtml, bindOpTop } from './optop.js';
+import { homeModel, homeHtml, todayLabel, todayHtml, chipsHtml, lowList, visibleCards } from './home-view.js';
 
 const app = document.getElementById('app');
+// 嵌入管理系統（非考勤／排班專頁）：每頁頁頂改成共用的一行（js/optop.js、css/optop.css），首頁改新排法（js/home-view.js）。獨立網址與 ?only= 專頁不走這條，畫面照舊。
+const NEWTOP = EMBED && !ONLY;
 let UI = { systemName: '鼎兆元｜門市營運系統', logoUrl: '', colors: {}, cards: [], banner: '' };
 let renderToken = 0;
 
@@ -41,9 +45,7 @@ export function go(hash) { if (location.hash === hash) render(); else location.h
 const NAV_ICONS = { staffperm: '👥', home: '🏠', purchase: '🧾', cashbook: '💰', duty: '🕒', transfer: '🔄', loss: '🗑️', inventory: '📦', board: '📋', schedule: '📅', checklist: '✅', admin: '⚙️' };
 // 左側深色側邊欄（外觀正本 ~/mala-clock-in/payroll.html .sidebar）：品牌→首頁→有開的系統→（管理者）後台管理→使用者區
 function sidebarHtml(s, cur) {
-  const feats = new Set(s.features || []);
-  const mods = [...(UI.cards || [])].sort((a, b) => a.order - b.order)
-    .filter(c => c.visible && feats.has(c.id) && MODULES.some(m => m.id === c.id) && (ONLY ? c.id === ONLY : !MOVED[c.id]));   // ?only=…：只剩該功能；一般模式不列已移到管理系統的出勤核定、自動排班（2026-10-24）
+  const mods = visibleCards(UI.cards, s.features, MODULES.map(m => m.id), id => (ONLY ? id !== ONLY : !!MOVED[id]));   // ?only=…：只剩該功能；一般模式不列已移到管理系統的出勤核定、自動排班（2026-10-24）
   const p = s.person, many = p && onlyStores(s.stores).length > 1;
   const item = (key, href, label) => `<a href="${href}" data-nav="${key}" class="${cur === key ? 'on' : ''}"${cur === key ? ' aria-current="page"' : ''}><span class="ic">${NAV_ICONS[key] || '•'}</span>${esc(label)}</a>`;
   return `<aside class="sidebar" id="sidebar">
@@ -76,10 +78,17 @@ function frame(s, inner, nav, opts) {
     app.innerHTML = `<header class="hdr"><div class="logos"></div><span class="ttl" id="sysName">${esc(UI.systemName)}</span></header><section class="login-view">${inner}</section>`;
   } else {
     // 考勤管理（?only=duty）頁首改成一排（2026-12-15）：姓名・門市、換店、操作手冊由考勤模組自己放在那一排（modules/duty/dq-head.js；#embedSwitch、#embedGuide 照舊存在），這裡只留給讀螢幕的人看的 #embedWho
-    const embedBar = EMBED && s.person ? (ONLY === 'duty' ? `<div class="embed-who embed-who-duty"><span id="embedWho" class="dq-sr">${esc(s.person.name + '・' + s.name)}</span></div>` : `<div class="embed-who"><span id="embedWho">${esc(s.person.name + '・' + s.name)}</span>${onlyStores(s.stores).length > 1 ? '<a href="#/switch" id="embedSwitch">換店</a>' : ''}</div>`) : '';   // 考勤管理放給店長的圖解手冊（2026-10-30 Eason）
+    // 新頁頂（NEWTOP）：門市下拉（#embedSwitch）搬到頁頂那一行，這裡只留給讀螢幕的 #embedWho（姓名・門市）；同名大標題 #pageTitle 也只留給讀螢幕（css/optop.css）
+    const embedBar = EMBED && s.person ? (NEWTOP ? `<div class="embed-who"><span id="embedWho">${esc(s.person.name + '・' + s.name)}</span></div>` : ONLY === 'duty' ? `<div class="embed-who embed-who-duty"><span id="embedWho" class="dq-sr">${esc(s.person.name + '・' + s.name)}</span></div>` : `<div class="embed-who"><span id="embedWho">${esc(s.person.name + '・' + s.name)}</span>${onlyStores(s.stores).length > 1 ? '<a href="#/switch" id="embedSwitch">換店</a>' : ''}</div>`) : '';   // 考勤管理放給店長的圖解手冊（2026-10-30 Eason）
     const back = !EMBED && opts.cur !== 'home' ? '<a class="m-back" id="mBack" href="#/" aria-label="回首頁">‹</a>' : '';      // 手機獨立版頂端左側的返回（首頁以外都有），桌面與嵌入不顯示
-    app.innerHTML = `<div class="app">${sidebarHtml(s, opts.cur)}<div class="main-wrap"><div class="topbar">${back}<h1 class="page-title" id="pageTitle">${esc(opts.title || '')}</h1>${opts.sub ? `<div class="sub">${esc(opts.sub)}</div>` : ''}${embedBar}</div>${nav || ''}<main>${inner}</main></div></div>${EMBED ? '' : mobileTabsHtml()}`;
+    const segMode = NEWTOP && opts.tabsSpec !== undefined;      // 這頁的子分頁改畫在頁頂那一行（不再單獨一條分頁列）
+    const stores = onlyStores(s.stores);
+    const top = NEWTOP && opts.top !== false && !opts.bare && opts.cur !== '' ? opTopHtml({ s, stores, tabs: segMode && opts.tabsSpec ? opts.tabsSpec.tabs : null, base: segMode && opts.tabsSpec ? opts.tabsSpec.base : '', cur: segMode && opts.tabsSpec ? opts.tabsSpec.cur : '', extra: opts.topExtra }) : '';
+    app.innerHTML = `<div class="app">${sidebarHtml(s, opts.cur)}<div class="main-wrap"><div class="topbar">${back}<h1 class="page-title" id="pageTitle">${esc(opts.title || '')}</h1>${opts.sub ? `<div class="sub">${esc(opts.sub)}</div>` : ''}${embedBar}</div>${segMode ? '' : (nav || '')}<main>${top}${inner}</main></div></div>${EMBED ? '' : mobileTabsHtml()}`;
+    if (top) bindOpTop(app, { onSwitch: switchStore });
     bindMobileChrome(opts.cur);
+    repaintBadges();
+    if (NEWTOP && opts.cur !== 'home' && opts.cur !== '') ensureBadges();
   }
   applyTheme(s ? s.brand : null, UI.logoUrl);
   bindLogout();
@@ -206,18 +215,63 @@ function fillGroups(d) {   // d＝null 表示整個讀不到
     body.innerHTML = its.map(rowHtml).join('') + (failed ? noteHtml(id, '暫時讀不到') : '') || '<div class="todo-empty">沒有待辦</div>';
   });
 }
-function applyBadges(items) {
+// 頁頂分頁的紅色數字（2026-12-19）：原本數字只在首頁讀完 /home 後直接貼進 #nav，其他頁 frame() 一重畫 #nav 就沒了，postNav 讀不到就送 badge:0。
+// 現在把最近一次的數字記在記憶體（BADGES，只在嵌入模式用；獨立網址的側邊欄照舊），frame() 重畫後補回、postNav 照常從 DOM 讀；
+// 非首頁進站、還沒有數字時補讀一次 GET /home（只讀，既有的呼叫，沒有新 API）。
+let BADGES = null, BADGE_BUSY = false;      // BADGES＝{ key, by:{ 功能id:{ n, err } } }；key＝哪個登入（換人換店不沿用）
+const badgeKey = () => { const s = getSession(); return s ? s.code + '|' + (s.person ? s.person.sub : '') : ''; };
+function paintBadges() {
   document.querySelectorAll('#nav .badge').forEach(b => b.remove());
-  const by = {};
-  (items || []).forEach(it => { const b = by[it.module] || (by[it.module] = { n: 0, err: false }); b.n += Number(it.count) || 0; if (it.level === 'error') b.err = true; });
-  Object.keys(by).forEach(id => {
-    const a = document.querySelector(`#nav a[data-nav="${id}"]`);
-    if (!a || !by[id].n) return;
+  if (!BADGES) return;
+  Object.keys(BADGES.by).forEach(id => {
+    const a = document.querySelector(`#nav a[data-nav="${id}"]`), b = BADGES.by[id];
+    if (!a || !b.n) return;
     const i = document.createElement('i');
-    i.className = 'badge' + (by[id].err ? ' err' : ''); i.textContent = String(by[id].n); i.setAttribute('aria-label', `${by[id].n} 件待處理`);
+    i.className = 'badge' + (b.err ? ' err' : ''); i.textContent = String(b.n); i.setAttribute('aria-label', `${b.n} 件待處理`);
     a.appendChild(i);
   });
+}
+function repaintBadges() {      // frame() 重畫 #nav 之後把數字補回去
+  if (!(NEWTOP && BADGES && BADGES.key === badgeKey())) return;
+  paintBadges();
+}
+function applyBadges(items) {      // items＝/home 的 items；null＝讀不到（照舊：數字清掉）
+  if (NEWTOP) {
+    if (items === null) BADGES = null;
+    else {
+      const by = {};
+      items.forEach(it => { const b = by[it.module] || (by[it.module] = { n: 0, err: false }); b.n += Number(it.count) || 0; if (it.level === 'error') b.err = true; });
+      BADGES = { key: badgeKey(), by };
+    }
+    paintBadges();
+  } else {
+    document.querySelectorAll('#nav .badge').forEach(b => b.remove());
+    const by = {};
+    (items || []).forEach(it => { const b = by[it.module] || (by[it.module] = { n: 0, err: false }); b.n += Number(it.count) || 0; if (it.level === 'error') b.err = true; });
+    Object.keys(by).forEach(id => {
+      const a = document.querySelector(`#nav a[data-nav="${id}"]`);
+      if (!a || !by[id].n) return;
+      const i = document.createElement('i');
+      i.className = 'badge' + (by[id].err ? ' err' : ''); i.textContent = String(by[id].n); i.setAttribute('aria-label', `${by[id].n} 件待處理`);
+      a.appendChild(i);
+    });
+  }
   postNav();
+}
+// 模組自己改了某個功能的數字（開收班巡檢 setNavBadge、出勤核定 setReqBadge 之後發 dzystore-nav）：把畫面上現在的數字記回去，之後 #nav 重畫才不會退回舊數字
+function captureBadges() {
+  if (!(NEWTOP && BADGES && BADGES.key === badgeKey())) return;
+  document.querySelectorAll('#nav a[data-nav]').forEach(a => {
+    const b = a.querySelector('.badge');
+    BADGES.by[a.dataset.nav] = { n: b ? Number(b.textContent) || 0 : 0, err: !!(b && b.classList.contains('err')) };
+  });
+}
+function ensureBadges() {
+  if (BADGES && BADGES.key === badgeKey()) return;
+  if (BADGE_BUSY || !getSession()) return;
+  BADGE_BUSY = true;
+  const key = badgeKey();
+  api('GET', '/home').then(d => { if (d && Array.isArray(d.items) && key === badgeKey()) applyBadges(d.items); }, () => { /* 讀不到：這次不顯示數字，下次換頁再試 */ }).then(() => { BADGE_BUSY = false; });
 }
 // ---------- 嵌入管理系統：選單交給管理系統畫在頁頂（2026-10-20） ----------
 // 每次畫面或待辦數字變了，就把 #nav 目前的項目（id＝data-nav、名稱、數字）送給管理系統；
@@ -245,28 +299,49 @@ function goNav(id) {
   if (ok && ONLY === 'schedule' && Object.prototype.hasOwnProperty.call(SCHED_TAB_MODE, id)) go('#/schedule/' + id);
 }
 
-async function loadTodos(tok) {
+async function loadTodos(tok, cards) {
   let d = null;
   try { d = await api('GET', '/home'); } catch (e) { /* 讀不到：每組顯示「暫時讀不到」 */ }
   if (tok !== renderToken || !document.getElementById('todoBody')) return;
-  fillGroups(d);
-  applyBadges(d ? d.items : []);
+  if (NEWTOP) fillHome(d, cards, tok); else fillGroups(d);
+  applyBadges(d ? d.items : null);
+}
+// 嵌入版首頁（js/home-view.js）：只列有待辦的功能；沒待辦的收成最下面一行；頁頂寫「今天 M/D（週）・N 件事要處理」
+function fillHome(d, cards, tok) {
+  const model = homeModel(cards, d);
+  const body = document.getElementById('todoBody');
+  body.innerHTML = homeHtml(model, cards, id => NAV_ICONS[id] || '•');
+  const today = document.getElementById('opToday');
+  if (today) today.innerHTML = todayHtml(model);
+  const low = model.groups.find(g => g.id === 'inventory');
+  const lowRow = low && low.rows.find(r => r.kind === 'low');
+  if (lowRow) fillLowChips(lowRow.low, tok);
+}
+// 庫存偏低的前 6 項（名稱＋數量）：/home 只回件數、不回品名，這裡讀庫存模組自己的 bootstrap（既有的讀取，沒有新 API），用 calc.js 同一套規則算（同 server/inventory-calc.js homeLowCount）。讀不到就只留「庫存偏低 N 項」一行
+async function fillLowChips(total, tok) {
+  let data = null;
+  try { data = (await api('POST', '/m/inventory/bootstrap', {}, null, { read: true })).data; } catch (e) { return; }
+  if (tok !== renderToken) return;
+  const slot = document.querySelector('#todoBody .oph-chips-slot');
+  if (!slot) return;
+  const html = chipsHtml(lowList(data), total);
+  if (html) slot.outerHTML = html;
 }
 const HOME_MOVED_TEXT = { duty: ['homeOnlyDuty', '出勤相關的工作在管理系統：人資部門 → 考勤管理'], schedule: ['homeOnlySchedule', '排班的工作在管理系統：人資部門 → 排班管理'] };
 const homeMovedHtml = k => { const [id, t] = HOME_MOVED_TEXT[k]; return `<p id="${id}">${t}</p><a class="btn" id="${id}Go" href="${MOVED[k].url}" ${attLinkAttr()}>${MOVED[k].btn}</a>`; };
 function viewHome(s, tok) {
   const feats = new Set(s.features || []);
-  const cards = [...(UI.cards || [])].sort((a, b) => a.order - b.order)
-    .filter(c => c.visible && feats.has(c.id) && MODULES.some(m => m.id === c.id) && !MOVED[c.id]);   // 首頁不列出勤核定、自動排班（已移到管理系統）
+  const cards = visibleCards(UI.cards, s.features, MODULES.map(m => m.id), id => !!MOVED[id]);   // 首頁不列出勤核定、自動排班（已移到管理系統）
   // 個人登入且功能只剩已搬走的（出勤核定、自動排班）：指去管理系統，不說「沒有開通任何功能」（2026-10-24 總審；排班同理）
   const movedIds = Object.keys(MOVED).filter(k => feats.has(k));
   const onlyMoved = !!s.person && feats.size > 0 && movedIds.length === feats.size;
   const html = cards.length
-    ? `<div id="todoBody" aria-live="polite">${cards.map(c => `<section class="card todo-group" data-module="${c.id}"><h2>${esc(c.label)}</h2><div class="todo-body"><div class="hint">讀取中…</div></div></section>`).join('')}</div>`
+    ? NEWTOP ? '<div id="todoBody" class="oph" aria-live="polite"><div class="hint">讀取中…</div></div>'
+    : `<div id="todoBody" aria-live="polite">${cards.map(c => `<section class="card todo-group" data-module="${c.id}"><h2>${esc(c.label)}</h2><div class="todo-body"><div class="hint">讀取中…</div></div></section>`).join('')}</div>`
     : onlyMoved ? `<div class="card">${movedIds.map(k => homeMovedHtml(k)).join('')}</div>`
     : `<div class="card"><p>目前還沒有開通任何功能，請洽管理者。</p>${s.role === 'store' && (!s.person || s.isManager) ? '<p class="hint" id="noFeatHint">如果是自己關掉的，可到選單裡你的店名旁「功能開關」打開。</p>' : ''}</div>`;
-  frame(s, bannerHtml() + html, '', { cur: 'home', title: '待辦與異常', sub: s.person ? s.person.name + '・' + s.name : s.name });
-  if (cards.length) loadTodos(tok);
+  frame(s, bannerHtml() + html, '', { cur: 'home', title: '待辦與異常', sub: s.person ? s.person.name + '・' + s.name : s.name, topExtra: `<span class="op-today" id="opToday">${esc(todayLabel())}</span>` });
+  if (cards.length) loadTodos(tok, cards);
 }
 
 // ---------- 功能開關（門市自己開關，只影響自己這一店；2026-10-14） ----------
@@ -340,7 +415,8 @@ async function viewModule(s, id, tab, tok) {
   //  不能用 replaceState 把網址改回來，不然新點的系統永遠出不來（2026-10-31 e2e 叫貨看板逾時）
   if (cur !== tab) { if (route().page !== id) return; return history.replaceState(null, '', `#/${id}/${cur}`), render(); }
   const locked = mod.locked && mod.locked();
-  const main = frame(s, `${bannerHtml()}<div id="modBody"></div>`, locked || tabs.length < 2 || mod.ownTabs ? '' : tabsHtml(id, tabs, cur), { cur: id, title: labelOf(reg) });
+  const showTabs = !(locked || tabs.length < 2 || mod.ownTabs);
+  const main = frame(s, `${bannerHtml()}<div id="modBody"></div>`, showTabs ? tabsHtml(id, tabs, cur) : '', { cur: id, title: labelOf(reg), top: !mod.ownTabs, tabsSpec: showTabs ? { base: id, tabs, cur } : null });   // 嵌入時子分頁畫在頁頂那一行（tabsSpec）；巡檢（ownTabs）自己畫頁頂
   const ctx = { el: main.querySelector('#modBody'), tab: cur, session: s, api, rerender: render };
   const keep = KEEP; KEEP = null;
   const p = locked ? mod.renderGate(ctx) : mod.render(ctx);
@@ -485,7 +561,7 @@ function installEmbed() {
     else if (m.type === 'dzy-store-tabs') document.body.classList.add('embed-tabs');
     else if (m.type === 'dzy-store-go') goNav(m.id);
   });
-  window.addEventListener('dzystore-nav', postNav);   // 模組改了分頁數字（出勤核定 setReqBadge）
+  window.addEventListener('dzystore-nav', () => { captureBadges(); postNav(); });   // 模組改了分頁數字（出勤核定 setReqBadge、開收班巡檢 setNavBadge）
   sendReady();
 }
 // 管理系統切走模組時送登出訊息，然後只等 150ms 就拆掉 iframe（dzy modules/storeops/embed.js）：登出訊息一到，上一個人的登入與調撥草稿就要「同步」從 sessionStorage 消失，
@@ -563,6 +639,18 @@ function viewSwitch(s) {
       } catch (er) { setMsg(main.querySelector('#swErr'), er.message); }
     });
   });
+}
+// 嵌入頁頂的門市下拉選了別家：走跟上面「換店」頁同一條路（ssoSwitch 換新 token、舊 token 伺服器立即刪除、回首頁重載）；失敗就把選單退回目前這家並顯示原因
+async function switchStore(code, sel) {
+  const cur = getSession(), err = document.getElementById('opErr');
+  if (!cur || code === cur.code) return;
+  if (err) setMsg(err, '');
+  sel.disabled = true;
+  try {
+    const d = await ssoSwitch(code);
+    setSession(toSession(d));
+    location.hash = '#/'; location.reload();
+  } catch (er) { sel.disabled = false; sel.value = cur.code; if (err) setMsg(err, er.message); }
 }
 // 排班管理的頁頂分頁屬於哪種排班（docs/schedule-hq/spec.md §5）；跨入口分頁（go-*）不在表裡，由模組自己處理
 const SCHED_TAB_MODE = { board: 'store', needs: 'store', staff: 'store', shifts: 'store', locklog: 'store', self: 'self', approve: 'self', fixed: 'fixed', fixedstaff: 'fixed' };

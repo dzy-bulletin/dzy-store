@@ -3,10 +3,10 @@
 // 鎖定中（這一輪已完成）列印、Excel、畫面金額都用完成盤點那一刻的快照（S.frozen），之後貨單自動改價不影響（price-sync 7.2[14]）；
 // 歷史裡的完成盤點也能直接列印／匯出（history.js 共用這裡的 printData／csvData）。
 import { esc } from '../../js/ui.js';
-import { api } from '../../js/api.js';
-import { S, flushStrict, track } from './state.js';
+import { S, flushStrict } from './state.js';
 import { buildSummary, fmt, excelRows, toCsv, exportBaseName } from './calc.js';
 import { snack } from './count.js';
+import { finishInventory } from './finish.js';
 
 const saved = async () => { try { await flushStrict(); return true; } catch (e) { snack(e.message); return false; } };
 const tsOf = now => `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()} ${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -83,13 +83,9 @@ export function renderPrint(ctx) {
   el.querySelector('#invFinishBtn').onclick = async e => {
     const b = e.currentTarget, msg = el.querySelector('#invFinishMsg');
     b.disabled = true;
-    try {
-      await flushStrict();
-      const r = await track('finish', () => api('POST', '/m/inventory/finish', {}));
-      S.lastFinish = r.at; S.lock = r.lock || { at: r.at, by: '' }; S.frozen = r.frozen || null;
-      ctx.rerender();                                                              // 重畫：上方出現鎖定列、按鈕變「已鎖定」
-      return;
-    } catch (er) { msg.textContent = '完成盤點失敗：' + er.message; msg.className = 'hint warn'; }
+    const err = await finishInventory(ctx);                                        // 與盤點頁摘要卡的「完成盤點」是同一個動作（finish.js）
+    if (!err) return;
+    msg.textContent = err; msg.className = 'hint warn';
     b.disabled = false;
   };
 }

@@ -188,7 +188,7 @@ function planOffDays(ctx, dates, fixed, guoSkip) {
       const k = Math.max(need - fixedOff, pinnedOff.length - elseN) + elseN;
       const cand = free.filter(d => !mustWork.has(d) && !pinnedOff.includes(d) && !pinGuo.includes(d));
       // 下一週開頭「一定要上班」的天數（固定的班、指定上班、正職國定假日）：這週結尾連上的天數要留空間給它們，
-      //   不然下一週再怎麼挑都會超過連上上限（2026-10-31 光復徐佑昕：11/20、11/21 指定休湊滿第 3 週休假，11/11–11/17 被排成連上 7 天）
+      //   不然下一週再怎麼挑都會超過連上上限（2026-10-31 光復鄭小明：11/20、11/21 指定休湊滿第 3 週休假，11/11–11/17 被排成連上 7 天）
       //   nextForced＝下一週每一天是不是「一定要上班」；lead＝從週日起連續幾天。計時任 7 天最多排 5 天（T02 起）要看整個下一週：
       //   下週一指定上班、這週二到六又排滿，下週再怎麼挑都會超過（2026-11-10 挑錯 #1）
       const nextForced = [];
@@ -653,7 +653,7 @@ function pickSchedule(ctx, opts) {
 
 function scheduleOnce(ctx, opts, guoSkip) {
   const keepManual = !opts || opts.keepManual !== false;
-  // 手動排的例假／休息日（沒有班）：保留「這天休」，但「例」還是「休」交給系統依每週重新標（2026-10-31 光復范家嘉：
+  // 手動排的例假／休息日（沒有班）：保留「這天休」，但「例」還是「休」交給系統依每週重新標（2026-10-31 光復楊小明：
   //  一週的休假全是手動選的「休息日」→ 原本整格固定、系統補不出例假，整期擋「這週沒有例假」）。做法＝當成指定休假排，結果再標回手動
   const manualOff = {};
   if (keepManual) {

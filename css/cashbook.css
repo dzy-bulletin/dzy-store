@@ -1,0 +1,83 @@
+/* 收支登記「記帳」分頁的新版面（2026-12-19，營運工具改版 D 包）。只在嵌入管理系統時生效（entry.js 看 EMBED 才畫 .cbx）：
+   電腦版兩欄（左表單 460px、右本月摘要＋最近記的＋月結待辦），≤860px 一欄、本月摘要在最上面。
+   色票全部沿用 tokens／embed-dzy 的變數；字級一律 calc(Npx * var(--fz))。明細、月結分頁不套（它們不在 .cbx 裡）。 */
+body.embed .cbx{display:grid;grid-template-columns:460px minmax(0,1fr);grid-template-rows:auto auto auto 1fr;gap:0 14px;align-items:start;padding-bottom:env(safe-area-inset-bottom,0px)}
+body.embed .cbx>*{min-width:0}
+body.embed .cbx .cbx-form{grid-column:1;grid-row:1 / span 4;max-width:none;padding:18px;margin:0}
+body.embed .cbx .cbx-sumcard{grid-column:2;grid-row:1;padding:0;margin:0;border:0;box-shadow:var(--op-card-sh);border-radius:var(--op-card-r) var(--op-card-r) 0 0}
+body.embed .cbx .cbx-recent{grid-column:2;grid-row:2;padding:0;margin:0;border:0;box-shadow:var(--op-card-sh);border-radius:0 0 var(--op-card-r) var(--op-card-r)}
+body.embed .cbx .cbx-todo{grid-column:2;grid-row:3;margin:12px 0 0;padding:12px 18px;display:flex;align-items:center;gap:10px}
+body.embed .cbx .cbx-todo[hidden]{display:none}
+
+/* 本月摘要：三格攤平成一排大數字（沿用 #cbSum／.cb-sum 結構，記成功後 entry.js 會整塊換掉它） */
+body.embed .cbx .cb-sum{gap:10px;margin:0;padding:16px 18px}
+body.embed .cbx .cb-sum>div{background:none;border:0;border-radius:0;padding:0}
+body.embed .cbx .cb-sum span{font-size:calc(13px * var(--fz));font-weight:500}
+body.embed .cbx .cb-sum b{font-size:calc(21px * var(--fz));font-weight:700}
+body.embed .cbx .cb-sum b.minus{color:var(--op-danger)}
+
+/* 最近記的 */
+body.embed .cbx .cbx-rh{display:flex;align-items:center;gap:10px;padding:12px 18px 8px;border-top:1px solid var(--op-hair)}
+body.embed .cbx .cbx-rh h2{font-size:calc(16px * var(--fz));margin:0}
+body.embed .cbx .cbx-link{margin-left:auto;color:var(--op-link);font-weight:700;font-size:calc(14px * var(--fz));text-decoration:none;white-space:nowrap;padding:6px 0}
+body.embed .cbx .cbx-rl{list-style:none;margin:0;padding:0}
+body.embed .cbx .cbx-rl li{display:flex;align-items:center;gap:12px;padding:11px 18px;border-top:1px solid var(--op-hair)}
+body.embed .cbx .cbx-rl .d{flex:none;width:44px;color:var(--op-muted);font-size:calc(13px * var(--fz))}
+body.embed .cbx .cbx-rl .t{flex:1;min-width:0;line-height:1.35}
+body.embed .cbx .cbx-rl .n{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.embed .cbx .cbx-rl small{display:block;color:var(--op-muted);font-size:calc(12.5px * var(--fz));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.embed .cbx .cbx-rl .a{flex:none;font-weight:700;text-align:right}
+body.embed .cbx .cbx-rl .expense .a{color:var(--op-danger)}
+body.embed .cbx .cbx-empty{margin:0;padding:14px 18px 18px;color:var(--op-muted);font-size:calc(13.5px * var(--fz));border-top:1px solid var(--op-hair)}
+
+/* 月結待辦小卡 */
+body.embed .cbx .cbx-st{flex:none;font-size:calc(12.5px * var(--fz));font-weight:700;border-radius:6px;padding:3px 9px;background:var(--op-soft);color:var(--op-link)}   /* 原型 .st.s-b（藍底藍字） */
+body.embed .cbx .cbx-tt{min-width:0;overflow-wrap:anywhere}
+
+/* 表單 */
+body.embed .cbx .cbx-form .fld{margin-bottom:14px}
+body.embed .cbx .cbx-form .fld label{font-size:calc(13px * var(--fz));font-weight:600}
+body.embed .cbx .cbx-form .fld input,body.embed .cbx .cbx-form .fld select{min-height:44px}
+body.embed .cbx .cb-seg{display:flex;background:var(--op-seg);border-radius:var(--op-ctl-r);padding:3px;gap:0;margin-bottom:14px}
+body.embed .cbx .fld .cb-seg{margin-bottom:0}
+body.embed .cbx .cb-seg button{flex:1;min-width:0;min-height:44px;border:0;border-radius:8px;background:none;color:var(--op-ink);font-weight:600;padding:8px 6px;white-space:nowrap}
+body.embed .cbx .cb-seg button:first-child,body.embed .cbx .cb-seg button:last-child{border:0;border-radius:8px}
+body.embed .cbx .cb-seg button[aria-pressed=true],body.embed .cbx .cb-seg button.inc[aria-pressed=true]{background:#fff;color:var(--op-ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+body.embed .cbx .cbx-kind button[data-kind="支出"][aria-pressed=true]{color:var(--op-danger)}
+body.embed .cbx .cb-chips{margin:-4px 0 14px}
+body.embed .cbx .cb-chip{border:1px solid #e0e0e5;border-radius:16px;padding:3px 11px;background:#fff;font-size:calc(13px * var(--fz))}
+body.embed .cbx .cb-chip:hover{border-color:var(--op-primary);background:var(--op-soft)}
+body.embed .cbx .cbx-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+body.embed .cbx .cbx-amt{display:flex;align-items:center;gap:6px;border:1px solid var(--op-field);border-radius:var(--op-ctl-r);background:#fff;padding:0 12px;min-height:56px}
+body.embed .cbx .cbx-amt:focus-within{border-color:var(--op-primary);box-shadow:0 0 0 3px var(--op-soft)}
+body.embed .cbx .cbx-amt span{color:var(--op-muted);font-size:calc(20px * var(--fz));line-height:1}
+body.embed .cbx .cbx-amt input#cbAmount{border:0;box-shadow:none;background:none;padding:0;min-height:54px;min-width:0;width:100%;font-size:calc(26px * var(--fz));font-weight:700}
+body.embed .cbx #cbHint{margin:-4px 0 8px;min-height:0}
+body.embed .cbx #cbHint:empty{display:none}
+body.embed .cbx #cbPhotoNote{margin:8px 0 0}
+body.embed .cbx #cbPhotoNote:empty{display:none}
+body.embed .cbx .cb-tax{background:none;padding:0;margin:0 0 16px;font-size:calc(12.5px * var(--fz));color:var(--op-muted)}
+body.embed .cbx .cb-tax b{color:var(--op-ink)}
+body.embed .cbx .cbx-photo{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+body.embed .cbx .cbx-photo .btn{background:#fff;border:1.5px dashed var(--op-zero);color:var(--op-link);min-height:44px;padding:8px 6px;white-space:nowrap}
+body.embed .cbx .cbx-photo .btn:hover{background:var(--op-head)}
+body.embed .cbx #cbSubmit{margin-top:6px;min-height:48px;padding:12px}
+body.embed .cbx #cbClear{margin-top:6px;border:0;background:none;color:var(--op-link);min-height:44px;box-shadow:none}
+body.embed .cbx #cbClear:hover{background:none;text-decoration:underline}
+
+@media (max-width:860px){
+  body.embed .cbx{display:block;padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
+  body.embed .cbx .cbx-sumcard{margin-bottom:12px;border-radius:var(--op-card-r)}
+  body.embed .cbx .cb-sum{padding:12px 14px}
+  body.embed .cbx .cb-sum b{font-size:calc(17px * var(--fz))}
+  body.embed .cbx .cbx-form{padding:14px;margin-bottom:12px}
+  body.embed .cbx .cbx-recent{border-radius:var(--op-card-r)}
+  body.embed .cbx .cbx-rh,body.embed .cbx .cbx-rl li{padding-left:14px;padding-right:14px}
+  body.embed .cbx .cbx-todo{margin-top:12px}
+}
+@media (max-width:380px){
+  body.embed .cbx .cbx-pair{gap:8px}
+  body.embed .cbx .cbx-amt{padding:0 8px;gap:4px}
+  body.embed .cbx .cbx-amt input#cbAmount{font-size:calc(22px * var(--fz))}
+  body.embed .cbx .cbx-form input[type=date]{padding-left:8px;padding-right:6px}
+}

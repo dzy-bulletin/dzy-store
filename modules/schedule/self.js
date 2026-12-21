@@ -257,7 +257,7 @@ function drawSelf(ctx) {
     for (const d of periodDates(H.period)) {
       if (!openDay(d) || d < from) continue;
       const c = cells[d] || {};
-      if (c.t && !(c.t === 'W' && !c.s)) continue;      // 上班但沒選班別（2026-11-02 張淳：總部還沒建班別時按填入，平日全是沒班別的「班」）也當空白補上
+      if (c.t && !(c.t === 'W' && !c.s)) continue;      // 上班但沒選班別（2026-11-02 錢甲：總部還沒建班別時按填入，平日全是沒班別的「班」）也當空白補上
       out[d] = patternCell(d, sid);
     }
     if (!Object.keys(out).length) { say(part ? `${md(from)} 起沒有空白的天（今天和之前的格子不會填）` : '沒有空白的天'); return ctx.rerender(); }

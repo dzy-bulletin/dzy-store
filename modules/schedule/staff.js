@@ -33,7 +33,7 @@ export function renderStaff(ctx) {
   const onJob = D.staff.filter((st) => !isLeft(st)), gone = D.staff.filter(isLeft);
   const nameOf = (e) => (D.staff.find((s) => s.emp_id === e) || {}).name || e;
   const person = (emp) => D.staff.find((s) => s.emp_id === emp);
-  // 期中才報到的人，身分通常從報到日起算：要用報到日去找，不然期首那天找不到、卡片誤標「還沒設正職或計時」（2026-10-27 林秀縈：10/12 報到、身分 10/12 起，看 T00＝10/4 起時被誤標）
+  // 期中才報到的人，身分通常從報到日起算：要用報到日去找，不然期首那天找不到、卡片誤標「還沒設正職或計時」（2026-10-27 沈小明：10/12 報到、身分 10/12 起，看 T00＝10/4 起時被誤標）
   const effOf = (st) => termAt(D.terms, st.emp_id, st.hire_date && st.hire_date > asOf ? st.hire_date : asOf) || {};
   const slash = (d) => String(d).replace(/-/g, '/');
   const hoursOf = (t) => (t.target_min != null ? Math.round(t.target_min / 60) : t.kind === 'ft' ? 160 : null);     // 正職沒填＝預設 160（同欄位提示、rules.js）
@@ -256,7 +256,7 @@ export function renderStaff(ctx) {
           if (kind) await call('saveTerm', { term: { emp_id: emp, from_date: fromDate, kind, target_min: hrs(f('.f-target').value), week_min: hrs(f('.f-week').value), same_days: f('.f-same').checked, allowed_shifts: [...c.querySelectorAll('.f-al:checked')].map((x) => x.value),
           allowed_shifts_hol: [...c.querySelectorAll('.f-alh:checked')].map((x) => x.value), backup: kind === 'pt' && f('.f-bk').checked } });
         } catch (e) { throw new Error(`排班順位、報到日等已存；身分設定沒存：${e.message}`); }   // 兩段存檔不是一次完成，講清楚哪些已存（Codex 審查）
-        // 沒選身分：其他欄位照存，但要講清楚身分還沒存（2026-10-27 林秀縈：紅標還在、又沒提示，看起來像存失敗）
+        // 沒選身分：其他欄位照存，但要講清楚身分還沒存（2026-10-27 沈小明：紅標還在、又沒提示，看起來像存失敗）
         if (kind) { S.termSel = S.termSel || {}; S.termSel[emp] = fromDate || undefined; }
         const filledTxt = savedR && savedR.station_filled ? `，${savedR.station_filled} 個還沒選站的上班日已帶入預設站別` : '';   // 換預設站別時伺服器一起帶入（2026-10-31）
         const clearedTxt = savedR && savedR.cleared ? `，不在職日子還沒發布的班已清掉 ${savedR.cleared} 格` : '';   // 改了報到日／離職日，伺服器一起清（2026-11-27）

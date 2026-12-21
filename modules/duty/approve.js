@@ -18,6 +18,7 @@ import { planFlags, REASONS, pendSplit, planOtText, leftView as leftViewOf, appr
 import { leaveIncrements, leaveShort } from './leave-batch.js';
 import * as UX from './ux-b1.js';      // 考勤第 1 批（2026-12-02）：額度看副本、確認框改頁內提示、版本被退的重新載入（另起一行）
 import { pendingFor } from './pend-gate.js';
+import { over8On, over8Block, over8Of, over8Text, ft8RoundQ, OVER8_PREFIX } from './over8.js';      // 上班＋請假超過 8 小時擋核定（2026-12-19；mgr_day 該列帶 over8_on:1 才作用）
 import { reasonDefault, fillReasonDefault } from './ux4.js';      // 考勤第 4 批 A03（2026-12-02）
 import { capLockMark, capUnmatched } from './cap-note.js';      // 系統鎖卡標示（2026-11-23）
 import { ssoSwitch, setSession, toSession } from '../../js/auth.js';
@@ -877,6 +878,17 @@ function buildCard(emp, date, bopt) {
     if (old) old.replaceWith(el); else totalBox.append(el);
     totalBox.hidden = false;
   }
+  // 上班＋請假合計超過 8 小時（2026-12-19）：只有這一列帶 over8_on:1 才畫；已核定而且時段、假別都還沒改的卡不畫（舊資料一打開不要一片紅，已核定的不回頭）
+  const approvedKey = (ps, lv) => JSON.stringify([(ps || []).map(p => p.start + '-' + p.end), (lv || []).map(x => String(x.type) + ':' + (x.hours === '' || x.hours == null ? '' : Number(x.hours))).sort()]);
+  function over8Draw() {
+    if (!over8On(emp)) return;
+    const ps = readRows().filter(r => r.start && r.end).map(r => ({ start: r.start, end: r.end })), lv = leaveList();
+    if (emp.approved && approvedKey(ps, lv) === approvedKey(emp.approved.periods, C.leavesOf(emp.approved))) return;
+    const o8 = over8Of({ periods: ps, leaves: lv });
+    if (!o8) return;
+    totalBox.append(h('div', 'du-total-over', over8Text(o8), { 'data-over8': '1' }));
+    totalBox.hidden = false;
+  }
   function refresh() {
     ft8Ck = null;
     const rows = readRows();
@@ -895,6 +907,7 @@ function buildCard(emp, date, bopt) {
       if (cw) totalBox.append(h('div', 'du-total-cont', C.contBreakText(cw)));
     } else totalBox.classList.remove('over');
     ft8Draw(total);   // 正職上班日滿 8 小時（2026-11-13）：整天請假沒有時段也要顯示
+    over8Draw();   // 上班＋請假超過 8 小時（2026-12-19）：紅字、同「滿 10 小時」那區；已核定還沒改動的不顯示
     breakToggle.hidden = true;                      // 一顆鈕在「併成一段」與「插入休息」之間切換，兩個方向都回得去
     if (C.hasBreak(br)) {
       if (rows.length === 2 && C.gapIsBreak(br, rows[0].end, rows[1].start)) { breakToggle.hidden = false; breakToggle.dataset.mode = 'merge'; breakToggle.textContent = '今天沒休息 → 併成一段'; }
@@ -939,9 +952,12 @@ function buildCard(emp, date, bopt) {
       if (C.personalOver(d0, q0)) leaveNotes.push(C.personalOverText(emp.name, q0));
     }
     const t2 = tripH(), tot = periods.length ? C.analyzePeriods(periods) : null, cw = periods.length ? C.contBreakWarn(periods) : null;
-    return UX.preNotes({ name: emp.name, periods, leaves: lv, lvText: C.leavesText(lv), tripH: t2, totals: tot,
+    const pn = UX.preNotes({ name: emp.name, periods, leaves: lv, lvText: C.leavesText(lv), tripH: t2, totals: tot,
       dayOver: tot ? C.dayLoadOver(emp, tot.totalH + t2, lv) : false, dayOverText: C.dayOverText(emp), contText: cw ? C.contBreakText(cw) : '',
       dupLine: C.dupConfirmLine(dupGroups, dupPicks), openSeg: hasOpenSeg, leaveNotes });
+    // 上班日有已核准加班單、目前填的時段沒有涵蓋它（2026-12-19）：加班單只是憑證、不自動帶進時段（2026-11-23），主管沒注意直接送出時數會比以前少。只提示、不擋；休假日（另有擋下句）與已核定的不提示
+    if (!offDay && !emp.approved && (periods.length || !lv.length)) { const ot = C.otNotInPeriodsText(card.__dayReqs, periods); if (ot) pn.info.push(ot); }
+    return pn;
   };
   const paintNote = () => {
     if (readOnly) { noteEl.hidden = true; warnOn = false; return; }
@@ -1399,7 +1415,7 @@ function buildCard(emp, date, bopt) {
     if (gapM) {
       kind.value = 'leave';
       if ([...lt.options].some(o => o.value === '補休')) lt.value = '補休';
-      hr.value = String(C.ft8Round(Number(gapM[1])));
+      hr.value = String(over8On(emp) ? ft8RoundQ(Number(gapM[1])) : C.ft8Round(Number(gapM[1])));      // 開關開：往上取到 0.25（不然「還差 0.25」預填 0.5、送出又被「上班＋請假超過 8 小時」擋）
     }
     kind.onchange = mt.onchange = plPick.onchange = sync; sync();
     go.onclick = () => inflight(async () => {
@@ -1521,6 +1537,7 @@ function buildCard(emp, date, bopt) {
       if (s && e) periods.push({ start: s, end: e }); else if (s || e) half = true;
     });
     if (half) return say('bad', '✕ 有一段只填了上班或下班時間，請補齊兩邊，或按該段的 － 移除。');
+    { const o8 = over8Block(emp, { periods, leaves: lv }); if (o8) return say('bad', '✕ ' + OVER8_PREFIX + o8); }      // 上班＋請假合計超過 8 小時：先擋（伺服器送出時照擋；沒帶 over8_on＝跳過）
     if (C.offDayNoProof({ offDay, segments: emp.segments, reqs: card.__dayReqs, date, empId: emp.emp_id, leaveDay: C.planIsLeaveDay(emp.plan), hours: C.sumPeriods(periods).total + tripH() })) return say('bad', '✕ ' + C.OFF_NO_PROOF_TEXT);      // 班表休假只有加班單不給核定（2026-11-23 Eason；範圍與字 2026-11-30 主管定案）
     // 第三輪審查：送出的內容以「現在畫面上的」為準；中間每個等待（確認框、重讀）之後都要跟這份一樣才送
     const formNow = () => { const ps = []; periodRows.querySelectorAll('.du-prow').forEach(r => { const a = r.querySelector('.p-start').value, b = r.querySelector('.p-end').value; if (a && b) ps.push([a, b]); }); return JSON.stringify([ps, leaveList(), lateIn.value, diffIn.value.trim(), JSON.stringify(dupPicks || null)]); };
@@ -1660,6 +1677,7 @@ function buildCard(emp, date, bopt) {
   };
   card.__applyReq = reqs => {
     card.__dayReqs = reqs || [];
+    syncLabel();      // 上班日加班單提示（noteData）要等申請讀到才算得出來（2026-12-19）
     if (badgeNow) setBadge(badgeNow.approved, badgeNow.leaves);
     if (!reqs || !reqs.length || card.__reqApplied) return;
     card.__reqApplied = true;
