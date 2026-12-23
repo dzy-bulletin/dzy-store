@@ -36,7 +36,7 @@ footer{text-align:center;color:var(--muted);font-size:12.5px;margin-top:20px}
 <header><h1>門市操作手冊</h1><p>登入、貨單辨識、收支登記、耗損登記</p></header>
 <div class="wrap">
 <nav class="toc" aria-label="目錄"><b>想看哪一段</b>
-  <a href="#login">登入與改密碼</a><a href="#home">首頁</a><a href="#purchase">貨單辨識</a><a href="#cashbook">收支登記</a><a href="#duty">出勤核定</a><a href="#transfer">門市調撥</a><a href="#loss">耗損登記</a><a href="#inventory">庫存盤點</a><a href="#board">叫貨看板</a><a href="#schedule">自動排班</a><a href="#staff">新進與離職同仁</a><a href="#person">用個人帳號登入</a><a href="#help">遇到問題</a></nav>
+  <a href="#login">登入與改密碼</a><a href="#home">首頁</a><a href="#purchase">貨單辨識</a><a href="#cashbook">收支登記</a><a href="#duty">出勤核定</a><a href="#transfer">門市調撥</a><a href="#loss">耗損登記</a><a href="#inventory">庫存盤點</a><a href="#board">叫貨看板</a><a href="#vorder">廠商叫貨</a><a href="#schedule">自動排班</a><a href="#staff">新進與離職同仁</a><a href="#person">用個人帳號登入</a><a href="#help">遇到問題</a></nav>
 
 <section id="login"><h2>一、登入與改密碼</h2>
   <h3>第一次登入</h3>
@@ -159,7 +159,7 @@ footer{text-align:center;color:var(--muted);font-size:12.5px;margin-top:20px}
     <li>以前收藏的「出勤核定」舊網址，點進去會看到同樣的提示和前往按鈕。</li>
     <li>首頁的「沒核定天數」「加班請假申請待審」「新手機等核准」提醒，也改在管理系統首頁看。</li>
   </ul>
-  <div class="tip">這個頁面的其他功能（貨單、收支等）操作不變。自動排班也已搬到管理系統，見「十、自動排班」。</div>
+  <div class="tip">這個頁面的其他功能（貨單、收支等）操作不變。自動排班也已搬到管理系統，見「十一、自動排班」。</div>
 </section>
 
 <section id="transfer"><h2>六、門市調撥</h2>
@@ -278,7 +278,62 @@ footer{text-align:center;color:var(--muted);font-size:12.5px;margin-top:20px}
   <figure class="shot"><img src="img/guide/27-board-detail.jpg" width="780" height="1688" loading="lazy" alt="點當期使用的數字，跳出每天用量明細"><figcaption>點數字看每天明細</figcaption></figure>
 </section>
 
-<section id="schedule"><h2>十、自動排班</h2>
+<section id="vorder"><h2>十、廠商叫貨</h2>
+  <p>選廠商、填數量，系統算出估計金額、做成一張叫貨單。<b>系統不會自己送給廠商</b>，要你自己傳到廠商的 LINE 群組。目前只有<b>光復店</b>有廠商清單。</p>
+  <h3>在哪裡、誰能用</h3>
+  <ul>
+    <li>左側欄（手機是底部「功能」）的 <b>廠商叫貨</b>。要總部先幫你們店打開才看得到。</li>
+    <li>要用<b>自己的管理系統個人帳號</b>進來（見「十三、用個人帳號登入、本店同仁權限」）。</li>
+    <li>本店同仁（含店長）和管這家店的總監可以用，不用店長逐人分配。</li>
+    <li>門市共用帳號（店號＋密碼登入）、別店來支援的同仁、督導、人資主管不能用。</li>
+  </ul>
+  <h3>叫一次貨</h3>
+  <ol>
+    <li>點 <b>廠商叫貨</b>，選一家廠商。</li>
+    <li>填數量：按品項旁的 <span class="btn">−</span>、<span class="btn">＋</span>，或直接打數字（最多 999，小數最多 2 位）。
+      <ul>
+        <li><span class="btn">帶入上次進貨量</span>：填入這家最近一次進貨那天的數量（有紀錄才有這顆鈕）。</li>
+        <li><span class="btn">清單沒有，自己加一項</span>：填品名、單位後按 <span class="btn">加入</span>，數量先帶 1，沒有單價。</li>
+        <li><span class="btn">清空</span>：清掉這一家的數量。帶入或清空按錯了，馬上按 <span class="btn">復原</span>。</li>
+      </ul>
+    </li>
+    <li>手機按最下面的 <span class="btn">看叫貨單</span>（電腦寬畫面的叫貨單就在右邊）。</li>
+    <li>看一下 <b>希望到貨日</b>（預設明天），填 <b>叫貨人</b>，有話要跟廠商說填 <b>備註</b>，再看預覽圖對不對。</li>
+    <li>按 <span class="btn">傳到 LINE 群組</span>，在手機跳出的分享畫面選 LINE、選廠商群組送出。沒有這顆鈕就按 <span class="btn">存成圖片</span>，再到廠商群組傳那張圖。</li>
+  </ol>
+  <p>也可以用 <span class="btn">存成 PDF</span>（只存檔）、<span class="btn">複製圖片</span> 或 <span class="btn">複製文字</span>（複製後到群組貼上）。</p>
+  <div class="warn">系統不會幫你送出，也不會留叫貨紀錄。傳完請到廠商群組確認那張單真的傳出去了。</div>
+  <h3>金額是估的</h3>
+  <ul>
+    <li>單價是最近一次<b>已入帳</b>進貨單上的單價，實際金額以廠商的單據為準。</li>
+    <li>寫 <b>沒有單價</b> 的品項照樣可以叫，但<b>不算進總額</b>，合計旁會寫「另有 N 項沒有單價」。沒入帳過、進貨單上的單位跟清單不同，都會沒有單價。</li>
+    <li>寫「單價未稅，合計另加 5% 稅」的廠商，總額已經把稅加上去。</li>
+    <li>叫貨單（圖片、PDF、複製文字）<b>預設不含金額</b>。打開 <b>單子顯示金額</b> 才會印出單價和合計；換廠商、或離開「廠商叫貨」再進來，會自動關掉。傳給廠商前請看一下預覽。</li>
+  </ul>
+  <h3>填到一半離開</h3>
+  <ul>
+    <li>填的內容存在<b>這台裝置</b>，關掉再開還在；換一支手機看不到。</li>
+    <li>超過 12 小時沒改，數量和備註會清掉；過了的到貨日會改成明天。</li>
+    <li>傳完<b>不會自動清空</b>，要重叫請先按 <span class="btn">清空</span>。</li>
+  </ul>
+  <h3>常見狀況</h3>
+  <ul>
+    <li><b>看不到「廠商叫貨」</b>：確認是用自己的個人帳號登入、店裡的「功能開關」沒有關掉、店長沒有把你的權限設成全部關。都沒問題就請找管理者。</li>
+    <li><b>這家店還沒設定廠商</b>：這家店還沒有廠商清單。</li>
+    <li><b>現在抓不到單價，先照數量叫貨</b>：數量照填、單子照傳，只是沒有金額。</li>
+    <li><b>整頁讀不到</b>：按 <span class="btn">重新讀取</span>。</li>
+    <li><b>分享、存圖的按鈕按不下去</b>：還沒填數量，或圖片、價格還在更新，等一下。</li>
+    <li><b>叫貨單剛更新，請再按一次</b>：照做就好。</li>
+    <li><b>不能直接分享，請用「存成圖片」</b>：存圖後自己到群組傳，或長按預覽圖儲存。</li>
+    <li><b>分享畫面按了取消</b>：什麼都沒送出，數量還在，要傳再按一次。</li>
+    <li><b>有 N 項單位變了，請重新填數量</b>：照上面列的品名重新填。</li>
+    <li><b>有 N 項暫時讀不到</b>：叫貨單裡沒有這幾項，傳之前請自己加一項，或另外跟廠商說。</li>
+    <li><b>這台裝置存不了草稿</b>：重新整理內容會不見，填完直接傳。</li>
+  </ul>
+  <figure class="shot"><img src="img/guide/38-vorder-sheet.jpg" width="780" height="2070" loading="lazy" alt="廠商叫貨的叫貨單畫面：希望到貨日、叫貨人、備註、單子顯示金額開關、叫貨單預覽與分享按鈕"><figcaption>叫貨單（示範資料）</figcaption></figure>
+</section>
+
+<section id="schedule"><h2>十一、自動排班</h2>
   <p>自動排班（班表、指定休假和人力需求、同仁、班別和工作站設定）已統一搬到<b>管理系統</b>：<b>人資部門 → 排班管理</b>，請到那裡操作。這裡的選單不再有「自動排班」，操作方式與規則不變，只是換了入口。</p>
   <ul>
     <li>管理系統網址：<code>https://dzy.mozhuting.com/#/schedule</code>（用自己的管理系統帳號登入；多家店的人在頁面上方用「換店」切換）。</li>
@@ -312,7 +367,7 @@ footer{text-align:center;color:var(--muted);font-size:12.5px;margin-top:20px}
   <figure class="shot"><img src="img/guide/37-schedule-station-setup.jpg" width="780" height="1688" loading="lazy" alt="班別和工作站設定最下面的工作站別區塊"><figcaption>班別和工作站設定：工作站別</figcaption></figure>
 </section>
 
-<section id="staff"><h2>十一、新進與離職同仁</h2>
+<section id="staff"><h2>十二、新進與離職同仁</h2>
   <p><b>新同仁請統一在管理系統新增</b>，營運系統只當備案。報到後的身分、排班資料與離職日在管理系統 <b>排班管理 › 同仁</b> 處理。</p>
   <h3>新進同仁（建議：管理系統）</h3>
   <ol>
@@ -344,7 +399,7 @@ footer{text-align:center;color:var(--muted);font-size:12.5px;margin-top:20px}
   <figure class="shot"><img src="img/guide/28-schedule-hire.jpg" width="780" height="1688" loading="lazy" alt="自動排班 › 同仁：新增同仁"><figcaption>新增同仁：上方「到管理系統新增（建議）」，備案表單收合在下方</figcaption></figure>
 </section>
 
-<section id="person"><h2>十二、用個人帳號登入、本店同仁權限</h2>
+<section id="person"><h2>十三、用個人帳號登入、本店同仁權限</h2>
   <p>總部開通「管理系統帳號登入」之後，登入畫面會多一個 <span class="btn">用管理系統帳號登入</span>。用自己的管理系統帳號進來，系統就知道<b>是誰</b>在操作：店內操作紀錄都會記你的名字（出勤核定本身已搬到管理系統考勤管理），也不用再輸入排班用的核定密碼。</p>
   <h3>怎麼登入</h3>
   <ol>
@@ -375,7 +430,7 @@ footer{text-align:center;color:var(--muted);font-size:12.5px;margin-top:20px}
   <div class="tip">人員轉調或離職後，原本的主管就看不到他；還沒核完的出勤，請人資主管或管理員補核。</div>
 </section>
 
-<section id="help"><h2>十三、遇到問題</h2>
+<section id="help"><h2>十四、遇到問題</h2>
   <ul>
     <li><b>登入不了</b>：確認門市代號、密碼。忘記密碼請找管理者重設。被鎖住時，確認密碼正確再輸入一次就能進去。</li>
     <li><b>左側欄看不到某個系統</b>：那項功能還沒開給你們店，請洽管理者。</li>
