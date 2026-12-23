@@ -10,6 +10,7 @@ import { isVoteDay } from '../modules/duty/vote-days.js';      // 投票日不�
 import { tripCoverCards } from '../modules/duty/trip-cover.js';      // 出差單蓋住卡差（2026-12-07，同打卡端 tripCoverLeft_；e2e 設 d.tripCover 才開）
 import { cardDiffs } from '../modules/duty/core-calc.js';      // 每張卡跟核定差（同打卡端 reqCardDiffs_）   // 假別名稱沿用內建清單，假後端的「薪酬假別表」預設就是這些
 import { inventory as invMock, homeItems as invHome } from './mock-inventory.js';   // 庫存盤點假後端（另一支檔案）
+import { vorderMock } from './mock-vorder.js';   // 廠商叫貨假後端（另一支檔案；單價全是假的）
 import { hqCfg, hqAct } from './mock-hq.js';      // 總部同仁出差單（2026-11-27）
 import { over8Of, over8Text, OVER8_PREFIX } from '../modules/duty/over8.js';      // 上班＋請假超過 8 小時擋核定（2026-12-19，同伺服器 proxy/duty.js；e2e 設 window.__over8On＝true 才開）
 const KEY = 'dzystore_mockdb';
@@ -18,6 +19,8 @@ const E2E = () => (typeof window !== 'undefined' && window.__E2E_DATA) || {};
 const clone = x => JSON.parse(JSON.stringify(x));
 const DB_VERSION = 15;   // 資料結構／預設名稱改版就加 1：舊瀏覽器留的舊資料版本不符，整包重建
 const MODS = ['purchase', 'cashbook', 'duty', 'transfer', 'loss', 'inventory', 'board', 'schedule'];
+// 預設不開、管理者逐店打開的功能（同伺服器「預設全部關」）：示範帳號與介面卡片都沒有，e2e 要用時自己加進假資料庫
+const OPT_IN = ['vorder'], ALL_MODS = [...MODS, ...OPT_IN];
 const LABELS = { purchase: '貨單辨識', cashbook: '收支登記', duty: '出勤核定', transfer: '門市調撥', loss: '耗損登記', inventory: '庫存盤點', board: '叫貨看板', schedule: '自動排班' };
 const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n))).map(b => b.toString(16).padStart(2, '0')).join('');
 const ok = data => ({ ok: true, data: data === undefined ? {} : data });
@@ -96,7 +99,9 @@ function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (
 const rid = () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'.split('').sort(() => Math.random() - .5).slice(0, 10).join('');
 // 生效中的功能＝管理者開通的（features）減掉門市自己關掉的（storeOff）；與伺服器 featuresOf 一致
 const eff = a => a.features.filter(f => !(a.storeOff || []).includes(f));
-const pub = (a, token) => ({ code: a.code, name: a.name, role: a.role, brand: a.brand, mustChangePassword: a.must, features: eff(a), ...(token ? { token: token.token, expiresAt: token.expiresAt } : {}) });
+// 門市共用帳號、後台管理者沒有個人身分，不可用廠商叫貨（同 server/auth.js loginFeatures；開關在 server/vorder-access.js）
+const loginFeatures = a => eff(a).filter(f => f !== 'vorder');
+const pub = (a, token) => ({ code: a.code, name: a.name, role: a.role, brand: a.brand, mustChangePassword: a.must, features: loginFeatures(a), ...(token ? { token: token.token, expiresAt: token.expiresAt } : {}) });
 let curActor = null;   // 個人登入的姓名（寫進操作紀錄的「操作人」；門市登入沒有＝畫面顯示「門市帳號」）
 function log(code, module, action, okk, error, actor) { db.audit.unshift({ at: new Date().toISOString(), code, module, action, ok: okk, ms: 5, error: error || '', ...((actor || curActor) ? { actor: actor || curActor } : {}) }); db.audit.length = Math.min(db.audit.length, 500); }
 // 個人帳號登入的假後端放在 mock-person.js（用到才載入）。PM＝已載入的模組
@@ -194,21 +199,23 @@ function route(method, p, q, b, token) {
     if (me.role !== 'store') return fail('FORBIDDEN', '管理者帳號請到後台管理的功能開關設定');
     if (per && !pa.isManager) return fail('FORBIDDEN', '只有這家店的店長可以開關功能');
     me.storeOff = me.storeOff || [];
-    if (method === 'GET') return ok({ items: MODS.filter(f => f !== 'duty' && f !== 'schedule' && me.features.includes(f)).map(id => ({ id, on: !me.storeOff.includes(id) })) });
+    if (method === 'GET') return ok({ items: ALL_MODS.filter(f => f !== 'duty' && f !== 'schedule' && (f !== 'vorder' || per) && me.features.includes(f)).map(id => ({ id, on: !me.storeOff.includes(id) })) });
     if (method === 'POST') {
       if (typeof b.on !== 'boolean') return fail('BAD_INPUT', '開關狀態必須是 true 或 false');
       if (b.feature === 'duty') return fail('BAD_INPUT', '出勤核定由管理系統考勤管理統一管理');   // 與伺服器一致（2026-10-24，spec §17.4）
       if (b.feature === 'schedule') return fail('BAD_INPUT', '自動排班由管理系統排班管理統一管理');
-      if (!MODS.includes(b.feature) || !me.features.includes(b.feature)) return fail('BAD_INPUT', '這個功能沒有開通，要使用請洽管理者');
+      if (!ALL_MODS.includes(b.feature) || !me.features.includes(b.feature)) return fail('BAD_INPUT', '這個功能沒有開通，要使用請洽管理者');
       me.storeOff = me.storeOff.filter(f => f !== b.feature);
       if (!b.on) me.storeOff.push(b.feature);
-      log(me.code, 'settings', 'features', true); return ok({ features: eff(me) });
+      log(me.code, 'settings', 'features', true);
+      const vo = !!per && PM.access(db, per, s.code, eff).features.includes('vorder');      // 改完開關再算一次（同伺服器）
+      return ok({ features: eff(me).filter(f => f !== 'vorder' || vo) });
     }
   }
   if (method === 'GET' && p === '/home') return ok(homeFor(mx));
   let m = p.match(/^\/m\/(\w+)\/(\w+)$/);
   if (method === 'POST' && m) {
-    if (!MODS.includes(m[1]) || !eff(mx).includes(m[1])) return fail('FORBIDDEN', '這家店沒有開通這個功能');
+    if (!ALL_MODS.includes(m[1]) || !eff(mx).includes(m[1]) || (m[1] === 'vorder' && !per)) return fail('FORBIDDEN', '這家店沒有開通這個功能');
     if ((db.fail || []).includes(m[1] + '/' + m[2])) return fail('UPSTREAM', '伺服器暫時沒有回應，請稍後再試');   // e2e 用：db.fail = ['模組/動作'] 讓那個動作失敗
     if (m[1] === 'duty' && s.dutyMust) return fail('DUTY_MUST_CHANGE', '請先把出勤核定通行碼改成自己的');
     if (m[1] === 'duty' && !s.duty) return fail('FORBIDDEN', '請先輸入出勤核定通行碼');
@@ -289,6 +296,7 @@ function route(method, p, q, b, token) {
     if (m[1] === 'inventory') return invMock(m[2], mx, b, db);
     if (m[1] === 'loss') return lossMock(m[2], mx, b, db);
     if (m[1] === 'board') return boardMock(m[2], mx, b, db);
+    if (m[1] === 'vorder') return vorderMock(m[2], mx, b, db);
     if (m[1] === 'schedule' && !per && me.role === 'store' && !['load', 'dayPlan', 'annual', 'lockLog'].includes(m[2])) return fail('FORBIDDEN', '排班請用管理系統個人帳號：人資部門 → 排班管理');   // 門市帳號（共用店號）不能排班，同 server/schedule.js mod()
     if (m[1] === 'schedule' && per && !pa.scheduleAdmin && !['load', 'dayPlan', 'annual', 'lockLog'].includes(m[2]) && !/^(self|fixed)[A-Z]/.test(m[2]) && !(pa.shiftAdmin && ['saveShift', 'shiftUses', 'deleteShift'].includes(m[2]))) return fail('FORBIDDEN', '只有本店店長、人資主管或管理員可以排班，你只能查看');   // 同 server/schedule.js mod()（總部總監 shiftAdmin 只多放行 saveShift）
     if (m[1] === 'schedule' && per && !pa.scheduleAdmin && me.mode === 'self' && ['load', 'annual', 'lockLog'].includes(m[2])) return fail('FORBIDDEN', '總部的班表請到「我的班表」查看');   // 同 server/schedule.js mod()：總部整店班表只給能排班的人
@@ -372,7 +380,7 @@ function admin(method, p, q, b, me) {
   if (method === 'POST' && p === '/admin/features') {
     const a = acc(); if (!a) return fail('NOT_FOUND', '找不到這個帳號');
     const before = a.features;
-    a.features = MODS.filter(x => (b.features || []).includes(x));
+    a.features = ALL_MODS.filter(x => (b.features || []).includes(x));
     a.storeOff = (a.storeOff || []).filter(f => before.includes(f) && a.features.includes(f));   // 只保留「原本就開通、這次仍開通」的關閉紀錄
     log(me.code, 'admin', 'features', true); return ok();
   }

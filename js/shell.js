@@ -42,7 +42,7 @@ function route() {
 }
 export function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 
-const NAV_ICONS = { staffperm: '👥', home: '🏠', purchase: '🧾', cashbook: '💰', duty: '🕒', transfer: '🔄', loss: '🗑️', inventory: '📦', board: '📋', schedule: '📅', checklist: '✅', admin: '⚙️' };
+const NAV_ICONS = { staffperm: '👥', home: '🏠', purchase: '🧾', cashbook: '💰', duty: '🕒', transfer: '🔄', loss: '🗑️', inventory: '📦', board: '📋', schedule: '📅', checklist: '✅', vorder: '🚚', admin: '⚙️' };
 // 左側深色側邊欄（外觀正本 ~/mala-clock-in/payroll.html .sidebar）：品牌→首頁→有開的系統→（管理者）後台管理→使用者區
 function sidebarHtml(s, cur) {
   const mods = visibleCards(UI.cards, s.features, MODULES.map(m => m.id), id => (ONLY ? id !== ONLY : !!MOVED[id]));   // ?only=…：只剩該功能；一般模式不列已移到管理系統的出勤核定、自動排班（2026-10-24）

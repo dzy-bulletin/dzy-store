@@ -76,6 +76,10 @@ export function access(db, p, code, eff) {
   }
   if (dutyEntry && upper.includes('duty') && !feats.includes('duty')) feats.push('duty');
   if (schedEntry && upper.includes('schedule') && !feats.includes('schedule')) feats.push('schedule');
+  // 廠商叫貨：真正的規則在 server/vorder-access.js，這裡只讓示範身分裡一定符合的人看得到（本單位同仁、管這家店的總監＝dirStores、系統管理者；全部關的除外），不逐人分配
+  const own = db.storePerm[code + '|' + p.sub];
+  feats = feats.filter(f => f !== 'vorder');
+  if (upper.includes('vorder') && !(own && own.kind === 'home' && own.mode === 'deny') && (isAdmin || (!hr && ((!!unit && p.unit === unit) || (p.dirStores || []).includes(code))))) feats.push('vorder');
   feats = Array.from(new Set(feats)).sort();
   return { features: feats, canVoid: isManager || (!!unit && p.void_units.includes(unit)), isManager, scheduleAdmin: isManager || hr || isAdmin || schedUnit, shiftAdmin, dutyManager: isManager || hr || isAdmin,
     schedMode: acc.mode || 'store', selfIds: selfList.map(x => x.emp_id), selfAuto: selfList.filter(x => x.approval === false).map(x => x.emp_id), approveIds: approveList.map(x => x.emp_id), approveAll: hr || isAdmin };
@@ -93,6 +97,7 @@ export function storesOf(db, p, eff) {
   Object.keys(db.storePerm).forEach(k => { const [c, s] = k.split('|'); if (s === p.sub && db.storePerm[k].kind === 'support') cand.add(c); });
   (p.attStores || []).forEach(c => cand.add(c));
   (p.hqStores || []).forEach(c => cand.add(c));      // 總部自填／央廚固定排班的店
+  (p.dirStores || []).forEach(c => { if (db.accounts[c] && eff(db.accounts[c]).includes('vorder')) cand.add(c); });      // 開了廠商叫貨的店：管它的總監一定選得到（同 server/person.js storesFor）
   const order = { mala: 1, mzt: 2, yiwu: 3, cf: 4 };
   return [...cand].filter(c => db.accounts[c] && access(db, p, c, eff).features.length)
     .sort((a, b) => (order[db.accounts[a].brand] || 5) - (order[db.accounts[b].brand] || 5) || (a < b ? -1 : 1)).map(c => { const f = access(db, p, c, eff).features; return { code: c, name: db.accounts[c].name, duty: f.includes('duty'), schedule: f.includes('schedule') }; });
@@ -176,7 +181,7 @@ export function storePermRoute(db, method, p, q, b, s, per, me, eff, log) {
     setBy = 'admin:' + me.code;
   } else return fail('FORBIDDEN', '只有這家店的店長可以設定同仁權限');
   const unit = unitOf(db, code);
-  const assignable0 = eff(db.accounts[code]).filter(f => f !== 'duty' && f !== 'schedule');
+  const assignable0 = eff(db.accounts[code]).filter(f => f !== 'duty' && f !== 'schedule' && f !== 'vorder');
   const assignable = assignable0.includes('inventory') ? [...assignable0, 'price_confirm'] : assignable0;   // 照 server/store-perm.js：價格確認跟著庫存盤點
   const roster = () => Object.keys(db.personas).map(sub => personaOf(db, sub)).filter(x => x.unit === unit && x.active !== false && x.title)
     .map(x => ({ sub: x.sub, emp_no: x.sub, name: x.name, title: x.title })).sort((a, c) => (a.sub < c.sub ? -1 : 1));
@@ -184,6 +189,7 @@ export function storePermRoute(db, method, p, q, b, s, per, me, eff, log) {
     if (!Array.isArray(list) || list.some(f => typeof f !== 'string')) return fail('BAD_INPUT', '功能清單格式不正確');
     if (list.includes('schedule')) return fail('FORBIDDEN', '自動排班由管理系統排班管理統一管理');
     if (list.some(f => f === 'duty' || f === 'cashbook.void')) return fail('FORBIDDEN', '出勤核定與收支作廢由總部設定，店長不能分配');
+    if (list.includes('vorder')) return fail('FORBIDDEN', '廠商叫貨本單位同仁都能用，不用逐人分配');
     const bad = list.find(f => !assignable.includes(f));
     if (bad) return fail(['purchase', 'cashbook', 'transfer', 'loss', 'inventory', 'board'].includes(bad) ? 'FORBIDDEN' : 'BAD_INPUT', '這家店沒有開通這個功能，不能分配（' + bad + '）');
     return null;

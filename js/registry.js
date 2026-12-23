@@ -9,6 +9,7 @@ export const MODULES = [
   { id: 'board',     label: '叫貨看板', desc: '墨竹亭總部叫貨看板', load: () => import('../modules/board/index.js') },
   { id: 'schedule',  label: '自動排班', desc: '四週變形排班、LINE 班表', load: () => import('../modules/schedule/index.js') },
   { id: 'checklist', label: '開收班巡檢', desc: '開班、收尾檢查與簽名', load: () => import('../modules/checklist/index.js') },
+  { id: 'vorder', label: '廠商叫貨', desc: '填數量、產生叫貨單傳給廠商', load: () => import('../modules/vorder/index.js') },
 ];
 export const ADMIN_TABS = [
   { id: 'accounts', label: '帳號' }, { id: 'features', label: '功能開關' }, { id: 'duty', label: '出勤核定密碼' }, { id: 'alias', label: '門市對照' },

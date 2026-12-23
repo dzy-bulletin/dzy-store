@@ -1,0 +1,174 @@
+/* 廠商叫貨（2026-12-23）。外觀照定案畫面（淺灰底、白區塊、近黑文字，只有主按鈕是紅色，不用黃色、不用外殼的品牌色）。
+   全部限定在 .vo 底下；class 一律 vo- 開頭。三欄／單欄看 .vo-cq 容器寬度（container query），不看視窗寬。
+   app.css／embed-dzy.css 對 input 有全域樣式（含黃色焦點框），所以輸入框用 body .vo.vo.vo 提高優先度蓋掉。 */
+/* 叫貨頁的外圍（外殼內容區與整頁）跟叫貨頁同一個淺灰底，不露出外殼的米色；畫面上有叫貨頁才生效，換到別的功能自然還原 */
+.main-wrap:has(.vo),body:has(.vo){background:#f5f5f7}
+.vo{--vo-ink:#171a20;--vo-mut:#66676c;--vo-line:#e4e4e8;--vo-fill:#f0f0f3;--vo-soft:#e6e6ea;--vo-red:#e8380d;--vo-pad:16px;--vo-top:0px;
+  background:#f5f5f7;color:var(--vo-ink);border-radius:18px;padding:var(--vo-pad);font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;
+  font-size:calc(17px * var(--fz));line-height:1.45;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;color-scheme:light}
+.vo *{box-sizing:border-box;min-width:0}
+.vo [hidden]{display:none!important}
+.vo ::selection{background:var(--vo-ink);color:#fff}
+.vo button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+.vo button:disabled{cursor:default}
+.vo summary{cursor:pointer}
+.vo :focus-visible{outline:3px solid #171a2066;outline-offset:2px}
+.vo h1,.vo h2,.vo p{margin:0;font-weight:400}
+.vo h1,.vo h2{font-weight:600}
+.vo svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.vo .vo-cq{container:vo / inline-size}
+
+.vo .vo-head{display:flex;align-items:center;gap:32px;padding:8px 8px 20px}
+.vo .vo-logo{height:80px;width:auto;display:block}
+.vo .vo-head h1{font-size:calc(40px * var(--fz));line-height:1.1}
+.vo .vo-head p{color:var(--vo-mut);font-size:calc(19px * var(--fz));margin-top:4px}
+.vo .vo-all{margin-left:auto;text-align:right;color:var(--vo-mut)}
+.vo .vo-all b{display:block;font-weight:600;font-size:calc(40px * var(--fz));line-height:1.1;color:var(--vo-ink)}
+.vo .vo-all small{display:block;font-size:calc(14px * var(--fz))}
+
+.vo .vo-app{--vo-cols:1;display:block}
+.vo .vo-nav,.vo .vo-main,.vo .vo-tile{background:#fff;border-radius:18px}
+.vo .vo-left{margin:0}
+.vo .vo-nav{padding:10px}
+.vo .vo-v{width:100%;display:flex;align-items:center;gap:10px;text-align:left;min-height:56px;padding:6px 14px;border-radius:12px;position:relative;transition:background .2s}
+.vo .vo-v span{flex:1;font-size:calc(18px * var(--fz));font-weight:500;line-height:1.3;overflow-wrap:anywhere}
+.vo .vo-v small{display:block;font-size:calc(14px * var(--fz));font-weight:400;color:var(--vo-mut)}
+.vo .vo-v em{font-style:normal;text-align:right;font-weight:500;line-height:1.3}
+.vo .vo-v svg{width:16px;color:#a2a3a5}
+.vo .vo-v:hover{background:#f5f5f7}
+.vo .vo-main{padding:24px 28px 32px}
+.vo .vo-bar2{display:flex;align-items:center}
+.vo .vo-bar2 h2{font-size:calc(34px * var(--fz));line-height:1.15;flex:1;overflow-wrap:anywhere}
+.vo .vo-ic{width:44px;height:44px;display:none;place-items:center}
+.vo .vo-tools{display:flex;align-items:center;gap:10px;margin:16px 0 6px}
+body .vo.vo.vo input.vo-f{font-family:inherit;font-size:calc(17px * var(--fz));color:var(--vo-ink);width:100%;max-width:100%;min-height:46px;border:0;border-radius:12px;background:var(--vo-fill);padding:0 14px;box-shadow:none}
+body .vo.vo.vo input.vo-f:focus{outline:0;box-shadow:inset 0 0 0 2px var(--vo-ink)}
+.vo .vo-f::placeholder{color:var(--vo-mut);opacity:1}
+.vo .vo-tools .vo-find{flex:1 1 100px;-webkit-appearance:none;appearance:none}
+.vo .vo-pill{flex:none;min-height:46px;padding:0 16px;border-radius:12px;background:var(--vo-fill);font-weight:500;margin-left:auto;transition:background .2s}
+.vo .vo-pill:hover{background:var(--vo-line)}
+.vo .vo-tx{min-height:44px;padding:0 6px;color:var(--vo-mut)}
+.vo .vo-tx:hover{color:var(--vo-ink)}
+.vo .vo-info{color:var(--vo-mut);font-size:calc(15px * var(--fz));margin-top:8px}
+.vo .vo-warn{margin-top:10px;padding:10px 14px;border-radius:12px;background:#fff;border:1.5px solid var(--vo-ink);font-size:calc(15px * var(--fz));font-weight:500}
+.vo .vo-save{margin:0 0 12px}
+.vo .vo-it{display:flex;align-items:center;gap:12px;min-height:76px;padding:11px 0;border-bottom:1px solid var(--vo-line)}
+.vo .vo-list .vo-it:last-child{border:0}
+.vo .vo-it>div:first-child{flex:1}
+.vo .vo-it b{display:block;font-size:calc(19px * var(--fz));font-weight:500;line-height:1.35;overflow-wrap:anywhere}
+.vo .vo-it p{color:var(--vo-mut);font-size:calc(16px * var(--fz));display:flex;flex-wrap:wrap;gap:0 14px}
+.vo .vo-it .vo-amt{color:var(--vo-ink);font-weight:500}
+.vo .vo-q{display:flex;align-items:center;flex:none;background:var(--vo-fill);border-radius:12px;transition:box-shadow .2s,background .2s}
+.vo .vo-q button{width:44px;height:46px;display:grid;place-items:center;border-radius:12px}
+.vo .vo-q button:active{background:#dcdce1}
+.vo .vo-q .vo-minus{visibility:hidden}
+.vo .vo-on .vo-q .vo-minus{visibility:visible}
+.vo .vo-on .vo-q{background:#fff;box-shadow:inset 0 0 0 1.5px var(--vo-ink)}
+body .vo.vo.vo .vo-q input.vo-n{font-family:inherit;width:calc(56px * var(--fz));height:46px;min-height:46px;padding:0;text-align:center;font-size:calc(21px * var(--fz));font-weight:600;color:var(--vo-ink);background:none;border:0;border-radius:8px;box-shadow:none;caret-color:var(--vo-red)}
+body .vo.vo.vo .vo-q input.vo-n:focus{outline:0;box-shadow:none}
+.vo .vo-n::placeholder{color:var(--vo-mut);opacity:1;font-weight:400}
+.vo .vo-q:focus-within{box-shadow:inset 0 0 0 2px var(--vo-ink)}
+.vo details{margin-top:14px}
+.vo summary{min-height:44px;display:flex;align-items:center;gap:8px;list-style:none;font-weight:500}
+.vo summary::-webkit-details-marker{display:none}
+.vo .vo-add{display:grid;grid-template-columns:minmax(0,1fr) 84px auto;gap:8px;margin-top:4px}
+
+.vo .vo-side{margin:0}
+.vo .vo-st{display:grid;gap:14px}
+.vo .vo-side .vo-bar2{display:none}
+.vo .vo-form{padding:2px 18px}
+.vo .vo-form label{display:flex;align-items:center;gap:14px;min-height:54px;border-bottom:1px solid var(--vo-line)}
+.vo .vo-form label:last-child{border:0}
+.vo .vo-form label>span{flex:none}
+body .vo.vo.vo .vo-form input.vo-f{background:none;padding:0;border-radius:0;text-align:right;flex:1;box-shadow:none}
+body .vo.vo.vo .vo-form input.vo-f:focus{box-shadow:none}
+.vo .vo-form label:focus-within>span{font-weight:600}
+.vo .vo-dd::-webkit-date-and-time-value{text-align:right}
+.vo .vo-dd::-webkit-datetime-edit{text-align:right}
+.vo #vo-sp{-webkit-appearance:none;appearance:none;flex:none;margin:0 0 0 auto;padding:0;width:51px;height:31px;border:0;border-radius:16px;background:#d5d5da;position:relative;transition:background .2s;cursor:pointer}
+.vo #vo-sp::after{content:"";position:absolute;inset:2px auto auto 2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 5px #0003;transition:transform .2s}
+.vo #vo-sp:checked{background:var(--vo-ink)}
+.vo #vo-sp:checked::after{transform:translateX(20px)}
+.vo #vo-sp:focus{outline:0}
+.vo #vo-sp:focus-visible{outline:3px solid #171a2066}
+.vo .vo-pw{max-height:38vh;overflow-y:auto}
+.vo .vo-paper{width:100%;display:block}
+.vo .vo-hint{font-size:calc(14px * var(--fz));color:var(--vo-mut);text-align:center}
+.vo .vo-sum{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:4px 4px 0;color:var(--vo-mut)}
+.vo .vo-sum b{flex:none;font-size:calc(34px * var(--fz));font-weight:600;line-height:1.1;color:var(--vo-ink)}
+.vo .vo-acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.vo .vo-acts button{min-height:50px;border-radius:12px;background:var(--vo-soft);font-weight:500;padding:4px 6px;transition:background .2s,filter .2s}
+.vo .vo-acts button:hover{background:#dcdce1}
+.vo .vo-acts .vo-wide,.vo .vo-acts .vo-primary{grid-column:1/-1;min-height:56px;font-size:calc(19px * var(--fz));font-weight:600}
+.vo .vo-acts .vo-primary{background:var(--vo-red);color:#fff}
+.vo .vo-acts .vo-primary:hover{background:var(--vo-red);filter:brightness(.93)}
+.vo .vo-acts button:disabled{opacity:.35}
+
+.vo .vo-state{background:#fff;border-radius:18px;padding:24px;text-align:center}
+.vo .vo-state .vo-pill{margin:14px auto 0;display:block}
+
+.vo .vo-bar{display:none}
+.vo[data-cols="1"][data-view="items"] .vo-bar{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fffffff0;-webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8);border-top:1px solid var(--vo-line);align-items:center;justify-content:space-between;gap:12px;padding:12px 20px calc(12px + env(safe-area-inset-bottom,0px));z-index:20}
+.vo .vo-bar span{font-size:calc(15px * var(--fz));color:var(--vo-mut);display:block}
+.vo .vo-bar b{display:block;font-size:calc(30px * var(--fz));font-weight:600;line-height:1.1}
+.vo .vo-bar button{flex:none;min-height:54px;padding:0 28px;border-radius:12px;background:var(--vo-red);color:#fff;font-size:calc(19px * var(--fz));font-weight:600}
+.vo .vo-bar button:disabled{opacity:.35}
+.vo .vo-toast{position:fixed;left:50%;bottom:104px;transform:translateX(-50%);background:#171a20eb;color:#fff;border-radius:14px;padding:10px 20px;display:flex;gap:18px;align-items:center;z-index:25;width:max-content;max-width:92vw;font-size:calc(16px * var(--fz))}
+.vo .vo-toast button{font-weight:600;min-height:32px;flex:none;color:#fff}
+
+/* 單欄：廠商清單 → 品項 → 叫貨單，一次一步 */
+@container vo (max-width:899.98px){
+  .vo .vo-ic{display:grid}
+  .vo .vo-nav{padding:4px 0}
+  .vo .vo-v{min-height:62px;padding:7px 16px;border-radius:0}
+  .vo .vo-v+.vo-v::before{content:"";position:absolute;top:0;left:16px;right:0;border-top:1px solid var(--vo-line)}
+  .vo .vo-main{background:none;padding:0 0 110px}
+  .vo .vo-list{background:#fff;border-radius:18px;padding:0 16px}
+  body .vo.vo.vo .vo-main input.vo-f{background:var(--vo-soft)}
+  .vo .vo-main .vo-pill{background:var(--vo-soft)}
+  .vo .vo-main .vo-bar2,.vo .vo-side .vo-bar2{display:grid;grid-template-columns:64px minmax(0,1fr) 64px;position:sticky;top:var(--vo-top);z-index:4;margin:0 calc(-1 * var(--vo-pad));padding:6px 8px;background:#f5f5f7e6;-webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8)}
+  .vo .vo-bar2 h2{font-size:calc(19px * var(--fz));text-align:center;grid-column:2}
+  .vo .vo-bar2 .vo-tx{color:var(--vo-ink)}
+  .vo .vo-tools{margin:10px 0 14px}
+  .vo .vo-st{max-width:560px;margin:auto}
+  .vo .vo-pw{max-height:none}
+  .vo[data-view="items"] .vo-head,.vo[data-view="items"] .vo-left,.vo[data-view="items"] .vo-side,
+  .vo[data-view="sheet"] .vo-head,.vo[data-view="sheet"] .vo-left,.vo[data-view="sheet"] .vo-main,
+  .vo[data-view="home"] .vo-main,.vo[data-view="home"] .vo-side{display:none}
+}
+@container vo (max-width:599.98px){
+  .vo .vo-head{gap:18px;padding:4px 4px 16px}
+  .vo .vo-logo{height:64px}
+  .vo .vo-head h1{font-size:calc(28px * var(--fz))}
+  .vo .vo-head p{font-size:calc(16px * var(--fz));margin-top:2px}
+  .vo .vo-all{display:none}
+}
+/* 三欄 */
+@container vo (min-width:900px){
+  .vo .vo-app{--vo-cols:3;display:grid;grid-template-columns:230px minmax(0,1fr) 340px;gap:16px;align-items:start}
+  .vo .vo-left{position:sticky;top:16px}
+  .vo .vo-v svg{display:none}
+  .vo .vo-v[aria-current="true"]{background:var(--vo-fill)}
+  .vo .vo-v[aria-current="true"] span{font-weight:600}
+  .vo .vo-main{padding-inline:20px}
+  .vo .vo-side{position:sticky;top:16px}
+}
+@container vo (min-width:1100px){
+  .vo .vo-app{grid-template-columns:260px minmax(0,1fr) 380px}
+}
+
+/* 手機獨立版（非嵌入）：外殼有頂端一行與底部分頁列，步驟列黏在頂端列下面、底部列墊在分頁列上方；嵌入管理系統時才貼底 */
+@media (max-width:860px){
+  body:not(.embed) .vo{--vo-top:calc(var(--m-top,48px) + env(safe-area-inset-top,0px))}
+  body:not(.embed) .vo[data-cols="1"][data-view="items"] .vo-bar{bottom:calc(var(--m-tab,58px) + env(safe-area-inset-bottom,0px));padding-bottom:12px}
+  body:not(.embed) .vo .vo-toast{bottom:calc(104px + var(--m-tab,58px) + env(safe-area-inset-bottom,0px))}
+}
+@media (max-width:600px){
+  .vo{--vo-pad:12px;margin:0 -6px}
+}
+/* 電腦寬度但容器只夠單欄（獨立網址、左側欄在）：底部列不蓋住側欄 */
+@media (min-width:861px){
+  body:not(.embed) .vo[data-cols="1"][data-view="items"] .vo-bar{left:252px}
+}
+.vo[data-cols="1"][data-view="sheet"] .vo-toast{bottom:auto;top:calc(var(--vo-top) + 66px)}
+@media (prefers-reduced-motion:reduce){.vo *{transition:none!important}}
