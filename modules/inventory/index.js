@@ -10,6 +10,8 @@ import { resetSync } from './pricesync.js';
 import { renderPrint } from './print.js';
 import { renderHistory } from './history.js';
 import { renderImport } from './import.js';
+import { renderZoneRo, renderPriceRo, isBlank } from './ro.js';
+import { roBlankHtml } from '../../js/ro.js';
 
 const STALE_MS = 120000;
 const LOCK_TABS = ['cart', 'stock', 'price', 'import'];             // 鎖定時這幾頁整頁唯讀（列印與匯出、歷史照常）
@@ -27,6 +29,15 @@ function lockView(el) {
 }
 const VIEWS = { cart: c => renderZone(c, 'cart'), stock: c => renderZone(c, 'stock'), price: renderPrice, print: renderPrint, history: renderHistory, import: renderImport };
 
+// 品牌辦公室只能看（js/ro.js）
+const RO_VIEWS = { cart: c => renderZoneRo(c, 'cart'), stock: c => renderZoneRo(c, 'stock'), price: renderPriceRo, print: renderPrint, history: renderHistory };
+function drawRo(ctx) {
+  if (isBlank()) { ctx.el.innerHTML = roBlankHtml(); return; }
+  const who = S.lock ? [whenOf(S.lock.at), S.lock.by].filter(Boolean).join(' ') : '';
+  ctx.el.innerHTML = `${S.lock ? `<div class="inv-lockbar" id="invLock" role="status"><span>🔒 盤點已鎖定${who ? '（' + esc(who) + ' 完成盤點）' : ''}</span></div>` : ''}<div id="invView"></div>`;
+  return (RO_VIEWS[ctx.tab] || RO_VIEWS.cart)({ el: ctx.el.querySelector('#invView'), session: ctx.session, rerender: ctx.rerender, tab: ctx.tab, readonly: true });
+}
+
 function ensureCss() {
   if (document.getElementById('invCss')) return;
   const l = document.createElement('link'); l.id = 'invCss'; l.rel = 'stylesheet'; l.href = new URL('../../css/inventory.css', import.meta.url).href;
@@ -36,6 +47,7 @@ function ensureCss() {
 export default {
   id: 'inventory',
   tabs: [{ id: 'cart', label: '攤車庫存' }, { id: 'stock', label: '現場庫存' }, { id: 'price', label: '商品價格' }, { id: 'print', label: '列印與匯出' }, { id: 'history', label: '歷史' }, { id: 'import', label: '從舊版匯入' }],
+  roTabs: [{ id: 'cart', label: '攤車庫存' }, { id: 'stock', label: '現場庫存' }, { id: 'price', label: '商品價格' }, { id: 'print', label: '列印與匯出' }, { id: 'history', label: '歷史' }],
   render(ctx) {
     ensureCss(); hookPage();
     const key = moduleResetKey(ctx.session);
@@ -43,6 +55,7 @@ export default {
     if (dirtyCount() > 0) flushNow();                                // 切頁立即存
     const draw = () => {
       if (!ctx.el.isConnected) return;
+      if (ctx.readonly) return drawRo(ctx);
       ctx.el.innerHTML = `<div class="inv-top"><button type="button" id="invStatus" class="inv-status idle"></button></div><div id="invWarn" class="note warn" hidden role="alert"><span></span> <button class="btn ghost sm" type="button" id="invReload">重新讀取</button></div>${lockBar()}<div id="invView"></div>`;
       ctx.el.querySelector('#invStatus').onclick = () => { if (S.status.kind === 'fail') retryAll(); };
       ctx.el.querySelector('#invReload').onclick = async () => { try { await flushNow(); S.loaded = false; S.warn = ''; await load(); } catch (e) { /* 留著提示 */ } ctx.rerender(); };

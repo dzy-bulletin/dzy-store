@@ -19,6 +19,7 @@ const VIEWS = { todo: renderTodo, new: renderForm, query: renderQuery };
 export default {
   id: 'transfer',
   tabs: [{ id: 'todo', label: '待辦' }, { id: 'new', label: '開單' }, { id: 'query', label: '查單' }],
+  roTabs: [{ id: 'query', label: '查單' }],      // 品牌辦公室只能看（js/ro.js）：查單＋單據詳情
   render(ctx) {
     const key = moduleResetKey(ctx.session);
     if (S.key !== key) resetState(key, ctx.session.code);                  // 換了登入就重來，不留上一個人的單

@@ -1,4 +1,4 @@
-import { KEYS } from './config.js';
+import { KEYS, ONLY } from './config.js';
 import { api, setHooks } from './api.js';
 
 export function getSession() {
@@ -35,6 +35,8 @@ export function toSession(d) {
   if (d.person && d.dutyDirector === true) s.dutyDirector = true;      // 這家店的總監層級（2026-12-01 總監代開不受 4 天限制）；其他人不多這欄
   if (d.person && d.dutyUx4 && typeof d.dutyUx4 === 'object') s.dutyUx4 = d.dutyUx4;
   if (d.person && typeof d.ckKind === 'string') s.ckKind = d.ckKind;      // 開收班巡檢（2026-12-10）：manager／staff／viewer；這家店沒開功能＝不多這欄
+  if (d.person && Array.isArray(d.roFeatures) && d.roFeatures.length) s.roFeatures = d.roFeatures;      // 品牌辦公室只能看的功能（2026-12-24，js/ro.js）
+  if (d.person && d.opsView === true) s.opsView = true;      // 營運工具「只看」（2026-12-24，品牌辦公室、總部總監以上）
   if (d.person && d.ckAdmin === true) s.ckAdmin = true;      // 考勤第 4 批前端開關（2026-12-02，modules/duty/ux4.js）；沒有＝不多這欄
   return s;
 }
@@ -47,7 +49,7 @@ export async function login(code, password) {
 // 個人登入：兌換入場券（回 {select_token, stores} 表示多店要選；否則直接是登入結果）、選店、換店
 export const ssoRedeem = (ticket, opt) => api('POST', '/sso', Object.assign({ ticket }, opt || {}));   // opt：{only, prefer}（伺服器能直接選店就少一趟 /sso/select）
 export const ssoSelect = (selectToken, store) => api('POST', '/sso/select', { select_token: selectToken, store });
-export const ssoSwitch = store => api('POST', '/sso/switch', { store });
+export const ssoSwitch = store => api('POST', '/sso/switch', Object.assign({ store }, ONLY ? { only: ONLY } : {}));   // 考勤、排班頁帶 only：獨立網址沿用營運工具的登入時，換店仍照那個功能的店單
 export const isPerson = s => !!(s && s.person);
 // 排班管理跨入口：找一家某種排班方式（store｜self｜fixed）的店。store 優先回上次所在的門市（sessionStorage），沒有就第一家有排班權的門市；沒有回 null
 const LAST_STORE = 'dzystore_laststore';

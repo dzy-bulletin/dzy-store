@@ -184,7 +184,7 @@ async function renderMine(ctx) {
         return `<div class="slip${ret ? ' ret' : ''}" data-id="${esc(s.id)}"><div class="row"><b class="grow">${esc(s.vendor_name || '（未指定廠商）')}</b>
           <span class="tag ${STATUS_CLS[s.status] || ''}" data-status="${esc(s.status)}">${esc(STATUS_TEXT[s.status] || s.status)}</span></div>
           <div class="hint" style="margin:2px 0 0">${esc(s.id)}　${fmtTime(s.uploaded_at)}　${esc(s.photo_count || 0)} 張照片</div>
-          ${ret ? `<div class="err" style="margin-top:4px">請重新拍照上傳這張貨單${s.return_reason ? '：' + esc(s.return_reason) : ''}</div>` : ''}
+          ${ret ? `<div class="err" style="margin-top:4px">${ctx.readonly ? '等門市重新拍照上傳' : '請重新拍照上傳這張貨單'}${s.return_reason ? '：' + esc(s.return_reason) : ''}</div>` : ''}
           <button class="btn ghost sm mt" type="button" data-photos="${esc(s.id)}">看照片</button>
           <div class="thumbs" hidden></div></div>`;
       }).join('');
@@ -200,5 +200,6 @@ async function renderMine(ctx) {
 export default {
   id: 'purchase',
   tabs: [{ id: 'upload', label: '上傳' }, { id: 'mine', label: '我的貨單' }],
+  roTabs: [{ id: 'mine', label: '門市貨單' }],      // 品牌辦公室只能看（js/ro.js）
   render(ctx) { resetFor(moduleResetKey(ctx.session)); return ctx.tab === 'mine' ? renderMine(ctx) : renderUpload(ctx); },
 };

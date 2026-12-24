@@ -3,7 +3,7 @@
 // 欄位改完離開（change）就存；存不成功狀態燈會顯示失敗，按狀態燈重試。
 import { esc, confirmBox } from '../../js/ui.js';
 import { api } from '../../js/api.js';
-import { S, track, flushNow } from './state.js';
+import { S, isBlank, track, flushNow } from './state.js';
 import { pgForProduct, fmtpg } from './calc.js';
 import { snack } from './count.js';
 import { loadSync, syncOn, syncHead, syncCells, logBtn, syncTop, syncBody, bindSync } from './pricesync.js';
@@ -43,7 +43,9 @@ export async function renderPrice(ctx, cached) {
   const redraw = (reload) => renderPrice(ctx, reload === false);
   if (syncOn()) bindSync(el.querySelector('#invPrice'), ctx, redraw);
   if (await syncBody(body)) return;                                          // 待確認／還沒對上／換不過去分頁（盤點鎖定也照常能按）
-  body.outerHTML = `<p class="hint">價格、規格改完離開欄位就自動存。「低於／高於」是盤點列金額（元），列印頁會用它標示偏低、偏高。${syncOn() ? '「貨單對照」對好的商品，貨單入帳後價格會自動更新；🕘 看改價紀錄。' : ''}</p>
+  const blankCard = !isBlank() ? '' : `<div class="card inv-blank" id="invBlank"><h2>還沒有建立內容</h2><p class="hint">${cats.length ? '在下面的類別裡新增第一個品項。' : '先新增商品類別，再到類別裡新增品項。'}</p>
+    <button class="btn" type="button" data-act="first">${cats.length ? '＋ 新增第一個品項' : '＋ 新增第一個商品類別'}</button></div>`;
+  body.outerHTML = `${blankCard}<p class="hint">價格、規格改完離開欄位就自動存。「低於／高於」是盤點列金額（元），列印頁會用它標示偏低、偏高。${syncOn() ? '「貨單對照」對好的商品，貨單入帳後價格會自動更新；🕘 看改價紀錄。' : ''}</p>
     ${cats.map(tableHtml).join('')}
     <div class="inv-addcat card"><input id="invNewPCat" type="text" placeholder="新商品類別名稱" maxlength="30"><button class="btn sm" type="button" data-act="addcat">＋ 新增類別</button><div class="err" id="invPCatErr" role="alert"></div></div></div>`;
   const root = el.querySelector('#invPrice');
@@ -72,6 +74,7 @@ export async function renderPrice(ctx, cached) {
   root.addEventListener('click', async e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     const act = b.dataset.act;
+    if (act === 'first') { const inp = root.querySelector(cats.length ? '.inv-padd .an' : '#invNewPCat'); inp.scrollIntoView({ block: 'center' }); inp.focus(); return; }
     if (act === 'del') {
       const tr = b.closest('tr'), p = productOf(tr), cat = tr.closest('.inv-pcat').dataset.cat;
       if (!(await confirmBox('確定刪除此商品？攤車與現場庫存中同品項的盤點資料將一併自動移除。', '刪除'))) return;       // 1075

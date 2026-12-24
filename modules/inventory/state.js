@@ -4,7 +4,7 @@
 import { api } from '../../js/api.js';
 
 export const AUTOSAVE_MS = 3000;
-export const S = { key: null, loaded: false, loading: null, loadedAt: 0, data: null, at: '', lastFinish: null, lock: null, frozen: null, canLock: true, canUnlock: false,
+export const S = { key: null, loaded: false, loading: null, loadedAt: 0, data: null, at: '', lastFinish: null, lock: null, frozen: null, canLock: true, canUnlock: false, blankStart: false,
   dirty: { cart: new Set(), stock: new Set() }, deleted: { cart: new Set(), stock: new Set() }, inflight: null,
   timer: null, saving: 0, status: { kind: 'idle', hm: '', msg: '' }, retry: new Map(), warn: '', collapsed: new Set(), device: '' };
 
@@ -18,7 +18,7 @@ function deviceId() {
 }
 export function resetState(key) {
   clearTimeout(S.timer);
-  Object.assign(S, { key, loaded: false, loading: null, loadedAt: 0, data: null, at: '', lastFinish: null, lock: null, frozen: null, canLock: true, canUnlock: false, inflight: null, timer: null, saving: 0,
+  Object.assign(S, { key, loaded: false, loading: null, loadedAt: 0, data: null, at: '', lastFinish: null, lock: null, frozen: null, canLock: true, canUnlock: false, blankStart: false, inflight: null, timer: null, saving: 0,
     status: { kind: 'idle', hm: '', msg: '' }, retry: new Map(), warn: '', collapsed: new Set(), device: deviceId() });
   S.dirty = { cart: new Set(), stock: new Set() }; S.deleted = { cart: new Set(), stock: new Set() };
 }
@@ -49,11 +49,14 @@ export async function load() {
   S.lock = d.lock || null; S.canLock = d.canLock !== false; S.canUnlock = !!d.canUnlock;
   S.frozen = d.lock && d.frozen ? d.frozen : null; S.lockedMeanwhile = false;                // 鎖定中：列印與匯出讀完成盤點那一刻的快照（價格不會被之後的貨單改到）
   S.data.cartCats = S.data.cartCats || []; S.data.stockCats = S.data.stockCats || [];
+  S.blankStart = !!d.blankStart;                                                             // 墨竹亭：不預設內容（server/blank-start.js）
   return S.data;
 }
 export function reload() { S.loaded = false; S.dirty = { cart: new Set(), stock: new Set() }; S.deleted = { cart: new Set(), stock: new Set() }; S.warn = ''; return load(); }
 
 // ---------- 盤點列的本機修改（只動記憶體＋標記待存）----------
+// 從空白開始的店、而且一個商品都還沒建：各頁顯示「還沒有建立內容」，不顯示合計、完成盤點、「庫存正常」
+export const isBlank = (data = S.data) => S.blankStart && !Object.values(data.products).some(a => a.length);
 export const zoneItems = zone => (zone === 'cart' ? S.data.cartItems : S.data.stockItems);
 export const zoneCats = zone => (zone === 'cart' ? S.data.cartCats : S.data.stockCats);
 export function findLine(zone, id) {
@@ -141,6 +144,7 @@ export async function track(key, fn) {
   catch (e) {
     S.saving--;
     if (e.code === 'LOCKED') { S.retry.delete(key); S.warn = LOCKED_MSG; S.lock = S.lock || { at: '', by: '' }; S.lockedMeanwhile = true; setStatus('idle'); throw e; }
+    if (key === 'finish' && e.code === 'BAD_INPUT') { S.retry.delete(key); setStatus('idle'); throw e; }      // 伺服器拒絕完成盤點（墨竹亭金額 0）不是存檔失敗，不列入「按這裡重試」
     S.retry.set(key, fn); setStatus('fail', e.message); throw e;
   }
 }

@@ -66,7 +66,7 @@ export function renderList(ctx) {
     const rows = S.rows.slice().sort((a, b) => a.date !== b.date ? (a.date < b.date ? 1 : -1) : ((b.createdAt || '') < (a.createdAt || '') ? -1 : 1));   // 最新的在上面
     const locked = isLocked(S.month);
     $('cbListLock').hidden = !locked;
-    $('cbList').innerHTML = rows.map(r => rowHtml(r, locked)).join('');
+    $('cbList').innerHTML = rows.map(r => rowHtml(r, locked || ctx.readonly)).join('');      // 只能看：跟鎖定的月份一樣不展開操作鍵
     $('cbEmpty').hidden = rows.length > 0;
     el.querySelector('#cbSum').outerHTML = summaryHtml(S.rows, S.month);
   }
@@ -86,7 +86,7 @@ export function renderList(ctx) {
     if (el.isConnected) draw();
   };
 
-  $('cbList').onclick = async e => {
+  if (!ctx.readonly) $('cbList').onclick = async e => {
     const btn = e.target.closest('[data-act]');
     if (!btn) {   // 點在列的空白處＝展開／收合這一列
       const li = e.target.closest('.cb-item');

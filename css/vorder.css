@@ -20,6 +20,8 @@
 
 .vo .vo-head{display:flex;align-items:center;gap:32px;padding:8px 8px 20px}
 .vo .vo-logo{height:80px;width:auto;display:block}
+.vo .vo-mzt{border-radius:18px}
+.vo .vo-brand{font-size:calc(28px * var(--fz));font-weight:600}
 .vo .vo-head h1{font-size:calc(40px * var(--fz));line-height:1.1}
 .vo .vo-head p{color:var(--vo-mut);font-size:calc(19px * var(--fz));margin-top:4px}
 .vo .vo-all{margin-left:auto;text-align:right;color:var(--vo-mut)}
@@ -106,6 +108,12 @@ body .vo.vo.vo .vo-form input.vo-f:focus{box-shadow:none}
 
 .vo .vo-state{background:#fff;border-radius:18px;padding:24px;text-align:center}
 .vo .vo-state .vo-pill{margin:14px auto 0;display:block}
+.vo .vo-mgr{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.vo .vo-mgr .vo-pill{margin:0;flex:1 1 auto;background:var(--vo-soft)}
+.vo .vo-state .vo-mgr{justify-content:center;margin-top:16px}
+.vo .vo-state .vo-mgr .vo-pill{flex:none}
+.vo .vo-state .vo-mgr .vo-pill:first-child{background:var(--vo-red);color:#fff;font-weight:600}
+.vo #vo-ask{color:var(--vo-mut);margin-top:4px}
 
 .vo .vo-bar{display:none}
 .vo[data-cols="1"][data-view="items"] .vo-bar{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fffffff0;-webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8);border-top:1px solid var(--vo-line);align-items:center;justify-content:space-between;gap:12px;padding:12px 20px calc(12px + env(safe-area-inset-bottom,0px));z-index:20}

@@ -17,6 +17,7 @@ if (!document.getElementById('lossCss')) {
 export default {
   id: 'loss',
   tabs: [{ id: 'add', label: '登記' }, { id: 'stat', label: '統計' }, { id: 'items', label: '成本設定' }],
+  roTabs: [{ id: 'stat', label: '統計' }, { id: 'items', label: '成本表' }],      // 品牌辦公室只能看（js/ro.js）
   render(ctx) {
     const key = moduleResetKey(ctx.session);
     if (S.key !== key) resetState(key);                  // 換了登入就重來，不留上一個人的資料

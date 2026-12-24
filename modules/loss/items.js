@@ -3,22 +3,23 @@
 import { esc } from '../../js/ui.js';
 import { S, call, findItem, msgOf } from './state.js';
 import { money } from './calc.js';
+import { RO_BLANK } from '../../js/ro.js';
 
 export function renderItems(ctx) {
-  const el = ctx.el;
-  const shared = S.mode === 'mzt' ? '成本表墨竹亭四家店共用一份，改單價會全部一起生效。' : '成本表是同品牌各店共用一份，改單價會全部一起生效。';
+  const el = ctx.el, ro = !!ctx.readonly;
+  const shared = ro ? (S.mode === 'mzt' ? '成本表墨竹亭各店共用一份。' : '成本表是同品牌各店共用一份。') : S.mode === 'mzt' ? '成本表墨竹亭四家店共用一份，改單價會全部一起生效。' : '成本表是同品牌各店共用一份，改單價會全部一起生效。';
   el.innerHTML = `<div class="card ls-card"><p class="hint" id="lsShared">${shared}</p>
-    <form id="lsItemForm" autocomplete="off" novalidate><h2 id="lsItemTitle">新增品項</h2>
+    ${ro ? '' : `<form id="lsItemForm" autocomplete="off" novalidate><h2 id="lsItemTitle">新增品項</h2>
       <div id="lsItemOk" class="okmsg" role="status" hidden></div><div id="lsItemErr" class="err" role="alert"></div>
       <div class="fld"><label for="lsIName">品名</label><input id="lsIName" type="text" maxlength="60"></div>
       <div class="ls-two"><div class="fld"><label for="lsICat">品類</label><select id="lsICat"><option value="" disabled selected>選品類</option>${S.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></div>
         <div class="fld"><label for="lsIUnit">單位</label><input id="lsIUnit" type="text" placeholder="包" maxlength="20"></div></div>
       <div class="fld"><label for="lsICost">單位成本（元）</label><input id="lsICost" type="number" step="0.01" min="0" inputmode="decimal"></div>
       <div class="row"><button class="btn" type="submit" id="lsISave">儲存品項</button><button class="btn ghost" type="button" id="lsICancel" hidden>取消編輯</button></div>
-    </form></div>
+    </form>`}</div>
     <div class="fld ls-card"><input type="search" id="lsSearch" placeholder="搜尋品名或品類"></div>
     <div id="lsListErr2" class="err" role="alert"></div>
-    <ul class="ls-list ls-card" id="lsItems"></ul><p class="hint" id="lsItemsEmpty" hidden>成本表還是空的，先新增第一個品項。</p>`;
+    <ul class="ls-list ls-card" id="lsItems"></ul><p class="hint" id="lsItemsEmpty" hidden>${ro ? RO_BLANK : '成本表還是空的，先新增第一個品項。'}</p>`;
   const $ = id => el.querySelector('#' + id);
   const say = (id, t) => { const e = $(id); e.textContent = t || ''; if (id === 'lsItemOk') e.hidden = !t; };
 
@@ -32,10 +33,11 @@ export function renderItems(ctx) {
       .sort((a, b) => (a.品類 === b.品類 ? (a.品名 > b.品名 ? 1 : -1) : (a.品類 > b.品類 ? 1 : -1)));
     $('lsItems').innerHTML = rows.map(i => `<li class="ls-rec${i.停用 ? ' is-off' : ''}" data-name="${esc(i.品名)}"><div class="rec-main"><div class="rec-name">${esc(i.品名)}${i.停用 ? ' <span class="tag">已停用</span>' : ''}</div>
       <div class="rec-sub"><span class="tag">${esc(i.品類)}</span> ${money(i.單位成本)} / ${esc(i.單位)}</div></div>
-      <button class="btn ghost sm" type="button" data-act="edit" data-name="${esc(i.品名)}">修改</button>
-      <button class="btn ghost sm" type="button" data-act="toggle" data-name="${esc(i.品名)}">${i.停用 ? '啟用' : '停用'}</button></li>`).join('');
+      ${ro ? '' : `<button class="btn ghost sm" type="button" data-act="edit" data-name="${esc(i.品名)}">修改</button>
+      <button class="btn ghost sm" type="button" data-act="toggle" data-name="${esc(i.品名)}">${i.停用 ? '啟用' : '停用'}</button>`}</li>`).join('');
     $('lsItemsEmpty').hidden = rows.length > 0 || !!q;
   }
+  if (ro) { $('lsSearch').oninput = draw; draw(); return; }
 
   $('lsICancel').onclick = () => { resetForm(); say('lsItemErr', ''); };
   $('lsSearch').oninput = draw;

@@ -8,7 +8,8 @@ const INK = '#171a20', MUT = '#66676c', LINE = '#dcdce0';
 const extraH = p => (p.money ? (p.money.subText ? 134 : 88) : 0) + (p.memo ? 66 : 0) + 76;
 export const paperHeight = (p, rows = p.rows, last = true) => HEAD_H + Math.max(1, rows.length) * ROW_H + (last ? extraH(p) : 50);
 
-// opts：{ logo, fixed: A4 分頁（PDF）, rows, page, pages }；g 的座標是 PAGE_W 寬
+// opts：{ logo, brand, brandName, fixed: A4 分頁（PDF）, rows, page, pages }；g 的座標是 PAGE_W 寬
+// 左上角：小辛辣＝橫式 logo；墨竹亭＝方形標誌；沒有圖（其他品牌、墨竹亭的圖讀不到）＝只寫品牌名。小辛辣的圖讀不到就空著，跟以前一樣
 export function drawPaper(g, p, opts = {}) {
   const rows = opts.rows || p.rows, last = !opts.pages || opts.page === opts.pages, M = !!p.money;
   const H = opts.fixed ? PAGE_H : paperHeight(p, rows, last);
@@ -18,7 +19,9 @@ export function drawPaper(g, p, opts = {}) {
   const ln = (y, col = LINE, h = 1.5) => { g.fillStyle = col; g.fillRect(X, y, R - X, h); };
   const fit = (s, max, size, w) => { F(size, w); while (size > 18 && g.measureText(s).width > max) F(--size, w); };      // 太長就縮小，縮到 18 還放不下由 fillText 的寬度上限壓窄
   g.fillStyle = '#fff'; g.fillRect(0, 0, PAGE_W, H);
-  if (opts.logo) g.drawImage(opts.logo, X - 4, 48, 254, 254 * 519 / 1100);      // logo 原圖 1100×519，照比例不變形
+  if (opts.logo && opts.brand === 'mzt') g.drawImage(opts.logo, X, 48, 120, 120);      // 原圖是正方形
+  else if (opts.logo) g.drawImage(opts.logo, X - 4, 48, 254, 254 * 519 / 1100);      // logo 原圖 1100×519，照比例不變形
+  else if (opts.brandName && opts.brand !== 'mala') { fit(opts.brandName, 254, 52, 600); tx(opts.brandName, X, 124, 'left', INK, 254); }
   fit(p.title, R - X - 280, 30, 600); tx(p.title, R, 100, 'right', INK, R - X - 280);
   fit(p.address, R - X - 280, 24, 400); tx(p.address, R, 140, 'right', MUT, R - X - 280);
   fit(p.vendor, R - X - 200, 92, 600); tx(p.vendor, X - 4, 292, 'left', INK, R - X - 200);
@@ -86,10 +89,11 @@ export function pdfParts(jpegs) {
   w(`xref\n0 ${m}\n0000000000 65535 f \n` + off.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer<</Size ${m}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`);
   return parts;
 }
-export async function paperPdf(p, logo) {
+// art：{ logo, brand, brandName }，同 drawPaper
+export async function paperPdf(p, art) {
   const pages = Math.max(1, Math.ceil(p.rows.length / PER_PAGE)), jpegs = [];
   for (let i = 0; i < pages; i++) {
-    const c = paperCanvas(p, { logo, fixed: true, rows: p.rows.slice(i * PER_PAGE, (i + 1) * PER_PAGE), page: i + 1, pages });
+    const c = paperCanvas(p, { ...art, fixed: true, rows: p.rows.slice(i * PER_PAGE, (i + 1) * PER_PAGE), page: i + 1, pages });
     jpegs.push(new Uint8Array(await (await canvasBlob(c, 'image/jpeg', 0.93)).arrayBuffer()));
   }
   return new Blob(pdfParts(jpegs), { type: 'application/pdf' });

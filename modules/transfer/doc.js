@@ -12,7 +12,7 @@ const m2 = v => (v === '' || v === null || v === undefined ? '—' : money(Numbe
 export function renderDoc(ctx) {
   const el = ctx.el, D = S.doc, d = D.doc, items = D.items, logs = D.logs;
   const st = String(d['狀態']), stIdx = STIDX[st] || 0, mineName = S.me ? S.me.name : '';
-  const isOut = mineName === d['調出方'], isIn = mineName === d['調入方'];
+  const isOut = !ctx.readonly && mineName === d['調出方'], isIn = !ctx.readonly && mineName === d['調入方'];      // 只能看的人兩邊都不算：下面所有操作鍵與姓名欄都不會出現
   const canShip = st === '草稿' && isOut, canEdit = st === '草稿' && isOut, canRecv = st === '已出貨' && isIn;
   const canAmend = st === '已出貨' && (isOut || isIn), canDelete = isOut && st !== '已刪除' && st !== '已簽收';
   const editing = S.mode === 'receive' || S.mode === 'amend';

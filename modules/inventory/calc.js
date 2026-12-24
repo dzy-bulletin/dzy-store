@@ -105,8 +105,8 @@ export function buildSummary(S) {
 }
 
 // 1358–1391 exportExcel 的列（區域、分類、品名、規格、數量、單位、金額）
-export function excelRows(S, storeName, ts) {
-  const rows = [['麻的小辛辣｜庫存金額彙整報表'], ['門市：' + ((storeName || '').trim() || '（未填寫）')], ['盤點時間：' + ts], [], ['區域', '分類', '品名', '規格', '數量', '單位', '金額(元)']];
+export function excelRows(S, storeName, ts, brandName = '麻的小辛辣') {
+  const rows = [[brandName + '｜庫存金額彙整報表'], ['門市：' + ((storeName || '').trim() || '（未填寫）')], ['盤點時間：' + ts], [], ['區域', '分類', '品名', '規格', '數量', '單位', '金額(元)']];
   const part = (label, cats, items) => cats.forEach(cat => (items[cat] || []).forEach(item => {
     const p = findProduct(S, item.pid);
     rows.push([label, cat, item.name, item.spec, item.qty || 0, p ? p.unit : '—', Math.round(itemValue(S, item))]);

@@ -3,7 +3,7 @@
 import { esc } from '../../js/ui.js';
 import { api } from '../../js/api.js';
 import { buildSummary, itemValue, fmt, findProduct } from './calc.js';
-import { printData, csvData, frozenNote, subsHtml, bodyHtml } from './print.js';
+import { printData, csvData, frozenNote, subsHtml, bodyHtml, brandTitle } from './print.js';
 import { snack } from './count.js';
 
 const KIND = { finish: '完成盤點', auto: '自動快照', 'import-backup': '匯入前備份' };
@@ -16,7 +16,7 @@ export async function renderHistory(ctx) {
   try { list = (await api('POST', '/m/inventory/listHistory', { limit: 100 })).items; }
   catch (e) { if (!el.isConnected) return; el.innerHTML = `<div class="card"><div class="err" role="alert">${esc(e.message)}</div></div>`; return; }
   if (!el.isConnected) return;
-  el.innerHTML = `<div class="inv-printhead"><div class="ph">麻的小辛辣｜庫存金額彙整報表</div><div class="pm" id="invHPm"></div></div><div class="card inv-noprint"><h2>歷史</h2><p class="hint">「完成盤點」會一定留一筆；平常有改動時，每隔 5 分鐘自動留一筆快照（最多留最近 300 筆）。</p>
+  el.innerHTML = `<div class="inv-printhead"><div class="ph">${brandTitle(ctx.session.brand)}｜庫存金額彙整報表</div><div class="pm" id="invHPm"></div></div><div class="card inv-noprint"><h2>歷史</h2><p class="hint">「完成盤點」會一定留一筆；平常有改動時，每隔 5 分鐘自動留一筆快照（最多留最近 300 筆）。</p>
     ${list.length ? `<div class="inv-hlist">${list.map(h => `<div class="inv-hitem" data-id="${h.id}"><div><b>${esc(when(h.at))}</b><span class="tag${h.kind === 'finish' ? ' ok' : ''}">${esc(KIND[h.kind] || h.kind)}</span></div><div class="inv-htotal">${fmt(h.total)}</div><button class="btn ghost sm" type="button" data-act="view">查看</button></div>`).join('')}</div>` : '<div class="inv-empty">還沒有歷史紀錄</div>'}</div><div id="invHView"></div>`;
   el.querySelectorAll('[data-act=view]').forEach(b => { b.onclick = async () => {
     const box = el.querySelector('#invHView');
@@ -26,8 +26,8 @@ export async function renderHistory(ctx) {
       box.innerHTML = viewHtml(r); box.scrollIntoView({ block: 'nearest' });
       const storeName = ctx.session.name || ctx.session.code || '';
       const pb = box.querySelector('#invHPrint'), cb = box.querySelector('#invHCsv');
-      if (pb) pb.onclick = () => printData(el.querySelector('#invHPm'), storeName, r.at);
-      if (cb) cb.onclick = () => { csvData(r.data, storeName, r.at); snack('Excel 已下載'); };
+      if (pb) pb.onclick = () => printData(el.querySelector('#invHPm'), storeName, r.at, ctx.session.brand);
+      if (cb) cb.onclick = () => { csvData(r.data, storeName, r.at, ctx.session.brand); snack('Excel 已下載'); };
     }
     catch (e) { box.innerHTML = `<div class="card"><div class="err" role="alert">${esc(e.message)}</div></div>`; }
   }; });

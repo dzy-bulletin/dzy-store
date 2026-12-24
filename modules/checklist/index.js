@@ -1,12 +1,14 @@
 // 開收班巡檢（2026-12-10，docs/checklist/progress.md）：今日巡檢／歷史紀錄／分析報表／設定。
 // 權限一律由伺服器擋（server/checklist.js）；這裡只依 session.ckKind 決定顯示哪些分頁，讀回來的 role 再決定按鈕。
+import { isRo, roBlankHtml } from '../../js/ro.js';
 import { esc } from '../../js/ui.js';
 import { api } from '../../js/api.js';
 import { EMBED } from '../../js/config.js';
 import { SHIFTS, SHIFT_LABEL, mdw, ensureCss, toast, sheet, areaHtml, setNavBadge, writeApi, writeFailMsg } from './common.js';
 import { renderHistory } from './history.js';
 import { renderReport } from './report.js';
-import { renderSettings } from './settings.js';
+import { renderSettings, startNewArea } from './settings.js';
+import { importButtons, bindImport } from './importv.js';
 
 const S = { key: '', data: null, shift: '', exp: {}, yest: false, saving: new Set(), loadedAt: 0, refreshT: null };
 const SHIFT_KEY = 'dzystore_ck_shift';
@@ -25,7 +27,7 @@ function tabsFor(s) {
 // 頁頂一行（2026-12-17 改版）：門市（多店才有「換店」）｜日期（今日巡檢才有）｜現在是誰＋換人（今日巡檢才有）｜分段按鈕（今日巡檢／歷史紀錄／分析報表／設定）。
 // 分頁列由這裡畫（模組標 ownTabs，shell 不再畫那一排）；嵌在管理系統時管理系統頁頂已有分頁，shell 的標題與「姓名・門市」那一列也用 CSS 收起來。
 function topHtml(s, tabs, cur) {
-  const many = !!(s && s.person && (s.stores || []).length > 1);
+  const many = !!(s && s.person && (s.stores || []).filter(x => x.ops !== false).length > 1);      // ops：營運工具只列小辛辣、墨竹亭的店（同 js/shell.js onlyStores，2026-12-24）
   const seg = tabs.length > 1 ? `<nav class="ck-seg" id="ckSeg" aria-label="開收班巡檢分頁">${tabs.map(t => `<a href="#/checklist/${t.id}" data-tab="${t.id}" class="${t.id === cur ? 'on' : ''}"${t.id === cur ? ' aria-current="page"' : ''}>${esc(t.label)}</a>`).join('')}</nav>` : '';
   return `<div class="ck-top" id="ckTop"><div class="ck-top-l"><b id="ckStore">${esc((s && s.name) || '')}</b>${many ? '<a class="ck-link" href="#/switch" id="ckSwitchStore">換店</a>' : ''}<span id="ckTopDay" class="ck-topday"></span></div>
     <div class="ck-top-r"><span id="ckTopWho" class="ck-me"></span>${seg}</div></div>`;
@@ -35,6 +37,7 @@ export default {
   id: 'checklist',
   tabs: [{ id: 'today', label: '今日巡檢' }],
   tabsFor,
+  roTabs: [{ id: 'today', label: '今日巡檢' }, { id: 'history', label: '歷史紀錄' }, { id: 'report', label: '分析報表' }],      // 品牌辦公室只能看（js/ro.js）
   ownTabs: true,
   render(ctx) {
     ensureCss();
@@ -55,7 +58,7 @@ export default {
 async function load() {
   S.data = await api('POST', '/m/checklist/today', {}, null, { read: true });
   S.loadedAt = Date.now();
-  setNavBadge((S.data.todos || []).length);
+  setNavBadge(isRo(S.session, 'checklist') ? 0 : (S.data.todos || []).length);
   return S.data;
 }
 
@@ -110,6 +113,7 @@ function shiftCard(d, sh, cur) {
 }
 
 function paint(ctx) {
+  if (ctx.readonly && S.data.blank) { ctx.el.innerHTML = roBlankHtml(); return; }
   const el = ctx.el, d = S.data, role = d.role;
   const shift = pickShift(d);
   // 「現在是誰」放頁頂右側（共用平板換人，2026-12-10）：個人帳號＝姓名＋換人（嵌在管理系統時不給換人，要從管理系統登出）；共用帳號＝下方說明＋直接去個人登入
@@ -120,9 +124,20 @@ function paint(ctx) {
   if (slotWho) slotWho.innerHTML = who;
   const ro = shared
     ? `<div class="ck-ro ck-who" id="ckRo" role="note"><span>目前是<b>門市共用帳號</b>，只能看。要勾選請用個人帳號登入。</span>${d.sso ? '<button type="button" class="btn" id="ckToPerson">用個人帳號登入</button>' : ''}</div>`
-    : role.tick ? '' : '<div class="ck-ro" id="ckRo" role="note">你可以看這個單位的巡檢，但不能勾選。</div>';
+    : role.tick || ctx.readonly ? '' : '<div class="ck-ro" id="ckRo" role="note">你可以看這個單位的巡檢，但不能勾選。</div>';
   const closed = d.closed && d.closed[shift] ? `<div class="ck-ro" id="ckClosed" role="note">今天${SHIFT_LABEL[shift]}已由 ${esc(d.closed[shift].name)} 標成<b>不營業</b>，不用勾。</div>` : '';
   const areas = d.shifts[shift] || [];
+  if (d.blank) {                 // 墨竹亭還沒建任何項目：不畫 0／0 的開班收尾卡，講清楚誰可以建
+    el.innerHTML = `${ro}<div class="ck-empty card" id="ckBlank"><p><b>還沒有建立內容</b></p>${role.settings
+      ? '<p>先建立區域，再加開班、收尾要檢查的項目；或匯入店裡原本的 Excel。</p><button type="button" class="btn" id="ckBlankAdd">＋ 新增區域與項目</button>' + importButtons()
+      : '<p>請店長建立。</p>'}</div>`;
+    const add = el.querySelector('#ckBlankAdd');
+    if (add) add.onclick = () => { startNewArea(); location.hash = '#/checklist/settings'; };
+    // 匯入完直接到設定頁：看得到匯進來的內容，接著指定檢查人
+    bindImport(el, { api, store: d.store.code, toast, done: () => { S.data = null; location.hash = '#/checklist/settings'; } });
+    bindWho(el);
+    return;
+  }
   el.innerHTML = `${ro}<div class="ck-shifts">${SHIFTS.map(sh => shiftCard(d, sh, shift)).join('')}</div>${closed}${yestHtml(d)}
     <div id="ckAreas">${areas.length ? areas.map(a => areaHtml(a, { role, shift, saving: S.saving, readonly: !!closed, fold: true, expanded: !!S.exp[shift + '|' + a.id] })).join('') : `<div class="ck-empty card">今天${SHIFT_LABEL[shift]}沒有要檢查的項目${role.settings ? '，可以到「設定」新增' : ''}。</div>`}</div>`;
   el.querySelectorAll('[data-act=shift]').forEach(b => { b.onclick = () => { S.shift = b.dataset.shift; try { sessionStorage.setItem(SHIFT_KEY, S.shift); } catch (e) { /* 無痕 */ } paint(ctx); }; });
@@ -139,6 +154,10 @@ function paint(ctx) {
   el.querySelectorAll('[data-act=abn]').forEach(b => { b.onclick = () => onAbn(ctx, Number(b.closest('.ck-area').dataset.area), Number(b.dataset.item)); });
   el.querySelectorAll('[data-act=pass]').forEach(b => { b.onclick = () => onPass(ctx, Number(b.dataset.area), b); });
   el.querySelectorAll('[data-act=rejarea]').forEach(b => { b.onclick = () => onRejectArea(ctx, Number(b.dataset.area)); });
+  bindWho(el);
+}
+// 頁頂「換人」與共用帳號的「用個人帳號登入」
+function bindWho(el) {
   const sw = document.getElementById('ckSwitch');
   if (sw) sw.onclick = () => { sw.disabled = true; window.dispatchEvent(new CustomEvent('dzystore-person', { detail: { mode: 'switch' } })); };
   const tp = el.querySelector('#ckToPerson');

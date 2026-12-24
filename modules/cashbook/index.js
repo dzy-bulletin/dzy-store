@@ -12,6 +12,7 @@ const VIEWS = { entry: renderEntry, list: renderList, close: renderClose };
 export default {
   id: 'cashbook',
   tabs: [{ id: 'entry', label: '記帳' }, { id: 'list', label: '明細' }, { id: 'close', label: '月結' }],
+  roTabs: [{ id: 'list', label: '明細' }, { id: 'close', label: '月結' }],      // 品牌辦公室只能看（js/ro.js）
   render(ctx) {
     const key = moduleResetKey(ctx.session);
     if (S.key !== key) resetState(key);                  // 換了登入就重來，不留上一個人的帳

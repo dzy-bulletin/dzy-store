@@ -152,6 +152,12 @@ button.ck-area-h{cursor:pointer}
 @media (min-width:900px){.ck-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media (max-width:420px){.ck-ed .irow input{order:-1}}
 
+/* 匯入 Excel／下載範本（importv.js）：設定頁「新增區域」下面、空白畫面 */
+.ck-imp{margin-top:14px}
+.ck-imp-b{display:flex;flex-wrap:wrap;gap:8px}
+.ck-imp .hint{margin:6px 0 0}
+.ck-empty .ck-imp-b{justify-content:center}
+
 /* 手機（≤860px）：區卡一欄、依狀態排序；大卡只留「12 / 21 項」；分頁按鈕獨佔一行 */
 @media (max-width:860px){
   #ckAreas{display:flex;flex-direction:column;column-count:auto}

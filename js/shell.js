@@ -1,3 +1,4 @@
+import { isRo, roNoteHtml } from './ro.js';
 import { MOCK, EMBED, EMBED_ORIGIN, DZY_ORIGIN, DZY_LOGIN_URL, ONLY } from './config.js';
 import { parseFz, fzFromSearch, applyFz, syncFzToUrl } from './fz.js';
 // 管理系統考勤管理（出勤核定統一後的去處，2026-10-24 總審：網址改用 config 常數，不寫死）
@@ -7,10 +8,10 @@ const MOVED = {
   duty: { title: '出勤核定', where: '人資部門 → 考勤管理', btn: '前往考勤管理', url: ATT_URL, mid: 'dutyMoved' },
   schedule: { title: '自動排班', where: '人資部門 → 排班管理', btn: '前往排班管理', url: DZY_ORIGIN + '/#/schedule', mid: 'scheduleMoved' }
 };
-const ONLY_LABEL = { duty: '出勤核定', schedule: '排班' };
+const ONLY_LABEL = { '': '營運工具', duty: '出勤核定', schedule: '排班' };
 // 考勤管理（?only=duty）的選店／換店只列有出勤核定的店（伺服器每家店帶 duty；舊版伺服器沒帶＝不過濾）。2026-10-26
 // 考勤管理／排班管理只列有那個功能的店（2026-11-03：財務同仁因收支、貨單進得去門市，排班管理卻列出門市）；舊伺服器沒帶旗標＝不過濾
-const onlyStores = list => (ONLY === 'duty' ? (list || []).filter(x => x.duty !== false) : ONLY === 'schedule' ? (list || []).filter(x => x.schedule !== false) : (list || []));
+const onlyStores = list => (ONLY === 'duty' ? (list || []).filter(x => x.duty !== false) : ONLY === 'schedule' ? (list || []).filter(x => x.schedule !== false) : (list || []).filter(x => x.ops !== false));      // 營運工具（沒帶 only）：只列小辛辣、墨竹亭的店（2026-12-24；舊版伺服器沒帶 ops＝不過濾）
 const attLinkAttr = () => (EMBED ? 'target="_top"' : 'target="_blank" rel="noopener"');
 import { api } from './api.js';
 import { whileLeaving } from './leaving.js';
@@ -212,7 +213,8 @@ function fillGroups(d) {   // d＝null 表示整個讀不到
     const id = g.dataset.module, body = g.querySelector('.todo-body');
     const its = d ? (d.items || []).filter(i => i.module === id) : [];
     const failed = !d || (d.errors || []).some(e => e.module === id);
-    body.innerHTML = its.map(rowHtml).join('') + (failed ? noteHtml(id, '暫時讀不到') : '') || '<div class="todo-empty">沒有待辦</div>';
+    const ro = isRo(getSession(), id), st = ro && d ? (d.status || []).find(x => x.module === id) : null;      // 只能看的功能：寫現況，不算待辦
+    body.innerHTML = its.map(rowHtml).join('') + (st ? rowHtml({ ...st, level: 'note' }) : '') + (failed ? noteHtml(id, '暫時讀不到') : '') || `<div class="todo-empty">${ro ? '只能查看' : '沒有待辦'}</div>`;
   });
 }
 // 頁頂分頁的紅色數字（2026-12-19）：原本數字只在首頁讀完 /home 後直接貼進 #nav，其他頁 frame() 一重畫 #nav 就沒了，postNav 讀不到就送 badge:0。
@@ -308,7 +310,7 @@ async function loadTodos(tok, cards) {
 }
 // 嵌入版首頁（js/home-view.js）：只列有待辦的功能；沒待辦的收成最下面一行；頁頂寫「今天 M/D（週）・N 件事要處理」
 function fillHome(d, cards, tok) {
-  const model = homeModel(cards, d);
+  const model = homeModel(cards, d, (getSession() || {}).roFeatures);
   const body = document.getElementById('todoBody');
   body.innerHTML = homeHtml(model, cards, id => NAV_ICONS[id] || '•');
   const today = document.getElementById('opToday');
@@ -338,9 +340,11 @@ function viewHome(s, tok) {
   const html = cards.length
     ? NEWTOP ? '<div id="todoBody" class="oph" aria-live="polite"><div class="hint">讀取中…</div></div>'
     : `<div id="todoBody" aria-live="polite">${cards.map(c => `<section class="card todo-group" data-module="${c.id}"><h2>${esc(c.label)}</h2><div class="todo-body"><div class="hint">讀取中…</div></div></section>`).join('')}</div>`
+    : s.opsView ? '<div class="card"><p id="opsViewEmpty">你在營運工具只能查看；這家店還沒有開通可以看的功能。</p></div>'
     : onlyMoved ? `<div class="card">${movedIds.map(k => homeMovedHtml(k)).join('')}</div>`
     : `<div class="card"><p>目前還沒有開通任何功能，請洽管理者。</p>${s.role === 'store' && (!s.person || s.isManager) ? '<p class="hint" id="noFeatHint">如果是自己關掉的，可到選單裡你的店名旁「功能開關」打開。</p>' : ''}</div>`;
-  frame(s, bannerHtml() + html, '', { cur: 'home', title: '待辦與異常', sub: s.person ? s.person.name + '・' + s.name : s.name, topExtra: `<span class="op-today" id="opToday">${esc(todayLabel())}</span>` });
+  const roAll = cards.length > 0 && cards.every(c => isRo(s, c.id));
+  frame(s, bannerHtml() + (roAll ? roNoteHtml() : '') + html, '', { cur: 'home', title: '待辦與異常', sub: s.person ? s.person.name + '・' + s.name : s.name, topExtra: `<span class="op-today" id="opToday">${esc(todayLabel())}</span>` });
   if (cards.length) loadTodos(tok, cards);
 }
 
@@ -409,15 +413,18 @@ async function viewModule(s, id, tab, tok) {
     main.querySelector('#modLoadReload').onclick = () => location.reload();
     return;
   }
-  const tabs = mod.tabsFor ? mod.tabsFor(s) : mod.tabs;   // 依角色不同分頁（出勤核定：管理者多「各店總覽」）
+  const ro = isRo(s, id);      // 品牌辦公室只能看（js/ro.js）：只用模組列的 roTabs；模組沒列＝還沒做唯讀畫面，不給看
+  if (ro && !mod.roTabs) { frame(s, `${bannerHtml()}${roNoteHtml()}<div class="card"><p id="roNone" style="margin:0">這一頁還不能用辦公室帳號查看。</p></div>`, '', { cur: id, title: labelOf(reg) }); return; }
+  const tabs = ro ? mod.roTabs : mod.tabsFor ? mod.tabsFor(s) : mod.tabs;   // 依角色不同分頁（出勤核定：管理者多「各店總覽」）
   const cur = tabs.some(t => t.id === tab) ? tab : tabs[0].id;
   // 補上預設分頁前先確認網址還在這個系統：模組載入期間使用者（或 e2e）已點去別的系統、hashchange 還沒觸發時，
   //  不能用 replaceState 把網址改回來，不然新點的系統永遠出不來（2026-10-31 e2e 叫貨看板逾時）
   if (cur !== tab) { if (route().page !== id) return; return history.replaceState(null, '', `#/${id}/${cur}`), render(); }
   const locked = mod.locked && mod.locked();
-  const showTabs = !(locked || tabs.length < 2 || mod.ownTabs);
-  const main = frame(s, `${bannerHtml()}<div id="modBody"></div>`, showTabs ? tabsHtml(id, tabs, cur) : '', { cur: id, title: labelOf(reg), top: !mod.ownTabs, tabsSpec: showTabs ? { base: id, tabs, cur } : null });   // 嵌入時子分頁畫在頁頂那一行（tabsSpec）；巡檢（ownTabs）自己畫頁頂
-  const ctx = { el: main.querySelector('#modBody'), tab: cur, session: s, api, rerender: render };
+  const ownTabs = mod.ownTabs && !(ro && mod.roShellTabs);
+  const showTabs = !(locked || tabs.length < 2 || ownTabs);
+  const main = frame(s, `${bannerHtml()}${ro ? roNoteHtml() : ''}<div id="modBody"></div>`, showTabs ? tabsHtml(id, tabs, cur) : '', { cur: id, title: labelOf(reg), top: !ownTabs, tabsSpec: showTabs ? { base: id, tabs, cur } : null });   // 嵌入時子分頁畫在頁頂那一行（tabsSpec）；巡檢（ownTabs）自己畫頁頂
+  const ctx = { el: main.querySelector('#modBody'), tab: cur, session: s, api, rerender: render, readonly: ro };
   const keep = KEEP; KEEP = null;
   const p = locked ? mod.renderGate(ctx) : mod.render(ctx);
   if (keep) Promise.resolve(p).then(() => { if (tok === renderToken) restoreScroll(keep); }, () => {});
@@ -659,7 +666,7 @@ const AUTO_SW = 'dzystore_autosw';
 function autoSwitchOk(code) { try { const x = JSON.parse(sessionStorage.getItem(AUTO_SW) || 'null'); return !(x && x.code === code && Date.now() - x.at < 5000); } catch (e) { return true; } }
 async function autoSwitch(s, code, hash) {
   try { sessionStorage.setItem(AUTO_SW, JSON.stringify({ code, at: Date.now() })); } catch (e) { /* 無痕模式 */ }
-  const title = ONLY === 'duty' ? '出勤核定' : '排班管理', cur = ONLY === 'duty' ? 'duty' : 'schedule';
+  const title = ONLY === 'duty' ? '出勤核定' : ONLY ? '排班管理' : '營運工具', cur = ONLY;
   frame(s, '<div class="card"><p class="hint" id="autoSwitch" style="margin:0">切換中…</p></div>', '', { cur, title });
   try { const d = await ssoSwitch(code); setSession(toSession(d)); location.hash = hash || '#/schedule/'; location.reload(); }
   catch (e) { frame(s, `<div class="card"><div class="err" id="autoSwitchErr" role="alert">${esc(e.message)}</div></div>`, '', { cur, title }); }
@@ -678,6 +685,10 @@ function viewNoOnly(s, adminOnly) {
   const msg = adminOnly ? '排班只有本店店長、人資主管或管理員可以使用。' : `你的帳號在這家店（${esc(s.name)}）沒有${ONLY_LABEL[ONLY]}的權限。`;
   frame(s, `<div class="card"><h2>${name}</h2><p class="hint" id="onlyNo${adminOnly ? 'ScheduleAdmin' : id}">${msg}${many ? '可以換到別家店試試。' : adminOnly ? '' : '如需使用請洽總部。'}</p>
     ${many ? `<a class="btn ghost" href="#/switch" id="no${id}Switch">換店</a>` : ''}</div>`, '', { cur: '', title: name });
+}
+// 營運工具：這個人沒有任何一家小辛辣、墨竹亭的店（2026-12-24）。開著舊畫面的人權限收掉後也會看到這頁
+function viewNoOps(s) {
+  frame(s, `<div class="card"><h2>營運工具</h2><p class="hint" id="noOps">營運工具目前只開放小辛辣、墨竹亭的門市與品牌辦公室使用。考勤、排班請到管理系統的「考勤管理」「排班管理」。</p></div>`, '', { cur: '', title: '營運工具', bare: true });
 }
 // 舊網址 #/duty/…、#/schedule/…（非 ?only=）：不渲染，改提示已移到管理系統（duty：spec §17.3；schedule：hr-move-spec §3，共用同一個畫面）
 function viewMoved(s, id) {
@@ -700,7 +711,7 @@ async function refreshMe() {
   try {
     const d = await api('GET', '/me');
     const cur = getSession();
-    if (cur && cur.token === s.token) setSession({ ...cur, name: d.name || cur.name, brand: d.brand || cur.brand, features: d.features || [], canVoid: !!d.canVoid, isManager: !!d.isManager, scheduleAdmin: !!d.scheduleAdmin, dutyUnlocked: !!d.dutyUnlocked, dutyManager: d.dutyManager !== false, dutyHours: d.dutyHours !== false, stores: d.stores || cur.stores, attStores: d.attStores || [], dutyView: d.dutyView || null, ...schedPart(d), dutyDirector: d.dutyDirector === true ? true : undefined, dutyUx4: d.dutyUx4 && typeof d.dutyUx4 === 'object' ? d.dutyUx4 : undefined, ckKind: typeof d.ckKind === 'string' ? d.ckKind : undefined, ckAdmin: d.ckAdmin === true ? true : undefined });      // 開收班巡檢（2026-12-10）      // dutyUx4：考勤第 4 批前端開關（2026-12-02，modules/duty/ux4.js），沒有＝undefined＝照現行      // dutyDirector：總監代開（2026-12-01），不是總監＝undefined（存進 sessionStorage 時自然掉）
+    if (cur && cur.token === s.token) setSession({ ...cur, name: d.name || cur.name, brand: d.brand || cur.brand, features: d.features || [], canVoid: !!d.canVoid, isManager: !!d.isManager, scheduleAdmin: !!d.scheduleAdmin, dutyUnlocked: !!d.dutyUnlocked, dutyManager: d.dutyManager !== false, dutyHours: d.dutyHours !== false, stores: d.stores || cur.stores, attStores: d.attStores || [], dutyView: d.dutyView || null, ...schedPart(d), dutyDirector: d.dutyDirector === true ? true : undefined, dutyUx4: d.dutyUx4 && typeof d.dutyUx4 === 'object' ? d.dutyUx4 : undefined, ckKind: typeof d.ckKind === 'string' ? d.ckKind : undefined, ckAdmin: d.ckAdmin === true ? true : undefined, opsView: d.opsView === true ? true : undefined, roFeatures: Array.isArray(d.roFeatures) && d.roFeatures.length ? d.roFeatures : undefined });      // 開收班巡檢（2026-12-10）      // dutyUx4：考勤第 4 批前端開關（2026-12-02，modules/duty/ux4.js），沒有＝undefined＝照現行      // dutyDirector：總監代開（2026-12-01），不是總監＝undefined（存進 sessionStorage 時自然掉）
   } catch (e) { /* 登入失效 api 已處理；連不上就先沿用舊的 */ }
 }
 
@@ -719,6 +730,12 @@ export async function render() {
   KEEP = rk === lastRouteKey ? { y: window.scrollY, x: [...document.querySelectorAll('.scroll')].map(e => e.scrollLeft) } : null;
   lastRouteKey = rk;
   if (!KEEP) window.scrollTo(0, 0);
+  // 營運工具只開放小辛辣、墨竹亭的店（2026-12-24）：目前停在別的店（例如央廚、總部）→ 換到第一家可用的；一家都沒有＝說明
+  if (!ONLY && s.person && (s.stores || []).some(x => x.ops !== undefined) && !(s.stores.find(x => x.code === s.code) || {}).ops) {
+    const t = onlyStores(s.stores)[0];
+    if (!t) return viewNoOps(s);
+    if (autoSwitchOk(t.code)) return autoSwitch(s, t.code, '#/');
+  }
   if (r.page === 'switch') return s.person ? viewSwitch(s) : go('#/');
   if (ONLY) {                               // ?only=duty／schedule：只有該功能（含換店）；首頁與其他功能都不顯示
     if (!(s.features || []).includes(ONLY)) {

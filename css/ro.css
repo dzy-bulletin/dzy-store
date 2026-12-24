@@ -1,0 +1,7 @@
+/* 品牌辦公室只能看的純文字表（js/ro.js）：手機寬度只在表格自己的框內左右捲 */
+.ro-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.ro-tbl{width:100%;border-collapse:collapse;font-size:calc(14px * var(--fz,1))}
+.ro-tbl th,.ro-tbl td{padding:7px 8px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
+.ro-tbl th{font-weight:600;color:#666;white-space:nowrap}
+.ro-tbl td:first-child{min-width:7em}
+.ro-tbl .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}

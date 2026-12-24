@@ -12,9 +12,9 @@ export function renderClose(ctx) {
   el.innerHTML = `<div class="card cb-card"><h2>月結</h2>
     <div class="fld"><label for="cbCloseMonth">月份</label><input id="cbCloseMonth" type="month"></div>
     <div id="cbCloseInfo" class="cb-closeinfo"></div><div id="cbLockState" class="mt"></div>
-    <button class="btn wide mt" id="cbLockBtn" type="button" data-busy="處理中"></button>
+    ${ctx.readonly ? '' : '<button class="btn wide mt" id="cbLockBtn" type="button" data-busy="處理中"></button>'}
     <div id="cbCloseErr" class="err" role="alert"></div>
-    <p class="hint mt">鎖定後這個月不能再新增、修改或作廢。月底匯出 Excel 是會計在原系統做的，這裡不用處理。</p></div>`;
+    ${ctx.readonly ? '' : '<p class="hint mt">鎖定後這個月不能再新增、修改或作廢。月底匯出 Excel 是會計在原系統做的，這裡不用處理。</p>'}</div>`;
   const $ = id => el.querySelector('#' + id);
   $('cbCloseMonth').value = S.month;
   const err = t => { const e = $('cbCloseErr'); if (e) e.textContent = t || ''; };
@@ -22,8 +22,8 @@ export function renderClose(ctx) {
   function draw() {
     const s = summarize(S.rows), locked = isLocked(S.month);
     $('cbCloseInfo').innerHTML = `${esc(S.month)}　共 ${s.count} 筆（作廢的不計）<br>支出 ${money(s.expense)}　收入 ${money(s.income)}　淨額 ${money(s.net)}`;
-    $('cbLockState').innerHTML = locked ? `<span class="tag bad" id="cbLockTag">${esc(S.month)} 已鎖定</span>` : `<span class="hint" id="cbLockTag">${esc(S.month)} 目前可以編輯</span>`;
-    $('cbLockBtn').textContent = locked ? '解除鎖定' : '鎖定這個月';
+    $('cbLockState').innerHTML = locked ? `<span class="tag bad" id="cbLockTag">${esc(S.month)} 已鎖定</span>` : `<span class="hint" id="cbLockTag">${esc(S.month)} ${ctx.readonly ? '還沒有鎖定' : '目前可以編輯'}</span>`;
+    if (!ctx.readonly) $('cbLockBtn').textContent = locked ? '解除鎖定' : '鎖定這個月';
   }
   draw();
 
@@ -35,7 +35,7 @@ export function renderClose(ctx) {
     if (el.isConnected) draw();
   };
 
-  $('cbLockBtn').onclick = async () => {
+  if (!ctx.readonly) $('cbLockBtn').onclick = async () => {
     const btn = $('cbLockBtn'); if (btn.disabled) return;
     const month = S.month, locked = isLocked(month);
     if (!locked && !(await confirmBox(`鎖定 ${month}？\n\n鎖定後這個月不能再新增、修改或作廢。`, '鎖定'))) return;

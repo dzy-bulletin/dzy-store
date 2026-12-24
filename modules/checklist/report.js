@@ -4,6 +4,7 @@ import { esc } from '../../js/ui.js';
 import { api } from '../../js/api.js';
 import { SHIFT_LABEL, mdw, addDays, pct } from './common.js';
 import { setHistoryDay } from './history.js';
+import { startNewArea } from './settings.js';
 
 const R = { from: '', to: '', shift: 'all', data: null };
 const SHIFT_OPT = { all: '開班＋收尾', open: '只看開班', close: '只看收尾' };
@@ -48,6 +49,15 @@ async function run(ctx) {
   if (!box.isConnected) return;
   el.querySelector('#ckRXlsx').disabled = false;
   const d = R.data, k = d.kpi;
+  const cmpHtml = d.compare ? `<div class="card"><h2>各單位完成率比較</h2><div class="scroll"><table id="ckRCmp"><thead><tr><th>單位</th><th>完成率</th><th>全部做完</th><th>異常</th><th>未檢查</th><th>不營業</th></tr></thead><tbody>${d.compare.map(c => `<tr><td>${esc(c.name)}</td><td>${pct(c.rate)}</td><td>${c.fullDays}／${c.days}</td><td>${c.abn}</td><td>${c.unchecked}</td><td>${c.closedDays}</td></tr>`).join('')}</tbody></table></div></div>` : '';
+  if (d.blank && !k.days) {            // 墨竹亭還沒建任何項目、這段期間也沒有紀錄：不畫 0／0 與「每一項都有做完」
+    const s = ctx.session, can = s && (s.ckKind === 'manager' || s.ckAdmin);
+    el.querySelector('#ckRXlsx').disabled = true;
+    box.innerHTML = `<div class="ck-empty card" id="ckBlank"><p><b>還沒有建立內容</b></p><p>${can ? '到「設定」新增區域與項目後，這裡才會有報表。' : '請店長建立。'}</p>${can ? '<button type="button" class="btn" id="ckBlankAdd">＋ 到設定新增</button>' : ''}</div>${cmpHtml}`;
+    const add = box.querySelector('#ckBlankAdd');
+    if (add) add.onclick = () => { startNewArea(); location.hash = '#/checklist/settings'; };
+    return;
+  }
   const tile = (v, l, id, k) => `<button type="button" class="ck-kpi" id="${id}" data-act="kpi" data-k="${k}" aria-expanded="false"><div class="v">${v}</div><div class="l">${l}　<span aria-hidden="true">›</span></div></button>`;
   const dayBtn = ymd => `<button type="button" class="ck-linkbtn" data-act="day" data-day="${ymd}">${esc(mdw(ymd))}</button>`;
   const daysTxt = list => (list && list.length ? `<div class="ck-days">${list.map(x => esc(mdw(x))).join('、')}</div>` : '');
@@ -57,7 +67,7 @@ async function run(ctx) {
     <div class="ck-kpis">${tile(pct(k.rate), `項目完成率（${k.done}／${k.total}）`, 'ckKRate', 'missed')}${tile(`${k.fullDays}／${k.days}`, '全部做完的天數', 'ckKFull', 'full')}${tile(k.abn, '異常筆數', 'ckKAbn', 'abn')}${tile(k.unchecked, '未檢查的區域次數', 'ckKUnchk', 'unchecked')}${tile(k.closedDays, '不營業天數', 'ckKClosed', 'closed')}</div>
     <div id="ckRDetail" class="card" hidden></div>
     ${d.closed && d.closed.length ? `<p class="hint" id="ckRClosed">不營業 ${k.closedDays} 天（不算進上面的數字）：${d.closed.map(c => esc(mdw(c.bday)) + (c.whole ? '' : `（${c.shifts.map(s => SHIFT_LABEL[s]).join('、')}）`)).join('、')}</p>` : ''}
-    ${d.compare ? `<div class="card"><h2>各單位完成率比較</h2><div class="scroll"><table id="ckRCmp"><thead><tr><th>單位</th><th>完成率</th><th>全部做完</th><th>異常</th><th>未檢查</th><th>不營業</th></tr></thead><tbody>${d.compare.map(c => `<tr><td>${esc(c.name)}</td><td>${pct(c.rate)}</td><td>${c.fullDays}／${c.days}</td><td>${c.abn}</td><td>${c.unchecked}</td><td>${c.closedDays}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    ${cmpHtml}
     <div class="card"><h2>各區域完成率</h2>${d.areas.length ? d.areas.map(a => `<div class="ck-rate"><span class="nm">${esc(a.name)}</span><span class="bar"><i style="width:${a.rate || 0}%"></i></span><span class="pc">${pct(a.rate)}</span></div>${a.missDays.length ? `<div class="ck-days">沒做完：${a.missDays.map(x => esc(mdw(x))).join('、')}</div>` : ''}`).join('') : '<p class="hint">沒有資料</p>'}</div>
     <div class="card"><h2>最常沒做的項目</h2>${d.topMissed.length ? `<div class="scroll"><table id="ckRTop"><thead><tr><th>項目</th><th>沒做</th><th>異常</th></tr></thead><tbody>${d.topMissed.map(i => `<tr><td>${esc(i.text)}<div class="ck-days">${esc(i.area)}・${SHIFT_LABEL[i.shift]}</div>${daysTxt(i.missedDays.concat(i.abnDays))}</td><td>${i.missed}／${i.days}</td><td>${i.abn}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">每一項都有做完</p>'}</div>
     <div class="card"><h2>每位同仁</h2>${d.people.length ? `<div class="scroll"><table id="ckRPpl"><thead><tr><th>同仁</th><th>完成</th><th>異常</th><th>被退回</th></tr></thead><tbody>${d.people.map(p => `<tr><td>${esc(p.name)}</td><td>${p.done}</td><td>${p.abn}</td><td>${p.rejected}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">沒有資料</p>'}</div>

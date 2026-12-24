@@ -1,6 +1,7 @@
 // 廠商叫貨假後端（?mode=mock）。回傳格式照規格第 4 節；廠商、品項、單價全部是編的，不是任何一家的真實資料。
 // e2e 控制（寫在假資料庫 db.vorder）：priceOk:false、none:true（這家店沒有品項表）、vendors（整包換掉）、fail（'FORBIDDEN'｜'UPSTREAM'）、delay（毫秒）。
 // db.vorderN＝被讀了幾次（驗「換步驟不重抓」）。
+// 匯入 Excel、修改品項（2026-12-24）假後端沒有做：規則在伺服器，測試走真後端（test/e2e/vo_import_browser.py）。
 const ok = data => ({ ok: true, data });
 const fail = (error, message) => ({ ok: false, error, message });
 const it = (key, name, unit, price, lastQty = null, lastDate = null) => ({ key, name, unit, price, lastQty: price == null ? null : lastQty, lastDate: price == null ? null : lastDate });
@@ -21,6 +22,8 @@ export function mockVendors() {
 }
 
 export async function vorderMock(action, me, b, db) {
+  if (action === 'canEdit') return ok({ canEdit: !!(me.person && me.isManager) });
+  if (['catalog', 'importPreview', 'importSave', 'itemSave', 'setOff'].includes(action)) return fail('NOT_FOUND', '示範模式不能匯入或修改品項');
   if (action !== 'load') return fail('NOT_FOUND', '找不到這個功能');
   const c = db.vorder || {};
   db.vorderN = (db.vorderN || 0) + 1;

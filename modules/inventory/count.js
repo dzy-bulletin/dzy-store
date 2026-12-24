@@ -1,7 +1,7 @@
 // 攤車庫存／現場庫存（同一份邏輯，照正本 684–927 行）：每個分類一張卡，裡面是盤點列（品名、規格、數量、金額），
 // 底下用下拉選商品加一列；可改分類名稱、刪分類、一鍵清除數量。輸入只改記憶體＋標記待存，3 秒後自動存（見 state.js）。
 import { esc, confirmBox } from '../../js/ui.js';
-import { S, zoneItems, zoneCats, addLine, delLine, clearQty, touch, flushNow, track, paintStatus } from './state.js';
+import { S, isBlank, zoneItems, zoneCats, addLine, delLine, clearQty, touch, flushNow, track, paintStatus } from './state.js';
 import { api } from '../../js/api.js';
 import { findProduct, itemValue, fmt, grandTotal, getThresh } from './calc.js';
 import { EMBED } from '../../js/config.js';
@@ -93,19 +93,28 @@ function sumHtml(zone) {
 }
 const catNavHtml = zone => zoneCats(zone).map(c => `<button class="inv2-cat inv2-keep" type="button" data-act="jump" data-cat="${esc(c)}"><span>${esc(c)}</span><small>${(zoneItems(zone)[c] || []).length}</small></button>`).join('');
 
+// 空白狀態（墨竹亭還沒建任何商品）：商品要先在「商品價格」建，這裡給直接過去的按鈕
+const blankHtml = () => `<div class="card inv-blank" id="invBlank"><h2>還沒有建立內容</h2><p class="hint">先到「商品價格」新增商品類別和商品，再回到這裡新增分類、把商品加進來。</p>
+    <button class="btn inv2-keep" type="button" id="invBlankAdd">＋ 新增商品</button></div>`;
+
 export function renderZone(ctx, zone) {
   const el = ctx.el;
   const cats = zoneCats(zone);
-  const zoneHtml = `<div class="inv-zone" data-zone="${zone}">${cats.map(c => secHtml(zone, c)).join('') || '<div class="card"><p class="hint" style="margin:0">還沒有分類，請在下面新增。</p></div>'}</div>
+  const blank = isBlank();
+  const noCat = blank ? '' : `<div class="card"><p class="hint" style="margin:0">${S.blankStart ? '這裡還沒有建立內容。請在下面新增分類，再把商品加進來。' : '還沒有分類，請在下面新增。'}</p></div>`;
+  const zoneHtml = `<div class="inv-zone" data-zone="${zone}">${cats.map(c => secHtml(zone, c)).join('') || noCat}</div>
     <div class="inv-addcat card"><input id="invNewCat" type="text" placeholder="新分類名稱" maxlength="30"><button class="btn sm" type="button" data-act="addcat">＋ 新增分類</button><div class="err" id="invCatErr" role="alert"></div></div>`;
+  const noNav = S.blankStart && !cats.length;                               // 墨竹亭還沒建分類：不畫左側分類清單（空的清單會佔掉一欄）
   el.innerHTML = EMBED
-    ? `${sumHtml(zone)}<div class="inv2-wrap"><nav class="card inv2-cats" id="invCats" aria-label="分類">${catNavHtml(zone)}</nav><div class="inv2-main">${zoneHtml}<p class="hint inv2-nofind" id="invNoFind" hidden>找不到符合的品項</p></div></div>`
-    : `<div class="inv-bar"><button class="btn ghost sm" type="button" data-act="clear">🧹 一鍵清除數量</button><span class="inv-total" id="invGrand">${fmt(grandTotal(S.data))}</span></div>
+    ? `${blank ? blankHtml() : sumHtml(zone)}${noNav ? zoneHtml : `<div class="inv2-wrap"><nav class="card inv2-cats" id="invCats" aria-label="分類">${catNavHtml(zone)}</nav><div class="inv2-main">${zoneHtml}<p class="hint inv2-nofind" id="invNoFind" hidden>找不到符合的品項</p></div></div>`}`
+    : `${blank ? blankHtml() : `<div class="inv-bar"><button class="btn ghost sm" type="button" data-act="clear">🧹 一鍵清除數量</button><span class="inv-total" id="invGrand">${fmt(grandTotal(S.data))}</span></div>`}
     ${zoneHtml}`;
+  if (blank) el.querySelector('#invBlankAdd').onclick = () => { location.hash = '#/inventory/price'; };
   const zoneEl = el.querySelector('.inv-zone');
   const secOf = node => node.closest('.inv-sec');
   const catOf = node => secOf(node).dataset.cat;
   const syncSum = () => {                                                   // 嵌入版摘要卡、分類清單的數字（只更新文字，不重畫）
+    if (blank) return;
     el.querySelector('#invGrand').textContent = fmt(grandTotal(S.data));
     if (!EMBED) return;
     const [n, t] = filledOf(zone);
@@ -142,16 +151,16 @@ export function renderZone(ctx, zone) {
   const stickyOff = () => { const t = document.querySelector('nav.tabs'); return t && getComputedStyle(t).position === 'sticky' ? Math.round(t.getBoundingClientRect().height) : 0; };   // 上面有黏住的分頁列時，跳轉與左側清單都要讓開它
   function jumpTo(cat) {                                                    // 不用 scrollIntoView（會連外層一起捲、也吃不到固定列的高度）：自己算位置再 scrollTo
     const sec = [...zoneEl.querySelectorAll('.inv-sec')].find(x => x.dataset.cat === cat); if (!sec) return;
-    if (sec.hidden) { const f = el.querySelector('#invFind'); f.value = ''; applyFind(); }
+    if (sec.hidden) { const f = el.querySelector('#invFind'); if (f) f.value = ''; applyFind(); }
     window.scrollTo({ top: Math.max(0, sec.getBoundingClientRect().top + window.pageYOffset - stickyOff() - 12), behavior: 'smooth' });
   }
   if (EMBED) {
     const find = el.querySelector('#invFind');
     el.style.setProperty('--inv2-off', stickyOff() + 'px');
-    find.addEventListener('input', applyFind);
-    el.querySelector('#invCats').addEventListener('click', e => { const b = e.target.closest('[data-act=jump]'); if (b) jumpTo(b.dataset.cat); });
-    el.querySelector('[data-act=summore]').onclick = e => { const x = el.querySelector('.inv2-extra'); const on = x.classList.toggle('open'); e.currentTarget.setAttribute('aria-expanded', String(on)); };
-    el.querySelector('#invFinishTop').onclick = async e => {                // 與「列印與匯出」那顆是同一個動作（finish.js）
+    if (find) find.addEventListener('input', applyFind);
+    if (!noNav) el.querySelector('#invCats').addEventListener('click', e => { const b = e.target.closest('[data-act=jump]'); if (b) jumpTo(b.dataset.cat); });
+    if (!blank) el.querySelector('[data-act=summore]').onclick = e => { const x = el.querySelector('.inv2-extra'); const on = x.classList.toggle('open'); e.currentTarget.setAttribute('aria-expanded', String(on)); };
+    if (!blank) el.querySelector('#invFinishTop').onclick = async e => {                // 與「列印與匯出」那顆是同一個動作（finish.js）
       const b = e.currentTarget, msg = el.querySelector('#invFinishTopMsg');
       b.disabled = true;
       const err = await finishInventory(ctx);
@@ -248,7 +257,7 @@ export function renderZone(ctx, zone) {
     if (zoneCats(zone).includes(nn)) { inp.value = titleVal(old); snack('分類已存在'); return; }
     if (await saveCats(zoneCats(zone).map(c => (c === old ? nn : c)), [{ from: old, to: nn }])) snack('已重新命名：' + nn);
   }
-  el.querySelector('[data-act=clear]').onclick = async () => {
+  if (!blank) el.querySelector('[data-act=clear]').onclick = async () => {
     const n = Object.values(zoneItems(zone)).reduce((c, arr) => c + (arr || []).filter(i => parseFloat(i.qty) > 0).length, 0);
     if (!n) { snack(LABEL[zone] + '目前沒有數量可清除'); return; }
     if (!(await confirmBox(`確定清除「${LABEL[zone]}」全部 ${n} 筆數量？\n（品項與規格會保留，只把數量歸零）`, '清除'))) return;

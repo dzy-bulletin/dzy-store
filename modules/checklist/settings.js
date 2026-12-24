@@ -3,8 +3,12 @@
 import { esc, confirmBox } from '../../js/ui.js';
 import { api } from '../../js/api.js';
 import { toast, writeApi, writeFailMsg, enableDrag } from './common.js';
+import { importButtons, bindImport } from './importv.js';
 
 const E = { data: null, edit: null };      // edit：正在編輯的區域 id（'new'＝新增）
+
+// 今日巡檢空白畫面的「新增」按鈕：進設定頁時直接打開新增區域
+export function startNewArea() { E.edit = 'new'; }
 
 export async function renderSettings(ctx) {
   const el = ctx.el;
@@ -21,12 +25,16 @@ function paint(ctx) {
   const el = ctx.el, d = E.data;
   const warn = d.needFix ? `<div class="note warn" id="ckSFix">${d.needFix} 個區域的檢查人要處理（未指定或已不在本單位）。</div>` : '';
   const rw = d.rosterOk ? '' : `<div class="note" id="ckSRoster">${esc(d.rosterWhy)}：可以改區域名稱與項目，暫時不能換檢查人。</div>`;
-  el.innerHTML = `<div class="ck">${warn}${rw}<p class="hint">改字、刪除項目不會動到以前的紀錄。今天還沒勾的項目會立刻換成新設定。</p>
+  const blank = d.blank && !d.areas.length ? '<div class="ck-empty card" id="ckBlank"><p><b>還沒有建立內容</b></p><p>新增區域，再加開班、收尾要檢查的項目；或匯入店裡原本的 Excel。</p>' + importButtons() + '</div>' : '';
+  el.innerHTML = `<div class="ck">${warn}${rw}${blank}<p class="hint">改字、刪除項目不會動到以前的紀錄。今天還沒勾的項目會立刻換成新設定。</p>
     <div id="ckSList">${d.areas.map((a, k) => (E.edit === a.id ? editorHtml(a, d) : `<div class="ck-set-area" data-area="${a.id}"><div class="hd"><b>${esc(a.name)}</b>
       ${E.edit ? '' : `<button type="button" class="ck-drag" data-act="drag" aria-label="${esc(a.name)} 拖曳排序">⠿</button>`}<button type="button" class="ck-icon-btn" data-act="up" aria-label="${esc(a.name)} 往上"${k === 0 ? ' disabled' : ''}>↑</button><button type="button" class="ck-icon-btn" data-act="down" aria-label="${esc(a.name)} 往下"${k === d.areas.length - 1 ? ' disabled' : ''}>↓</button>
       <button type="button" class="btn ghost sm" data-act="edit">編輯</button></div>
       <div class="meta">檢查：${flagTxt(a.checker)}</div><div class="meta hint" style="margin:4px 0 0">開班 ${a.open.length} 項・收尾 ${a.close.length} 項</div></div>`)).join('')}</div>
-    ${E.edit === 'new' ? editorHtml(null, d) : '<button type="button" class="btn ghost mt" id="ckSAdd">＋ 新增區域</button>'}</div>`;
+    ${E.edit === 'new' ? editorHtml(null, d) : '<button type="button" class="btn ghost mt" id="ckSAdd">＋ 新增區域</button>'}
+    ${E.edit || blank ? '' : importButtons()}</div>`;
+  // 匯入完重讀設定頁（人已經離開這一頁就不動）
+  bindImport(el, { api, store: ctx.session.code, toast, done: () => { E.edit = null; if (el.isConnected) renderSettings(ctx); } });
   el.querySelectorAll('.ck-set-area [data-act=edit]').forEach(b => { b.onclick = () => { E.edit = Number(b.closest('.ck-set-area').dataset.area); paint(ctx); }; });
   el.querySelectorAll('.ck-set-area [data-act=up], .ck-set-area [data-act=down]').forEach(b => { b.onclick = () => move(ctx, Number(b.closest('.ck-set-area').dataset.area), b.dataset.act === 'up' ? -1 : 1, b); });
   const add = el.querySelector('#ckSAdd'); if (add) add.onclick = () => { E.edit = 'new'; paint(ctx); };

@@ -72,12 +72,19 @@ export function chipsHtml(list, total) {
 }
 
 // ---------- 整頁資料：groups（有待辦的功能）、clear（沒待辦的功能名）、total（件數加總＝頁頂「N 件事」）----------
-export function homeModel(cards, d) {
-  const groups = [], clear = [];
+// ro＝品牌辦公室只能看的功能：寫現況（/home 的 status），不算件數、不進「沒有待辦」那行
+export function homeModel(cards, d, ro) {
+  const groups = [], clear = [], view = [];
   let total = 0;
   for (const c of cards) {
     const its = d ? (d.items || []).filter(i => i.module === c.id) : [];
     const failed = !d || (d.errors || []).some(e => e.module === c.id);
+    if ((ro || []).includes(c.id)) {
+      const st = d ? (d.status || []).find(x => x.module === c.id) : null;
+      if (st || failed) groups.push({ id: c.id, label: c.label, n: 0, unit: '件', level: 'note', rows: st ? [{ level: 'note', main: String(st.text || ''), link: st.link, kind: 'status' }] : [], failed });
+      else view.push(c.label);
+      continue;
+    }
     if (!its.length && !failed) { clear.push(c.label); continue; }
     const n = its.reduce((s, i) => s + (Number(i.count) || 0), 0);
     total += n;
@@ -91,7 +98,7 @@ export function homeModel(cards, d) {
     });
     groups.push({ id: c.id, label: c.label, n, unit: c.id === 'inventory' ? '項' : '件', level, rows, failed });
   }
-  return { groups, clear, total, ok: !!d };
+  return { groups, clear, view, total, ro: ro || [], ok: !!d, roAll: !!(ro && cards.length && cards.every(c => ro.includes(c.id))) };
 }
 
 // ---------- HTML ----------
@@ -125,9 +132,10 @@ export function quickHtml(list, iconOf) {
 export function homeHtml(model, cards, iconOf) {
   const { groups, clear } = model;
   const main = groups.map(g => groupHtml(g, iconOf)).join('')
-    + (clear.length ? `<p class="oph-clear" id="todoClear"><span aria-hidden="true">✓</span> ${esc(clear.join('、'))} ${groups.length ? '' : '都'}沒有待辦</p>` : '');
-  const q = quickHtml(quickOf(cards), iconOf);
+    + (clear.length ? `<p class="oph-clear" id="todoClear"><span aria-hidden="true">✓</span> ${esc(clear.join('、'))} ${groups.length ? '' : '都'}沒有待辦</p>` : '')
+    + (model.view && model.view.length ? `<p class="oph-clear" id="roView">也可以看：${esc(model.view.join('、'))}</p>` : '');
+  const q = quickHtml(quickOf(cards.filter(c => !(model.ro || []).includes(c.id))), iconOf);
   return `<div class="oph-grid${q ? ' has-qa' : ''}"><div class="oph-main">${main}</div>${q}</div>`;
 }
 
-export const todayHtml = model => `${esc(todayLabel())}${model && model.ok ? `・<b>${model.total ? `${model.total} 件事要處理` : '沒有待辦'}</b>` : ''}`;
+export const todayHtml = model => `${esc(todayLabel())}${model && model.ok && !model.roAll ? `・<b>${model.total ? `${model.total} 件事要處理` : '沒有待辦'}</b>` : ''}`;

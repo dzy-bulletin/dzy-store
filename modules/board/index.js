@@ -48,6 +48,7 @@ function load(ctx, refresh) {
 export default {
   id: 'board',
   tabs: [{ id: 'view', label: '看板' }],
+  roTabs: [{ id: 'view', label: '看板' }],
   render(ctx) {
     const key = moduleResetKey(ctx.session);
     if (cache && cache.key === key) return draw(ctx, cache);

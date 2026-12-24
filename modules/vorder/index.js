@@ -2,8 +2,11 @@
 // 網址 #/vorder/vendors｜items/<廠商key>｜sheet/<廠商key>。外殼每次換網址都重跑 render：資料與草稿放模組記憶體（鍵含門市與登入者），換步驟不重抓。
 // 金額、日期、草稿、數量限制全在 calc.js；圖片與 PDF 在 paper.js。品名、廠商、備註、叫貨人、臨時品項都是外來文字，進 innerHTML 一律 esc()。
 import { esc } from '../../js/ui.js';
+import { themeOf } from '../../js/theme.js';
 import * as C from './calc.js';
+import { renderVorderRo } from './ro.js';
 import { paperCanvas, paperPdf, canvasBlob } from './paper.js';
+import { importExcel, template, editItems, closeDialogs } from './importv.js';
 
 function ensureCss() {
   if (document.getElementById('voCss')) return;
@@ -11,12 +14,18 @@ function ensureCss() {
   l.id = 'voCss'; l.rel = 'stylesheet'; l.href = new URL('../../css/vorder.css', import.meta.url).href;
   document.head.appendChild(l);
 }
-const LOGO_URL = new URL('../../img/vorder-logo.png', import.meta.url).href;
-let logoP = null;
-function logo() {
-  if (!logoP) logoP = (async () => { const i = new Image(); i.src = LOGO_URL; try { await i.decode(); return i; } catch (e) { logoP = null; return null; } })();
-  return logoP;
+// 標誌照這家店的品牌（2026-12-24）：小辛辣用橫式 logo，墨竹亭用外殼側欄同一張標誌；其他品牌沒有圖，只寫品牌名。單子會傳給廠商，不可以印別的品牌
+const LOGOS = { mala: ['vorder-logo.png', '麻的小辛辣'], mzt: ['emblem-mzt.png', '墨竹亭'] };
+const brandOf = () => V.ctx.session.brand;
+const logoUrl = b => (Object.hasOwn(LOGOS, b) ? new URL('../../img/' + LOGOS[b][0], import.meta.url).href : '');
+const brandName = b => themeOf(b).full || themeOf(b).name;
+const logoP = new Map();
+function logo(b) {
+  if (!logoUrl(b)) return Promise.resolve(null);
+  if (!logoP.has(b)) logoP.set(b, (async () => { const i = new Image(); i.src = logoUrl(b); try { await i.decode(); return i; } catch (e) { logoP.delete(b); return null; } })());
+  return logoP.get(b);
 }
+const paperArt = async b => ({ logo: await logo(b), brand: b, brandName: brandName(b) });
 
 const LOAD_TIMEOUT_MS = 15000;      // 查價超過這麼久就放棄（伺服器向貨單系統查價自己有 8 秒上限）
 const RETRY_MS = 60e3;              // 查價失敗後至少隔這麼久，下一次換步驟／切回前景才再試
@@ -33,7 +42,7 @@ const ICON = {
 };
 
 function newState(key, s) {
-  const st = { key, dkey: C.draftKey(s.code, s.person ? s.person.sub : ''), data: null, at: 0, loading: null, refreshing: false, err: null, draft: null, saveFail: false, vk: '', showMoney: false, find: '', file: null, canShare: false };
+  const st = { key, dkey: C.draftKey(s.code, s.person ? s.person.sub : ''), data: null, canEdit: false, at: 0, loading: null, refreshing: false, err: null, draft: null, saveFail: false, vk: '', showMoney: false, find: '', file: null, canShare: false };
   let raw = null;
   try { raw = localStorage.getItem(st.dkey); } catch (e) { st.saveFail = true; }
   st.draft = C.loadDraft(raw, Date.now());
@@ -78,12 +87,15 @@ function load() {
   st.err = null;
   // 重抓（手上有舊資料）：舊圖片立刻作廢，抓完之前分享／存圖／PDF／複製都按不下去
   if (st.data) { st.refreshing = true; dropFile(); updateActs(); }
-  st.loading = V.ctx.api('POST', '/m/vorder/load', {}, null, { read: true, timeoutMs: LOAD_TIMEOUT_MS }).then(d => {
+  const { api, session: s } = V.ctx;
+  // 能不能匯入、修改由伺服器說（vorder-access.js voCanEdit）；isManager 比較寬（含區經理），只用來決定要不要問。問不到＝不給按鈕
+  const may = s.person && s.isManager ? api('POST', '/m/vorder/canEdit', {}, null, { read: true, timeoutMs: LOAD_TIMEOUT_MS }).then(r => r.canEdit === true, () => false) : false;
+  st.loading = Promise.all([api('POST', '/m/vorder/load', {}, null, { read: true, timeoutMs: LOAD_TIMEOUT_MS }), may]).then(([d, mine]) => {
     st.loading = null; st.refreshing = false;
     if (M !== st) return;
     const sig = x => x && JSON.stringify([x.store, x.priceOk, x.vendors]);
-    const changed = sig(d) !== sig(st.data);
-    st.data = d; st.at = Date.now();
+    const changed = sig(d) !== sig(st.data) || mine !== st.canEdit;
+    st.data = d; st.canEdit = mine; st.at = Date.now();
     const gone = C.checkUnits(st.draft, d.vendors, d.priceOk);
     if (gone.length) save();
     if (changed || gone.length) paint();
@@ -104,15 +116,15 @@ function load() {
 const loadIfStale = () => { if (!M.data || Date.now() - M.at > C.STALE_MS) load(); };
 
 // ---------- 畫面 ----------
-function skeleton() {
+function skeleton(b) {
   return `<div class="vo" data-view="home" data-cols="1">
   <div class="vo-cq">
-    <div class="vo-head"><img class="vo-logo" src="${esc(LOGO_URL)}" alt="麻的小辛辣"><div><h1>叫貨清單</h1><p id="vo-store"></p></div><div class="vo-all"><span id="vo-allN"></span><b id="vo-allT"></b><small id="vo-allM"></small></div></div>
+    <div class="vo-head">${logoUrl(b) ? `<img class="vo-logo${b === 'mzt' ? ' vo-mzt' : ''}" src="${esc(logoUrl(b))}" alt="${LOGOS[b][1]}">` : `<b class="vo-brand">${esc(brandName(b))}</b>`}<div><h1>叫貨清單</h1><p id="vo-store"></p></div><div class="vo-all"><span id="vo-allN"></span><b id="vo-allT"></b><small id="vo-allM"></small></div></div>
     <p class="vo-warn vo-save" id="vo-save" role="alert" hidden>這台裝置存不了草稿，重新整理會不見</p>
     <p class="vo-warn vo-save" id="vo-units" role="alert" hidden></p>
-    <div class="vo-state" id="vo-state" role="status"><p id="vo-msg">讀取中…</p><button type="button" class="vo-pill" id="vo-retry" hidden>重新讀取</button></div>
+    <div class="vo-state" id="vo-state" role="status"><p id="vo-msg">讀取中…</p><button type="button" class="vo-pill" id="vo-retry" hidden>重新讀取</button><p id="vo-ask" hidden>請店長匯入</p><div class="vo-mgr" id="vo-mgr0" hidden></div></div>
     <div class="vo-app" id="vo-app" hidden>
-      <div class="vo-left"><nav class="vo-nav" id="vo-nav" aria-label="廠商"></nav><p class="vo-warn" id="vo-gone" hidden></p></div>
+      <div class="vo-left"><nav class="vo-nav" id="vo-nav" aria-label="廠商"></nav><p class="vo-warn" id="vo-gone" hidden></p><div class="vo-mgr" id="vo-mgr1" hidden></div></div>
       <div class="vo-main">
         <div class="vo-bar2"><button type="button" class="vo-ic" id="vo-back" aria-label="回廠商清單">${ICON.back}</button><h2 id="vo-vn"></h2><button type="button" class="vo-tx" id="vo-clr">清空</button></div>
         <div class="vo-tools"><input class="vo-f vo-find" id="vo-find" type="search" placeholder="找品項" aria-label="找品項"><button type="button" class="vo-pill" id="vo-last">帶入上次進貨量</button></div>
@@ -155,15 +167,36 @@ function paint() {
   $('vo-store').textContent = data ? data.store.title : '';
   root.dataset.view = ok && V.tab !== 'vendors' ? V.tab : 'home';
   if (!ok) {
-    $('vo-msg').textContent = M.err || (data ? '這家店還沒設定廠商' : '讀取中…');
+    const none = !M.err && !!data;
+    $('vo-msg').textContent = M.err || (none ? (data.own ? '廠商都停用了' : '還沒有建立廠商品項') : '讀取中…');
     $('vo-retry').hidden = !M.err;
+    $('vo-ask').hidden = !none || M.canEdit;
+    paintMgr('vo-mgr0', none);
     $('vo-allN').textContent = ''; $('vo-allT').textContent = ''; $('vo-allM').textContent = '';
     $('vo-nav').innerHTML = ''; $('vo-list').innerHTML = '';
     return;
   }
   setVendor(current().key);      // 原本那家不見了就換成第一家：跟手動換廠商一樣，金額開關回到關、舊檔作廢
   syncCols();
-  paintNav(); paintList(); paintSums(); paintForm(); refreshPaper();
+  paintNav(); paintList(); paintSums(); paintForm(); paintMgr('vo-mgr1', true); refreshPaper();
+}
+// 這家店的店長（含兼任）、系統管理者才有的按鈕，每個動作伺服器再擋一次；「修改品項」要匯入過才有
+const MGR = { import: ['匯入 Excel', importExcel], template: ['下載範本', template], edit: ['修改品項', editItems] };
+function paintMgr(id, show) {
+  const el = $(id), html = show && M.canEdit ? Object.keys(MGR).filter(k => k !== 'edit' || M.data.own).map(k => `<button type="button" class="vo-pill" data-mgr="${k}">${MGR[k][0]}</button>`).join('') : '';
+  el.hidden = !html;
+  if (el.childElementCount !== (html.match(/<button/g) || []).length) el.innerHTML = html;      // 沒變就不重畫（正在按的那顆不能換掉）
+}
+async function runMgr(b) {
+  const st = M, view = V;
+  if (!st.data) return;
+  // 匯入、修改完重抓：手上的算過期（人已經離開就下次進來再抓）；正在抓的那一份是改之前的，等它回來再抓一次
+  const again = () => { st.at = 0; if (M === st && V) load(); };
+  b.disabled = b.dataset.mgr !== 'import';      // 選檔案時按取消，舊瀏覽器不會通知，所以「匯入 Excel」不鎖
+  try {
+    await MGR[b.dataset.mgr][1]({ api: view.ctx.api, store: st.data.store.code, toast, reload: () => { if (st.loading) st.loading.then(again); else again(); } });
+  } catch (e) { if (V === view) toast(e.message || '沒有成功，請再試一次'); }
+  b.disabled = false;
 }
 // 單位變了、被清掉數量的品項：列到同仁重新填了為止
 function paintUnits() {
@@ -248,10 +281,10 @@ function refreshPaper() {
   V.paperT = setTimeout(() => build(p, sig), 200);
 }
 async function build(p, sig) {
-  const st = M, view = V;
+  const st = M, view = V, b = brandOf();
   const stale = () => M !== st || V !== view || !st.data || st.refreshing || sigOf(paperNow()) !== sig;
   try {
-    const blob = await canvasBlob(paperCanvas(p, { logo: await logo() }), 'image/png');
+    const blob = await canvasBlob(paperCanvas(p, await paperArt(b)), 'image/png');
     if (stale()) return;
     const file = new File([blob], C.fileName(st.data.store, p.vendor, today(), 'png'), { type: 'image/png' });
     let can = false;
@@ -340,6 +373,7 @@ function bind() {
   const root = V.root;
   const on = (id, ev, fn) => { $(id)[ev] = fn; };
   on('vo-retry', 'onclick', () => { load(); paint(); });
+  for (const id of ['vo-mgr0', 'vo-mgr1']) on(id, 'onclick', e => { const b = e.target.closest('[data-mgr]'); if (b) runMgr(b); });
   on('vo-nav', 'onclick', e => {
     const b = e.target.closest('[data-v]');
     if (!b) return;
@@ -414,7 +448,7 @@ function bind() {
     const st = M, view = V, p = paperNow(), sig = sigOf(p), name = C.fileName(st.data.store, p.vendor, today(), 'pdf');
     view.pdfBusy = true; updateActs();
     try {
-      const blob = await paperPdf(p, await logo());
+      const blob = await paperPdf(p, await paperArt(brandOf()));
       // 產檔期間內容變了（金額開關、換廠商、數量、重抓價格、沒權限）就丟掉，不下載
       if (V === view && M === st && st.data && !st.refreshing && sigOf(paperNow()) === sig) download(blob, name);
       else if (V === view) toast('叫貨單剛更新，請再按一次');
@@ -436,6 +470,7 @@ function dispose() {
   if (V.ro) V.ro.disconnect();
   if (V.mo) V.mo.disconnect();
   V = null;
+  closeDialogs();
 }
 // 離開模組（外殼把畫面換掉）：清監聽與計時器、丟掉圖片；下次進來「單子顯示金額」一定是關的
 function watchLeave() {
@@ -453,7 +488,9 @@ export default {
   id: 'vorder',
   tabs: [{ id: 'vendors', label: '廠商' }, { id: 'items', label: '品項' }, { id: 'sheet', label: '叫貨單' }],
   ownTabs: true,
+  roTabs: [{ id: 'vendors', label: '廠商' }], roShellTabs: true,      // 品牌辦公室只能看（ro.js）
   render(ctx) {
+    if (ctx.readonly) { dropFile(); dispose(); return renderVorderRo(ctx); }
     ensureCss();
     const wasHere = !!V;
     dispose();
@@ -465,7 +502,7 @@ export default {
     let vk = location.hash.split('/')[3] || '';
     try { vk = decodeURIComponent(vk); } catch (e) { vk = ''; }
     if (vk) setVendor(vk);
-    ctx.el.innerHTML = skeleton();
+    ctx.el.innerHTML = skeleton(s.brand);
     V = { ctx, tab: ctx.tab, root: ctx.el.querySelector('.vo'), ac: new AbortController(), paperT: 0, toastT: 0, pdfBusy: false, ro: null, mo: null };
     bind();
     watchLeave();
