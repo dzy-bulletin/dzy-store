@@ -2,7 +2,7 @@
 // 這支只放純函式（不碰畫面、不碰 XLSX 元件）：讀表格 → 認日期與姓名 → 每格寫法翻成班表格子 → 對照現有班表算出要寫哪些格。
 // 寫入照舊走 saveDays（伺服器所有檢查都還在）；這裡先用同一套規則（rules.js comboError／orderTwo／employed）把會被擋的格子挑出來列給店長看，
 // 不讓整批存檔因為一格失敗。Excel 空白格＝清空、檔案裡沒列到的同仁不動（開工單兩題照推薦）。
-import { comboError, orderTwo, employed, LEAVES, holRHError } from './rules.js';
+import { comboError, orderTwo, employed, LEAVES, holRHErrorFor, holOf, isHoliday } from './rules.js';
 import { shiftCode, segsOf, isExtId } from './hours.js';
 
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
@@ -267,6 +267,8 @@ export function buildPlan(D, parsed, picks) {
   const dates = D.dates;
   const shiftMap = Object.fromEntries((D.shifts || []).concat(D.extShifts || []).map((s) => [s.id, s]));
   const staff = (D.staff || []).filter((st) => !st.ext && dates.some((d) => employed(st, d)));
+  // 判斷「平日國定假日不能排例休」用的資料（同 rules.js noRHFor 要的欄位）；前端拿不到門市另設節日表（ptHol），那個只有伺服器判斷
+  const importCtx = { period: D.period, staff: D.staff || [], terms: D.terms || {}, holidays: D.holidays, holNoRH: true, ...(D.holidaysPt ? { holidaysPt: D.holidaysPt } : {}) };
   const byNorm = {};
   for (const st of staff) (byNorm[norm(st.name)] = byNorm[norm(st.name)] || []).push(st);
   // 名字比對：完全相同 → 唯一；不然看 Excel 那格有沒有「含」某位同仁的名字（「E11 沈小明」「沈小明(正職)」）；兩個以上算對不上。
@@ -297,6 +299,33 @@ export function buildPlan(D, parsed, picks) {
   const rowsPer = {};
   for (const pr of parsed.rows) { const e = empOfRow(pr); if (e && e !== 'SKIP') rowsPer[e] = (rowsPer[e] || 0) + 1; }
   const counts = { write: 0, change: 0, same: 0, skip: 0, past: 0 };
+  // 一格 Excel 寫法 → 值（'KEEP'＝跟現在的格子一樣不動；null＝讀不懂）。主迴圈與下面的 movedIn 預掃共用，兩邊判斷同一套
+  const readCell = (pr, known, d) => {
+    const tok = norm(excelDateBack(pr.cells[d]));
+    const old = (D.days[known.emp_id] || {})[d] || null;
+    let v = Object.prototype.hasOwnProperty.call(P.tokens, tok) && tok && isValue(P.tokens[tok]) ? P.tokens[tok] : readToken(tok, D.shifts || []);      // 記住的挑選值不認得＝當成沒選過（2026-11-17）
+    // 範本原樣傳回：寫法跟現在的格子一樣（例：已停用的班別代號）就不動（2026-11-13 排班挑錯低）
+    //   2026-11-17：不只讀不懂的時候——已停用的舊「A班」跟新的 A班 同代號時，原樣匯回會被換成新班別，所以寫法跟現在一樣一律不動
+    if (old && tok && tok === norm(tokenOfCell(old, shiftMap))) v = 'KEEP';
+    return { tok, old, v };
+  };
+  // 計時同仁這次匯入有沒有把「國定假日假」排在他節日表以外的日子（＝調移，整期不再適用計時國定日，rules.js ptGuoDays R11）。
+  //   伺服器是寫完整批格子之後才換國，這種人同一份檔案裡節日當天寫「休」「例」會換不成而被擋；預覽要先列紅字，不能說「會換成國定假日假」（2026-12-25 審查應修 1）。
+  //   只算真的會寫進去的「國定」格（過去不動、別家支援那天、外站班、不合規的組合都不算）
+  const movedIn = new Set();
+  const movesHoliday = (pr, known) => {
+    for (const d of dates) {
+      if (!haveDates.has(d) || (from && d < from)) continue;
+      const { old, v } = readCell(pr, known, d);
+      if (!v || v === 'SKIP' || v === 'KEEP') continue;
+      const cell = cellOfValue(v);
+      if (!cell || cell.clear || cell.day_type !== 'L' || cell.leave !== '國') continue;
+      if (old && old.shift_id && (isExtId(old.shift_id) || isExtId(old.shift2_id))) continue;
+      if (supported.has(known.emp_id + '|' + d) || (old && old.day_type === 'H' && old.shift_id) || comboError(cell, D.holidays, d)) continue;
+      if (!isHoliday(holOf(importCtx, known.emp_id, true), d)) return true;
+    }
+    return false;
+  };
   // 今天和之前不套用（主管 2026-12-03「5 甲」）：D.editFrom＝伺服器給的「從哪天起可以動」；那之前的格子不寫、不報錯，檔案跟現在不同的算進 counts.past（只提示）。沒給（舊伺服器）＝照舊
   const from = D.editFrom || '';
   for (const pr of parsed.rows) {
@@ -311,15 +340,11 @@ export function buildPlan(D, parsed, picks) {
     }
     if (rowsPer[known.emp_id] > 1) { if (!used.has(known.emp_id)) dupNames.push(known.name); used.add(known.emp_id); counts.skip += dates.filter((d) => norm(pr.cells[d])).length; continue; }
     used.add(known.emp_id);
+    if (D.meta && D.meta.ptGuo && D.meta.holNoRH && movesHoliday(pr, known)) movedIn.add(known.emp_id);
     const row = { emp_id: known.emp_id, name: known.name, xlsName: pr.name, cells: {} };
     for (const d of dates) {
-      const raw = pr.cells[d], tok = norm(excelDateBack(raw));
-      const old = (D.days[known.emp_id] || {})[d] || null;
+      const raw = pr.cells[d], { tok, old, v } = readCell(pr, known, d);
       const oldText = tokenOfCell(old, shiftMap).replace('+', '＋');
-      let v = Object.prototype.hasOwnProperty.call(P.tokens, tok) && tok && isValue(P.tokens[tok]) ? P.tokens[tok] : readToken(tok, D.shifts || []);      // 記住的挑選值不認得＝當成沒選過（2026-11-17）
-      // 範本原樣傳回：寫法跟現在的格子一樣（例：已停用的班別代號）就不動（2026-11-13 排班挑錯低）
-      //   2026-11-17：不只讀不懂的時候——已停用的舊「A班」跟新的 A班 同代號時，原樣匯回會被換成新班別，所以寫法跟現在一樣一律不動
-      if (old && tok && tok === norm(tokenOfCell(old, shiftMap))) v = 'KEEP';
       const put = (status, extra) => { row.cells[d] = Object.assign({ status, tok: String(raw === undefined ? '' : raw), oldText }, extra); };
       if (!haveDates.has(d)) { counts.same++; put('same', { text: oldText }); continue; }
       if (from && d < from) { if (tok !== norm(tokenOfCell(old, shiftMap))) counts.past++; put('past', { text: oldText }); continue; }
@@ -342,8 +367,12 @@ export function buildPlan(D, parsed, picks) {
       if (supported.has(known.emp_id + '|' + d) && !cell.clear) { reject('別家門市排了他這天來支援，這裡不能改'); continue; }
       const wasOt = old && old.day_type === 'H' && old.shift_id;
       if (wasOt && (cell.clear || cell.day_type !== 'H')) { reject('原本是休息日加班（要付加班費），只能改回休息日'); continue; }
+      // 計時國定日寫休／例（沒排班）：伺服器存檔時會改成國定假日假（design-v2 R19、2026-12-25 主管第 6 題），預覽先標出來（開關開的門市才有 D.ptGuoDays）。
+      //   這種格子先放行、不列紅字（伺服器也是先放行、換國後才確認）；暫緩清單（春節 2/4～2/8）不是計時國定日，仍照下面的規則列紅字
+      const guo = !!(D.meta && D.meta.ptGuo && ((D.ptGuoDays || {})[known.emp_id] || []).includes(d) && !movedIn.has(known.emp_id)) && !cell.clear && !cell.shift_id && (cell.day_type === 'R' || cell.day_type === 'H');
       if (!cell.clear) {
-        const err = comboError(cell, D.holidays, d) || (D.meta && D.meta.holNoRH ? holRHError(cell, D.holidays, d) : null);      // 平日國定假日／補假日排例休（開關開著）：先列出來，伺服器存檔照樣擋
+        // 平日國定假日／補假日排例休（開關開著）：先列出來，伺服器存檔照樣擋。依這個人的身分判斷（正職含補假日；計時只有平日的節日當天，補假日可以寫休例）
+        const err = comboError(cell, D.holidays, d) || (D.meta && D.meta.holNoRH && !guo ? holRHErrorFor(importCtx, known.emp_id, cell, d) : null);
         if (err) { reject(err); continue; }
         if (cell.shift2_id) { const o = orderTwo(shiftMap, cell); if (o.err) { reject(o.err); continue; } cell = Object.assign({ day_type: o.cell.day_type, shift_id: o.cell.shift_id, shift2_id: o.cell.shift2_id }); }
         if (cell.shift_id && !employed(known, d)) { reject('這天不在職（還沒報到或已離職），不能排班'); continue; }
@@ -351,8 +380,6 @@ export function buildPlan(D, parsed, picks) {
       const change = !!old;
       counts.write++; if (change) counts.change++;
       writes.push(Object.assign({ emp_id: known.emp_id, date: d }, cell));
-      // 計時國定日寫休／例（沒排班）：伺服器存檔時會改成國定假日假（design-v2 R19），預覽先標出來（開關開的門市才有 D.ptGuoDays）
-      const guo = !!(D.meta && D.meta.ptGuo && ((D.ptGuoDays || {})[known.emp_id] || []).includes(d)) && !cell.clear && !cell.shift_id && (cell.day_type === 'R' || cell.day_type === 'H');
       if (guo) counts.guo = (counts.guo || 0) + 1;
       put(change ? 'change' : 'new', Object.assign({ text: cell.clear ? '' : valueText(v, shiftMap) }, guo ? { guo: true } : {}));
     }

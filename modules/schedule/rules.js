@@ -12,7 +12,9 @@
 //   pins: { emp_id: { date: { kind:'off'|'work'|'shift', shift_id } } },
 //   pairs: [[emp_a, emp_b]],
 //   holidays: { validThrough, days: { date: name } },
-//   monthOtMin: {}                                   // 2026-11-11 起不用了（Eason：加班上限只看當期）；原本是同一個月、別期日子的加班分鐘。欄位留著給舊呼叫端，內容不讀
+//   holidaysPt?: 同 holidays（伺服器只在 SCHED_HOL_SUB 把 holidays 換成補假日版時才帶＝原本「節日當天」那份；計時用，見 holOf。2026-12-25 主管裁示）
+//   holNoRH?: true（SCHED_HOL_NO_RH 開著；正職＝平日節日＋補假日不能排例休，計時＝只有平日節日當天，見 noRHFor）
+//   monthOtMin: {}                                  // 2026-11-11 起不用了（Eason：加班上限只看當期）；原本是同一個月、別期日子的加班分鐘。欄位留著給舊呼叫端，內容不讀
 //   stations: { id: { name, active, sort } }, stationNeed: { date: { station_id: 最少人數 } }   // 工作站別（沒有使用中的站就不檢查 T1／T2）；days 的格子多 station_id
 // }
 // 回傳 [{ code, level:'block'|'warn'|'info', emp_id, date, msg }]
@@ -96,9 +98,46 @@ export const holName = (hol, d) => (hol && ((hol.days && hol.days[d]) || (hol.go
 export const noRHDay = (hol, d) => { const w = weekday(d); return w >= 1 && w <= 5 && !!holName(hol, d); };
 /** 平日國定假日／補假日排成例假或休息日（含休息日出勤）：回錯誤字串，其他回 null。who＝同仁姓名（可省略）。
  *  ⚠ 文字待主管確認（2026-11-23 草擬，PR 說明列了兩個版本，這是推薦版） */
-export function holRHError(c, hol, d, who) {
-  if (!c || (c.day_type !== 'R' && c.day_type !== 'H') || !noRHDay(hol, d)) return null;
+export function holRHError(c, hol, d, who, pt) {
+  if (!c || (c.day_type !== 'R' && c.day_type !== 'H') || !(pt ? noRHDayPt(hol, d) : noRHDay(hol, d))) return null;
   return `${who ? who + ' ' : ''}${md(d)}（${holName(hol, d)}）是平日的國定假日或補假日，不能排成例假或休息日；請改排上班，或選「國定假日假」`;
+}
+/** 計時同仁「不能排例休」的日子＝平日（週一到週五）的節日當天（hol 是他的節日表 holOf(ctx, e, true)，只看 days，不看 gov.off 的補假日）。
+ *  主管 2026-12-25 裁示（_brain_out/sched-hol-1225 decision-memo 第 5 題甲）：計時只限制平日的節日當天；補假日（2/9、2/10、3/1、4/6、4/30…）對計時是一般日，照常可以排休。
+ *  正職照舊用 noRHDay（平日節日＋平日補假日）。holRHError 第 5 個參數 pt＝true 才走這條；沒給＝照舊（呼叫端不改＝逐位元組相同） */
+export const noRHDayPt = (hol, d) => { const w = weekday(d); return w >= 1 && w <= 5 && isHoliday(hol, d); };
+/** 國定假日這段要照「計時」看的同仁（同 checkPeriod 的 holKind）：總部自填 ctx.holPt[e]，或這一期在職第一天的身分條款是計時。
+ *  期中改身分（S2 擋）時照在職第一天那個身分。找不到人＝false（當正職，照舊） */
+export function holPtOf(ctx, e) {
+  if (!ctx) return false;
+  if (ctx.holPt && ctx.holPt[e]) return true;
+  const st = (ctx.staff || []).find((s) => s.emp_id === e);
+  if (!st || !ctx.period) return false;
+  const dates = periodDates(ctx.period);
+  const inP = dates.filter((d) => employed(st, d));
+  const t0 = termAt(ctx.terms || {}, e, inP.length ? inP[0] : dates[0]);
+  return !!t0 && t0.kind === 'pt';
+}
+/** 這個人這一期認的國定假日表（2026-12-25 主管裁示第 1 題甲：SCHED_HOL_SUB 改認補假日只適用正職，計時在班表上維持認節日當天，跟薪資 Payroll.gs payPtHolDates_ 一致）。
+ *   正職：ctx.holidays（SUB 開、T04 起＝補假日版 subView；關著＝原本那份）。
+ *   計時：ctx.ptHol[e]（門市另設節日表，server/holiday-pt-own.js，本來就由原本那份算）＞ ctx.holidaysPt（伺服器只在 ctx.holidays 換成補假日版時才帶，＝原本那份）＞ ctx.holidays。
+ *   SUB 關著時伺服器不帶 holidaysPt：計時拿到的跟改版前完全一樣（ptHol[e] || holidays）。pt 沒給＝用 holPtOf 判斷 */
+export function holOf(ctx, e, pt) {
+  const base = (ctx && ctx.holidays) || { days: {} };
+  if (!(pt === undefined ? holPtOf(ctx, e) : pt)) return base;
+  return (ctx.ptHol && ctx.ptHol[e]) || ctx.holidaysPt || base;
+}
+/** 這個人這天能不能排例休（開關 SCHED_HOL_NO_RH 開著＝ctx.holNoRH 才看；關著一律 false）：
+ *   正職＝平日節日＋平日補假日（noRHDay，ctx.holidays；補假日在 gov.off，SUB 開關不影響這批日子）；計時＝只有平日的節日當天（noRHDayPt，他自己的節日表）。
+ *  pt（可省略）＝呼叫端已經算好這個人是不是計時（holPtOf 的結果；自動排班每格都問，auto.js 先記下來）。自動排班（auto.js noRH）、畫面選單（board.js）、匯入預覽（importx.js）、示範後端都要改用這一支（帶 emp），不要再各自用 noRHDay(ctx.holidays, d) */
+export function noRHFor(ctx, e, d, pt) {
+  if (!ctx || !ctx.holNoRH) return false;
+  return (pt === undefined ? holPtOf(ctx, e) : pt) ? noRHDayPt(holOf(ctx, e, true), d) : noRHDay(ctx.holidays, d);
+}
+/** 同 holRHError，但依這個人的身分與節日表（存檔、匯入、提醒清單共用）。不看 ctx.holNoRH（呼叫端自己判斷開關） */
+export function holRHErrorFor(ctx, e, c, d, who) {
+  const pt = holPtOf(ctx, e);
+  return holRHError(c, pt ? holOf(ctx, e, true) : ((ctx && ctx.holidays) || { days: {} }), d, who, pt);
 }
 /** 排班用的「假日」：六日（行政院補班的週六除外）、國定假日、補假，跟班表淡紅底同一套（board.js isWe）（2026-10-28 Eason：國定假日算假日） */
 export const isRedDay = (hol, d) => {
@@ -142,7 +181,7 @@ export function ptGuoDays(ctx, e) {
   if (!st || st.ext) return out;
   const inP = dates.filter((d) => employed(st, d));
   if (!inP.length || inP.some((d) => (termAt(ctx.terms || {}, e, d) || {}).kind !== 'pt')) return out;
-  const hol = (ctx.ptHol && ctx.ptHol[e]) || ctx.holidays || { days: {} };
+  const hol = holOf(ctx, e, true);      // 計時認節日當天（SUB 開時是 ctx.holidaysPt；關著＝跟改版前一樣 ptHol[e] || holidays）
   if (hol.pending) return out;
   const mine = (ctx.days || {})[e] || {};
   if (dates.some((d) => mine[d] && mine[d].day_type === 'L' && mine[d].leave === '國' && !isHoliday(hol, d))) return out;
@@ -357,6 +396,10 @@ export function checkPeriod(ctx) {
     const kinds = new Set(inPeriod.map(d => (termAt(ctx.terms, e, d) || {}).kind));
     if (kinds.size > 1) { add('S2', 'block', e, start, `${who} 這期中間從${t0 && t0.kind === 'pt' ? '兼職（計時）' : '正職'}改了身分，身分變更請從某一期的第一天開始生效`); continue; }
     const mins = minutesOf(ctx, e, dates);
+    // 國定假日這段看的身分：總部自填（checkSelfPeriod）其他規則都當正職，只有這段計時要照計時（ctx.holPt，2026-11-28 主管「總部也改」）
+    const holKind = ctx.holPt && ctx.holPt[e] ? 'pt' : (t0 && t0.kind);
+    // 這個人認的節日表（2026-12-25 主管裁示第 1 題甲）：正職＝hol（SUB 開＝補假日版）；計時＝holOf（節日當天；SUB 關著＝跟改版前一樣 ptHol[e] || hol）
+    const holE = holKind === 'pt' ? holOf(ctx, e, true) : hol;
 
     // 合法組合、到職離職、班別存在、日別沒填（沒排的天數每人只列一條，從第一天標起）
     const blank = inPeriod.filter(d => !mine[d]);
@@ -369,7 +412,8 @@ export function checkPeriod(ctx) {
       if (err) { add('V0', 'block', e, d, `${who} ${md(d)}：${err}`); continue; }
       // 平日國定假日／補假日排成例假或休息日（開關開著才看）：擋在存檔時，這裡只對「開關打開前就存進去的格子」出黃字提醒、不擋鎖定；
       //   自動排班把 H1 當「擋」（auto.js hard）。同一天在別家店有班（ctx.elsewhere，T02 起）的不算：他那天在上班，這家只能標休
-      if (ctx.holNoRH && !(ctx.elsewhere && ctx.elsewhere[e] && ctx.elsewhere[e][d])) { const hr = holRHError(c, hol, d, who); if (hr) add('H1', 'warn', e, d, hr); }
+      //   計時只看平日的節日當天（第 5 題甲，holRHError 第 5 個參數；正職照舊）
+      if (ctx.holNoRH && !(ctx.elsewhere && ctx.elsewhere[e] && ctx.elsewhere[e][d])) { const hr = holRHError(c, holE, d, who, holKind === 'pt'); if (hr) add('H1', 'warn', e, d, hr); }
       if (c.day_type === 'W' && !c.shift_id) add('V1', 'block', e, d, `${who} ${md(d)} 是工作日但沒有排班`);
       if (c.shift_id && !ctx.shifts[c.shift_id]) add('V0', 'block', e, d, `${who} ${md(d)} 的班別已不存在`);
       const e2 = twoError(ctx.shifts, c);
@@ -424,17 +468,15 @@ export function checkPeriod(ctx) {
     //   國定假日假天數＝本期在職的國定假日天數。排不夠只提醒（當天出勤要給雙倍薪資），排太多擋。
     //   計時（Eason 2026-11-28）：T02（PT_HOL_MOVE_FROM）起也能把國定假日假移到同期別天，上限同正職（多了擋 C7），但排少了不提醒（沒有 C8）；
     //   移走後原國定假日當天上班當一般日、不加倍。T01 以前維持原規則：國定假日假只能排在國定假日當天，當天上班提醒工資加倍、碰到例休提醒補假。
-    //   國定假日一律認節日當天（hol.days），不認補假日。
+    //   國定假日：正職認 hol（SUB 開、T04 起＝補假日版）；計時一律認節日當天（holE，2026-12-25 主管裁示第 1 題甲），不認補假日。
     const hols = inPeriod.filter(d => isHoliday(hol, d));
     const guo = inPeriod.filter(d => mine[d] && mine[d].day_type === 'L' && mine[d].leave === '國');
-    // 國定假日這段看的身分：總部自填（checkSelfPeriod）其他規則都當正職，只有這段計時要照計時（ctx.holPt，2026-11-28 主管「總部也改」）
-    const holKind = ctx.holPt && ctx.holPt[e] ? 'pt' : (t0 && t0.kind);
     const guoSet = ptGuoDays(ctx, e);                                     // 計時國定日（開關關＝空集合，下面 C10／C11 都不會出）
     const ptMove = holKind === 'pt' && ptHolMove(start);
     if (holKind === 'ft') {
       if (guo.length > hols.length) add('C7', 'block', e, guo[hols.length], `${who} 排了 ${guo.length} 天國定假日假，這期${hols.length ? `只有 ${hols.length} 天國定假日` : '沒有國定假日'}`);
       else if (guo.length < hols.length) add('C8', 'warn', e, hols[0], `${who} 本期有 ${hols.length - guo.length} 天國定假日假還沒排；國定假日（${hols.map(d => `${md(d)} ${hol.days[d]}`).join('、')}）當天出勤要給雙倍薪資`);
-    } else ptHolChecks(add, e, who, mine, (ctx.ptHol && ctx.ptHol[e]) || hol, dates, inPeriod, ptMove, guoSet);
+    } else ptHolChecks(add, e, who, mine, holE, dates, inPeriod, ptMove, guoSet);
 
     // 制度別：正職四週變形、計時每週制
     if (t0 && t0.kind === 'ft') {
@@ -476,7 +518,7 @@ export function checkPeriod(ctx) {
         // 這週有計時國定日排了國定假日假（design-v2 R23–R25）：原本的 P1／P2「擋」一條換一條改出 C10（擋、畫面黃字 tone:'warn'），擋的條數跟現行一樣。
         //   法規判斷不變：國定假日假不算休息日、也不算例假；少哪一天由店長自己挑（系統不替他拿掉班）
         const gw = wk.filter((d) => guoSet.has(d) && mine[d].day_type === 'L' && mine[d].leave === '國');
-        const ghol = (ctx.ptHol && ctx.ptHol[e]) || hol;
+        const ghol = holOf(ctx, e, true);
         const gwhy = gw.length ? `（${gw.map((d) => `${md(d)} ${ghol.days[d]}`).join('、')}已排國定假日假）` : '';
         if (rs > 1 && ptOneRest(start)) ptOneRestAdd(add, e, who, mine, wk);
         if (rs < 1) { if (gw.length) add('C10', 'block', e, wk[0], `${who} ${md(wk[0])}～${md(wk[6])}：這週還要再排一天例假${gwhy}`, 'warn'); else add('P1', 'block', e, wk[0], `${who} ${md(wk[0])} 這週沒有例假`); }
@@ -645,7 +687,8 @@ export function checkSelfMonth(ctx) {
       if (!c) continue;
       const err = comboError(c, hol, d);
       if (err) { add('V0', 'block', e, d, `${who} ${md(d)}：${err}`); continue; }
-      if (ctx.holNoRH) { const hr = holRHError(c, hol, d, who); if (hr) add('H1', 'warn', e, d, hr); }      // 同 checkPeriod H1：開關打開前存的格子只提醒
+      // 同 checkPeriod H1：開關打開前存的格子只提醒；計時（emp_kind＝pt）只看平日的節日當天（2026-12-25 第 5 題甲；央廚不走 SUB，節日表本來就是原本那份）
+      if (ctx.holNoRH) { const pt = st.emp_kind === 'pt'; const hr = holRHError(c, pt ? ((ctx.ptHol && ctx.ptHol[e]) || hol) : hol, d, who, pt); if (hr) add('H1', 'warn', e, d, hr); }
       if (c.day_type === 'W' && !c.shift_id) add('V1', 'block', e, d, `${who} ${md(d)} 是工作日但沒有選班別`);
       if (c.shift_id && !shifts[c.shift_id]) add('V0', 'block', e, d, `${who} ${md(d)} 的班別已不存在`);
       const e2 = twoError(shifts, c);

@@ -4,7 +4,7 @@ import { esc } from '../../js/ui.js';
 import { timeText, shiftCode } from './hours.js';
 import { api } from '../../js/api.js';
 import { addDays, weekday, todayTaipei, periodNo, periodStart, label, diffDays } from './period.js';
-import { LEAVES } from './rules.js';
+import { LEAVES, ptHolMove } from './rules.js';
 import { noteAction } from './pcache.js';
 
 export const call = (action, body) => { noteAction(action); return api('POST', '/m/schedule/' + action, body || {}); };      // 寫入一送出，所有期別的快取作廢（pcache.js）
@@ -83,8 +83,11 @@ export function cellOptions(shifts, cur, withClear, stores, noRH) {
   return cur ? o.replace(`value="${esc(cur)}"`, `value="${esc(cur)}" selected`) : o;
 }
 
-/** 平日（週一到週五）的國定假日或補假日，而且伺服器開關開著：D＝selfLoad／fixedLoad 的回應（holidays 是「日期→名稱」，已含補假） */
-export const noRHAt = (D, d) => !!(D && D.holNoRH && D.holidays && D.holidays[d]) && weekday(d) >= 1 && weekday(d) <= 5;
+/** 平日（週一到週五）的國定假日或補假日，而且伺服器開關開著：D＝selfLoad／fixedLoad 的回應（holidays 是「日期→名稱」，已含補假）。
+ *  pt＝這位同仁是計時（ptNoRHKind）：計時只看「節日當天」（D.holDays，伺服器開關開著才帶，不含補假日）；補假日對計時是一般日、可以排例休（2026-12-25 主管第 5 題甲） */
+export const noRHAt = (D, d, pt) => { const hit = D && (pt ? (D.holDays || D.holidays) : D.holidays); return !!(D && D.holNoRH && hit && hit[d]) && weekday(d) >= 1 && weekday(d) <= 5; };
+/** 這位同仁要不要照計時看「不能排例休」：emp_kind＝pt；總部自填還要期別到了計時認節日當天的期別（rules.js ptHolKinds：T02 起，gate＝true），央廚固定排班不看期別（同 rules.js checkSelfMonth） */
+export const ptNoRHKind = (D, emp, gate) => { const st = D && (D.staff || []).find((x) => x.emp_id === emp); return !!st && st.emp_kind === 'pt' && (!gate || ptHolMove(D.from)); };
 
 /** 月曆（日～六）；editable＝每格是可點的按鈕。cells: {date: {t,s?,l?,pending?}}；issue: {date: 'block'|'warn'} */
 export function calHtml(month, cells, shiftMap, holidays, opt) {

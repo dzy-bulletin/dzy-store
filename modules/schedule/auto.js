@@ -7,7 +7,7 @@
 //       → 3 逐日配對（先滿足最少人數，用增廣路徑做二分圖配對）→ 4 修復（同週對調休假日）→ 4.2 備援同仁補缺人 → 5 整期檢查，沒有「擋」才回傳
 import { periodDates, addDays } from './period.js';
 import { shiftMinutes, gapMinutes, cellShift, cellShiftIds, isExtId } from './hours.js';
-import { checkPeriod, termAt, employed, isHoliday, noRHDay, allowedList, backupAt, ptCapMin, MIN_GAP, FT_OT_MAX, DAY_MAX, RULES5_FROM, ptRunMax, PT_WIN_DAYS, PT_WIN_MAX, ftRestNeed, ptGuoDays, ptGuoSwap } from './rules.js';
+import { checkPeriod, termAt, employed, isHoliday, allowedList, backupAt, ptCapMin, MIN_GAP, FT_OT_MAX, DAY_MAX, RULES5_FROM, ptRunMax, PT_WIN_DAYS, PT_WIN_MAX, ftRestNeed, ptGuoDays, ptGuoSwap, noRHFor, holPtOf } from './rules.js';
 
 const REPAIR_MAX = 200;   // DAY_MAX 改從 rules.js 來（2026-11-01 改 10 小時）
 const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
@@ -51,7 +51,17 @@ const elseDay = (ctx, e, d) => !!(pinOf(ctx, e, d) || {}).elsewhere;
 /** 平日國定假日／補假日不能排例假、休息日（伺服器開關 SCHED_HOL_NO_RH 開著時 ctx.holNoRH＝true；Eason 2026-11-23）：
  *  這種日子正職、計時一律預設上班；指定休假（含手動排的例休、備援沒叫的日子、配不到班、順位在後刷掉的）改排「國定假日假」，不排例休。
  *  同一天在別家店有班（elseDay）的照舊標休（他那天在上班；rules.js H1 也不算他）。沒開關＝永遠 false，排法跟原本一樣 */
-const noRH = (ctx, d) => !!ctx.holNoRH && noRHDay(ctx.holidays, d);
+//   每格都問一次、每次都要重算這個人是不是計時（holPtOf 要掃名冊與整期日期）：同一份 ctx、同一個人只算一次（WeakMap 以 ctx 為鍵；名冊、身分條款、總部旗標、期別任一個換了就重算）。
+//   開關關（沒有 ctx.holNoRH）直接走原路，不碰快取
+const ptMemo = new WeakMap();
+const noRH = (ctx, e, d) => {
+  if (!ctx || !ctx.holNoRH) return noRHFor(ctx, e, d);
+  let m = ptMemo.get(ctx);
+  if (!m || m.staff !== ctx.staff || m.terms !== ctx.terms || m.holPt !== ctx.holPt || m.period !== ctx.period) { m = { staff: ctx.staff, terms: ctx.terms, holPt: ctx.holPt, period: ctx.period, pt: new Map() }; ptMemo.set(ctx, m); }
+  let pt = m.pt.get(e);
+  if (pt === undefined) m.pt.set(e, pt = holPtOf(ctx, e));
+  return noRHFor(ctx, e, d, pt);
+};   // 依人判斷（2026-12-25 主管：計時只限制平日的節日當天，正職含補假日）
 const GUO = () => ({ day_type: 'L', shift_id: null, leave: '國', source: 'auto' });
 const needOf = (ctx, d) => (ctx.autoDemand || ctx.demand || {})[d] || {};      // autoDemand＝扣掉總部支援後門市自己要排的人數（lessSupport）；規則檢查照原 demand＋支援人數算
 
@@ -122,7 +132,7 @@ function ftPartialQuota(ctx, st, dates, fixed) {
     const c = fixed && fixed[e] ? fixed[e][d] : null;
     if (c) return (c.day_type === 'R' || c.day_type === 'H') && !c.shift_id;
     const p = pinOf(ctx, e, d);
-    if (noRH(ctx, d) && !(p && p.elsewhere)) return false;      // 平日國定假日／補假日放不了例休（開關開著；指定休假改排國定假日假）
+    if (noRH(ctx, e, d) && !(p && p.elsewhere)) return false;      // 平日國定假日／補假日放不了例休（開關開著；指定休假改排國定假日假）
     return !((p && p.kind !== 'off') || (!p && isHoliday(ctx.holidays, d)));
   }).length);
   // 整期在職、每週都放得下 2 天：照原本每週 2 天排。某一週放不下（例：春節那週請假＋指定＋國定假日要上班，只剩 1 天能休）才把差額分到別週
@@ -148,7 +158,7 @@ function planOffDays(ctx, dates, fixed, guoSkip) {
   const staff = ctx.staff.slice();
   for (const st of staff) for (const d of dates) if (employed(st, d) && !fixed[st.emp_id][d] && !bkDay(ctx, st.emp_id, d)) allowedOf(ctx, st.emp_id, d).forEach(s => { avail[d][s]++; });
   // 備援的日子：先休（指定上班的照上），等第 4.2 步真的缺人才一天一天叫進來；不算進 avail。整期都是備援的人也不進下面的排序（不然會擠動別人的輪替順序）
-  const bkPlan = (st) => { for (const d of dates) if (employed(st, d) && !fixed[st.emp_id][d] && bkDay(ctx, st.emp_id, d)) plan[st.emp_id][d] = (pinOf(ctx, st.emp_id, d) || {}).kind === 'work' ? 'work' : (noRH(ctx, d) && !elseDay(ctx, st.emp_id, d) ? 'guo' : 'off'); };
+  const bkPlan = (st) => { for (const d of dates) if (employed(st, d) && !fixed[st.emp_id][d] && bkDay(ctx, st.emp_id, d)) plan[st.emp_id][d] = (pinOf(ctx, st.emp_id, d) || {}).kind === 'work' ? 'work' : (noRH(ctx, st.emp_id, d) && !elseDay(ctx, st.emp_id, d) ? 'guo' : 'off'); };
   for (const st of staff.filter(x => allBackup(ctx, x, dates))) { plan[st.emp_id] = {}; bkPlan(st); }
   // 能上的班越多的人先選（彈性大的先讓位），能上的班少的人最後挑剩下最寬鬆的日子（整期平均：假日可能另設一組）
   staff.splice(0, staff.length, ...staff.filter(x => !allBackup(ctx, x, dates)));
@@ -177,10 +187,10 @@ function planOffDays(ctx, dates, fixed, guoSkip) {
       const free = wk.filter(d => !fixed[e][d]);
       // 正職國定假日預設上班（Eason 2026-10-12），另在第 6 步排一天國定假日假；指定休假的照休
       const ftNow = (termAt(ctx.terms, e, wk[0] || dates[0]) || {}).kind === 'ft';
-      // 平日國定假日／補假日（開關開著）不排例休：正職、計時沒指定的一律上班（mustWork，計時比照正職）；指定休假的改排國定假日假（pinGuo），不算進這週該休的天數
-      const pinGuo = free.filter(d => (pinOf(ctx, e, d) || {}).kind === 'off' && noRH(ctx, d) && !elseDay(ctx, e, d));
+      // 平日國定假日／補假日（開關開著）不排例休：正職、計時沒指定的一律上班（mustWork，計時只限制平日的節日當天、不含補假日；2026-12-25 主管第 5 題甲）；指定休假的改排國定假日假（pinGuo），不算進這週該休的天數
+      const pinGuo = free.filter(d => (pinOf(ctx, e, d) || {}).kind === 'off' && noRH(ctx, e, d) && !elseDay(ctx, e, d));
       const pinnedOff = free.filter(d => (pinOf(ctx, e, d) || {}).kind === 'off' && !pinGuo.includes(d));
-      const mustWork = new Set(free.filter(d => { const p = pinOf(ctx, e, d); return (p && p.kind !== 'off') || (!p && ftNow && isHoliday(ctx.holidays, d)) || (!p && noRH(ctx, d)); }));
+      const mustWork = new Set(free.filter(d => { const p = pinOf(ctx, e, d); return (p && p.kind !== 'off') || (!p && ftNow && isHoliday(ctx.holidays, d)) || (!p && noRH(ctx, e, d)); }));
       const need = quota ? quota[w] : wk.length === 7 ? offsPerWeek(ctx, e, wk[0]) : Math.round(offsPerWeek(ctx, e, wk[0]) * wk.length / 7);
       // 這週已經手動排好的例假／休息日（沒排班）要扣掉，只補不足的天數（2026-10-11 Codex 審查：原本會再多排兩天休）
       const fixedOff = wk.filter(d => fixed[e][d] && (fixed[e][d].day_type === 'R' || fixed[e][d].day_type === 'H') && !fixed[e][d].shift_id).length;
@@ -196,7 +206,7 @@ function planOffDays(ctx, dates, fixed, guoSkip) {
         for (const d of dates.slice(w * 7 + 7, w * 7 + 14)) {
           const c = fixed[e][d], p = pinOf(ctx, e, d);
           const ftD = (termAt(ctx.terms, e, d) || {}).kind === 'ft';
-          nextForced.push(c ? !!c.shift_id : (employed(st, d) && ((p && (p.kind !== 'off' || p.elsewhere)) || (!p && ftD && isHoliday(ctx.holidays, d)) || (!p && noRH(ctx, d)))));
+          nextForced.push(c ? !!c.shift_id : (employed(st, d) && ((p && (p.kind !== 'off' || p.elsewhere)) || (!p && ftD && isHoliday(ctx.holidays, d)) || (!p && noRH(ctx, e, d)))));
         }
       }
       let lead = 0;
@@ -470,7 +480,7 @@ function buildDays(ctx, dates, fixed, plan) {
       }
     }
     for (const e of unassigned) {
-      const g = noRH(ctx, d);                                          // 平日國定假日／補假日（開關開著）：配不到班改排國定假日假，不排休息日
+      const g = noRH(ctx, e, d);                                          // 平日國定假日／補假日（開關開著）：配不到班改排國定假日假，不排休息日
       out[e][d] = g ? GUO() : { day_type: 'H', shift_id: null, leave: null, source: 'auto' };
       problems.push(`${nm(e)} ${md(d)} 沒有能上的班（${capLeft[e] !== undefined && ownIds(ctx).every(s => shiftMinutes(ctx.shifts[s]) > capLeft[e]) ? '這期時數已經排滿' : '兩班之間要休 11 小時或只能上某些班別'}），改排${g ? '國定假日假' : '休息日'}`);
     }
@@ -663,7 +673,7 @@ function scheduleOnce(ctx, opts, guoSkip) {
       pins[e] = Object.assign({}, (ctx.pins || {})[e] || {});
       for (const [d, c] of Object.entries(ctx.days[e] || {})) {
         // 開關打開前手動存的平日國定假日／補假日例休：不轉成指定休假（會被改排國定假日假＝動到店長存的格子），照手動格保留，整期檢查 H1 擋下讓店長自己改
-        if (c && c.source === 'manual' && (c.day_type === 'R' || c.day_type === 'H') && !c.shift_id && !pins[e][d] && employed(st, d) && !noRH(ctx, d)) { pins[e][d] = { kind: 'off' }; (manualOff[e] = manualOff[e] || {})[d] = true; }
+        if (c && c.source === 'manual' && (c.day_type === 'R' || c.day_type === 'H') && !c.shift_id && !pins[e][d] && employed(st, d) && !noRH(ctx, e, d)) { pins[e][d] = { kind: 'off' }; (manualOff[e] = manualOff[e] || {})[d] = true; }
       }
     }
     const days = {};
@@ -717,7 +727,7 @@ function scheduleCore(ctx, opts, guoSkip, keepManual) {
         if (done || plan[e][d] !== 'off' || (pinOf(ctx, e, d) || {}).kind === 'off' || bkDay(ctx, e, d)) continue;   // 備援的日子只由 4.2 叫（Fable 複驗）
         if (!lacking.some(s => allowedOf(ctx, e, d).includes(s))) continue;
         for (const d2 of wk) {
-          if (d2 === d || plan[e][d2] !== 'work' || pinOf(ctx, e, d2) || holWork(e, d2) || noRH(ctx, d2) || bkDay(ctx, e, d2)) continue;
+          if (d2 === d || plan[e][d2] !== 'work' || pinOf(ctx, e, d2) || holWork(e, d2) || noRH(ctx, e, d2) || bkDay(ctx, e, d2)) continue;
           const s2 = (out[e][d2] || {}).shift_id;
           const n2 = ctx.staff.filter(x => (out[x.emp_id][d2] || {}).shift_id === s2).length;
           if (n2 <= ((needOf(ctx, d2)[s2] || {}).min || 0)) continue;
@@ -751,7 +761,7 @@ function scheduleCore(ctx, opts, guoSkip, keepManual) {
       let done = false;
       for (const st of ctx.staff.slice().reverse()) {   // 順位最後的人先換
         const e = st.emp_id;
-        if (done || plan[e][d] !== 'work' || pinOf(ctx, e, d) || holWork(e, d) || noRH(ctx, d) || bkDay(ctx, e, d)) continue;
+        if (done || plan[e][d] !== 'work' || pinOf(ctx, e, d) || holWork(e, d) || noRH(ctx, e, d) || bkDay(ctx, e, d)) continue;
         for (const d2 of wk) {
           if (d2 === d || plan[e][d2] !== 'off' || pinOf(ctx, e, d2) || bkDay(ctx, e, d2) || onOf(out, d2) >= capOf(d2)) continue;
           plan[e][d] = 'off'; plan[e][d2] = 'work';
@@ -789,7 +799,7 @@ function scheduleCore(ctx, opts, guoSkip, keepManual) {
       let done = false;
       for (const st of backups.slice().sort((x, y) => used[x.emp_id] - used[y.emp_id] || (x.emp_id < y.emp_id ? -1 : 1))) {   // 這期叫得少的先叫，輪流
         const e = st.emp_id;
-        if (!bkDay(ctx, e, d) || (plan[e][d] !== 'off' && !(plan[e][d] === 'guo' && noRH(ctx, d))) || (pinOf(ctx, e, d) || {}).kind === 'off') continue;      // 'guo'＝平日國定假日／補假日沒叫的備援（noRH；開關關著不會有）
+        if (!bkDay(ctx, e, d) || (plan[e][d] !== 'off' && !(plan[e][d] === 'guo' && noRH(ctx, e, d))) || (pinOf(ctx, e, d) || {}).kind === 'off') continue;      // 'guo'＝平日國定假日／補假日沒叫的備援（noRH；開關關著不會有）
         if (!lacking.some(s => allowedOf(ctx, e, d).includes(s))) continue;
         const bk0 = plan[e][d];
         plan[e][d] = 'work';
@@ -814,7 +824,7 @@ function scheduleCore(ctx, opts, guoSkip, keepManual) {
         const e = st.emp_id;
         if (plan[e][d] !== 'off' && plan[e][d] !== 'guo') continue;
         if ((pinOf(ctx, e, d) || {}).kind === 'off') continue;
-        const gds = dates.filter(x => plan[e][x] === 'guo' && x !== d && !noRH(ctx, x));      // 平日國定假日／補假日的國定假日假不能換成休假（會變例休）
+        const gds = dates.filter(x => plan[e][x] === 'guo' && x !== d && !noRH(ctx, e, x));      // 平日國定假日／補假日的國定假日假不能換成休假（會變例休）
         const tries2 = plan[e][d] === 'guo' ? [null] : gds;
         for (const gd of tries2) {
           const p0 = plan[e][d];
@@ -920,7 +930,7 @@ function scheduleCore(ctx, opts, guoSkip, keepManual) {
         for (const st of cands) {
           if (on().length <= need[sid].max) break;
           const e = st.emp_id, before = out[e][d];
-          out[e][d] = noRH(ctx, d) ? GUO() : { day_type: offType(e, d), shift_id: null, leave: null, source: 'auto' };      // 平日國定假日／補假日改休＝國定假日假
+          out[e][d] = noRH(ctx, e, d) ? GUO() : { day_type: offType(e, d), shift_id: null, leave: null, source: 'auto' };      // 平日國定假日／補假日改休＝國定假日假
           const tres = checkPeriod(merged(ctx, dates, out));
           if (blockCount(tres) <= blockCount(res) && d1Count(tres) <= d1Count(res)) { res = tres; (trimmed[e] = trimmed[e] || []).push(d); }
           else out[e][d] = before;

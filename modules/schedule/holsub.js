@@ -70,3 +70,15 @@ export function movedNote(hol, d) {
   const m = hol && hol.sub && hol.sub.moved && hol.sub.moved[d];
   return m ? `${m.name}（逢週${WD[weekday(d)]}，改在 ${md(m.to)} 補假）` : '';
 }
+
+/** 班表畫面日期標題與當天摘要「國」是整欄共用、維持正職的看法；正職與計時認的日子不同時（SUB 換表、伺服器有帶 holidaysPt）補一句計時的情況
+ *  （2026-12-25 主管第 1 題甲）。holPt＝D.holidaysPt（沒帶＝開關關著、兩邊同一份）→ 回空字串，畫面輸出跟改版前完全相同 */
+export function ptNote(hol, holPt, d) {
+  if (!holPt || !hol) return '';
+  const ft = hol.days && hol.days[d], pt = holPt.days && holPt.days[d];
+  if (ft && !pt) return '計時同仁照節日當天，這天是一般日';
+  if (!ft && pt) return `計時同仁：這天是國定假日（${pt}）`;
+  return '';
+}
+/** 把計時那句接在原本的說明後面（原本沒有字就只放這一句；沒有計時句＝原樣回傳） */
+export const withPtNote = (base, note) => (note ? (base ? base + '。' : '') + note : base);

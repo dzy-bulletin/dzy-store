@@ -1,6 +1,6 @@
 // 自動排班假後端（示範模式 ?mode=mock 與 e2e 用）。動作名稱、回傳形狀、版本與鎖定規則照 server/schedule.js；
 // 檢查與自動排班直接用同一份 rules.js／auto.js。e2e 可用 window.__E2E_DATA.schedule = { pubFail: true } 模擬送 LINE 失敗。
-import { checkPeriod, comboError, orderTwo, minutesOf, NOTE_COLORS, ptGuoDays, ptGuoMap, ptGuoSwap, holRHError } from '../modules/schedule/rules.js';
+import { checkPeriod, comboError, orderTwo, minutesOf, NOTE_COLORS, ptGuoDays, ptGuoMap, ptGuoSwap, holRHErrorFor, holPtOf, PT_GUO_HOLD } from '../modules/schedule/rules.js';
 import { autoSchedule } from '../modules/schedule/auto.js';
 import { periodDates, periodOf, todayTaipei, addDays, weekday, parseLabel, shiftPeriod } from '../modules/schedule/period.js';
 import { shiftMinutes, breakOk, normSegs, cellShift, cellShiftIds, isExtId } from '../modules/schedule/hours.js';
@@ -254,6 +254,9 @@ async function scheduleRun(action, me, b, db, s, hooks) {
         if (xs) { const sx = storeOf(db, oc).stations[xs]; if (!(sx && sx.active)) return '支援門市的工作站不存在或已停用'; }
         return null;
       };
+      let rhCtx0 = null;
+      const rhCtx = () => rhCtx0 || (rhCtx0 = ctxOf(st, period, hol, me.code));
+      const rhLater = [];      // 計時國定日存成休／例：先不擋，等下面換成國定假日假之後再確認（換不成就照樣擋；同 server/schedule.js saveDays）
       for (const c of cells) {
         const sf = st.staff.find((x) => x.emp_id === c.emp_id);
         if (!dates.includes(c.date) || !sf) return fail('BAD_INPUT', '格子的人或日期不在這一期');
@@ -270,7 +273,14 @@ async function scheduleRun(action, me, b, db, s, hooks) {
           cell.xst2 = isExtId(cell.shift2_id) && c.xst2 !== undefined ? c.xst2 || null : undefined;
         }
         const err = comboError(cell, hol, c.date); if (err) return fail('BAD_INPUT', err);
-        const hr = holNoRH() ? holRHError(cell, hol, c.date, sf.name) : null; if (hr) return fail('BAD_INPUT', hr);      // 同 server/schedule.js saveDays（示範後端不做跨店例外）
+        // 依這個人的身分判斷（正職＝平日節日＋平日補假日；計時＝只有平日的節日當天；2026-12-25 主管第 5 題甲）；計時國定日的休／例先放行（第 6 題），同 server/schedule.js saveDays（示範後端不做跨店例外）
+        let hr = null;
+        if (holNoRH()) {
+          const hc = rhCtx();
+          hr = holRHErrorFor(hc, c.emp_id, cell, c.date, sf.name);
+          if (hr && hc.ptGuo && ptGuoSwap(cell) && holPtOf(hc, c.emp_id) && !PT_GUO_HOLD.includes(c.date)) { rhLater.push({ emp_id: c.emp_id, date: c.date, msg: hr }); hr = null; }
+        }
+        if (hr) return fail('BAD_INPUT', hr);
         const shiftsAll = Object.assign({}, st.shifts, extAll);
         if (cell.shift2_id) {                                     // 一天兩班（同 server/schedule.js saveDays）
           if (!shiftsAll[cell.shift2_id]) return fail('BAD_INPUT', '第二班的班別不存在');
@@ -296,6 +306,7 @@ async function scheduleRun(action, me, b, db, s, hooks) {
           guo.push({ emp_id: c.emp_id, date: c.date });
         }
       }
+      for (const x of rhLater) if (!guo.some((g) => g.emp_id === x.emp_id && g.date === x.date)) return fail('BAD_INPUT', x.msg);      // 先放過的計時國定日休／例沒換成國定假日假的，照樣擋
       const allClear = cells.every((c) => c.clear);
       st.log.push({ period, who: me.code, action: 'save', detail: (b.reason === 'import' ? '匯入 Excel ' : allClear && b.reason === 'clearPeriod' ? '整期清空 ' : allClear ? '清空 ' : '') + cells.length + ' 格' });
       const v = bump(); recheckNext(); return ok(Object.assign({ version: v }, clr || {}, guo.length ? { guo } : {}));
