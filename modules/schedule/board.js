@@ -12,6 +12,7 @@ import { EMBED, ONLY } from '../../js/config.js';
 import { movedNote, ptNote, withPtNote } from './holsub.js';
 import { importButtons, bindImport } from './importui.js';
 import { onPick, saveNotice, markFails } from './autosave.js';
+import { clearedText, restoredText } from './cleared.js';
 import { startTiming } from './timing.js';
 
 const PEND_TITLE = '存檔中，提醒清單稍後更新';      // 樂觀更新：格子先畫好、還沒存回來（排班批次 2・B1）
@@ -641,7 +642,11 @@ export function renderBoard(ctx) {
   // 鎖定／解鎖：只有管理系統個人帳號（scheduleAdmin）能做，不需要出勤核定密碼；門市帳號（共用店號）不能排班（hr-move-spec §10.1-2），畫面走不到這裡
   const doLock = async (locked, review) => {
     try {
-      if (locked) { await mutate('unlock'); say(pub && pub.kind === 'publish' ? '已解除鎖定，LINE 上的這一期班表會撤下' : '已解除鎖定'); }
+      if (locked) {
+        const r = await mutate('unlock');
+        const done = pub && pub.kind === 'publish' ? '已解除鎖定，LINE 上的這一期班表會撤下' : '已解除鎖定', cleared = clearedText(r && r.cleared) + restoredText(r && r.restored);      // 解鎖時補清了離職同仁的班、放回了恢復在職同仁的班：講清楚
+        say(cleared ? `${done}。${cleared}` : done);
+      }
       else {
         const r = await mutate('lock', review.length ? { review_ack: true } : {});
         say(r.publish ? '已鎖定，正在送到 LINE' : '已鎖定');

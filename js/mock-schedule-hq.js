@@ -138,6 +138,12 @@ function putMonth(st, e, m, patch) {
   st.selfMonths[e][m] = n;
   return n;
 }
+/** 改離職日／到職日自動清班之後（照 server/schedule-hq.js afterClear）：加版本（央廚＝整店版本、總部＝那人那幾期）、清到的期重發（真伺服器 1 分鐘合併重送，示範模式立刻入列） */
+export function afterClear(st, e, periods) {
+  if (st.mode === 'fixed') st.fixedVersion++;
+  else for (const p of periods) putMonth(st, e, p, { status: 'approved' });
+  for (const p of periods) publishPeriod(st, p);
+}
 const holDefault = () => ({ day_type: 'L', shift_id: null, leave: '國' });
 const holDates = (m, hol) => spanD(m).filter((d) => holName(hol, d) && weekday(d) >= 1 && weekday(d) <= 5);      // 國定假日＋補假（days＋gov.off）
 

@@ -2,10 +2,10 @@
 // 檢查與自動排班直接用同一份 rules.js／auto.js。e2e 可用 window.__E2E_DATA.schedule = { pubFail: true } 模擬送 LINE 失敗。
 import { checkPeriod, comboError, orderTwo, minutesOf, NOTE_COLORS, ptGuoDays, ptGuoMap, ptGuoSwap, holRHErrorFor, holPtOf, PT_GUO_HOLD } from '../modules/schedule/rules.js';
 import { autoSchedule } from '../modules/schedule/auto.js';
-import { periodDates, periodOf, todayTaipei, addDays, weekday, parseLabel, shiftPeriod } from '../modules/schedule/period.js';
+import { periodDates, periodOf, periodEnd, todayTaipei, addDays, weekday, parseLabel, shiftPeriod } from '../modules/schedule/period.js';
 import { shiftMinutes, breakOk, normSegs, cellShift, cellShiftIds, isExtId } from '../modules/schedule/hours.js';
 import { whileLeaving } from './leaving.js';
-import { hqAction, seedHq, putDay, stationNeedFor, publishPeriod, hasActiveDay, mockSupport } from './mock-schedule-hq.js';
+import { hqAction, seedHq, putDay, stationNeedFor, publishPeriod, hasActiveDay, mockSupport, afterClear } from './mock-schedule-hq.js';
 
 const E2E = () => (typeof window !== 'undefined' && window.__E2E_DATA) || {};
 // 平日國定假日／補假日不能排例休（同 server/schedule.js 開關 SCHED_HOL_NO_RH）：e2e 用 window.__E2E_DATA.schedule = { holNoRH: true } 打開；沒設＝關（跟原本一樣）
@@ -99,6 +99,31 @@ function termLocked(st, fromDate, emp) {              // 影響範圍只到這�
   return hit ? fail('LOCKED', `這個身分設定會影響已鎖定的 ${hit}，要先到「班表」解除鎖定才能改`) : null;
 }
 const prow = (st, p) => st.periods[p] || (st.periods[p] = { version: 0, locked: false, locked_at: null, locked_by: null, needs_recheck: false });
+const clearedOf = (st, e) => { const m = st.cleared = st.cleared || {}; return (m[e] = m[e] || { days: {}, pins: {} }); };
+/** 恢復在職放回先前清掉的班（照 server/schedule.js restoreAfterReturn）：今天起、現在在職、那天是空的才放，一格只處理一次；鎖定的期等解鎖（only＝只看那一期）。什麼都沒有回 null。
+ *  示範模式不查支援門市的班有沒有停用（一律當可用），也不做伺服器的「今天那格看班別開始時間、打卡」與「同代號換人不放」 */
+function restoreCleared(st, row, only) {
+  const e = row.emp_id, box = clearedOf(st, e), today = todayTaipei(), r = { cells: 0, pins: 0, offPins: 0, filled: 0, pinFilled: 0, offPinFilled: 0, gone: 0, pinGone: 0, past: 0, locked: 0 }, touched = new Set();
+  const isHq = (p) => !!st.mode && (!st.modeFrom || periodEnd(p) >= st.modeFrom);
+  const usable = (id) => !id || String(id).includes('.') || !!(st.shifts[id] && st.shifts[id].active);
+  const mine = st.days[e] = st.days[e] || {}, minePins = st.pins[e] = st.pins[e] || {};
+  const worked = new Set(Object.keys(mine).filter((d) => mine[d].shift_id || mine[d].shift2_id));      // 放回之前就排了上班班別的日子：舊的指定休假不放
+  for (const [src, dst, k] of [[box.days, mine, 'cells'], [box.pins, minePins, 'pins']]) for (const d of Object.keys(src).sort()) {
+    const p = periodOf(d), c = src[d];
+    if ((only && p !== only) || (row.hire_date && d < row.hire_date) || (row.leave_date && d > row.leave_date)) continue;
+    if (d >= today && !isHq(p) && prow(st, p).locked) { if (k === 'cells') r.locked++; continue; }
+    delete src[d];
+    if (d < today) { if (k === 'cells') r.past++; continue; }
+    if (dst[d] || (k === 'pins' && c.kind === 'off' && worked.has(d))) { if (k === 'cells') r.filled++; else { r.pinFilled++; if (c.kind === 'off') r.offPinFilled++; } continue; }
+    if (!usable(c.shift_id) || !usable(c.shift2_id)) { if (k === 'cells') r.gone++; else r.pinGone++; continue; }
+    dst[d] = c; r[k]++; touched.add(p);
+    if (k === 'pins' && c.kind === 'off') r.offPins++;
+  }
+  const hq = [...touched].filter(isHq).sort();
+  if (hq.length) afterClear(st, e, hq);
+  for (const p of touched) if (!isHq(p)) prow(st, p).version++;
+  return Object.values(r).some((n) => n > 0) ? r : null;
+}
 function demandFor(st, dates) {
   const out = {};
   for (const d of dates) { const w = weekday(d), k = w === 0 ? 'sun' : w === 6 ? 'sat' : 'wd'; out[d] = Object.assign({}, st.dayDemand[d] || st.tpl[k] || {}); }
@@ -457,15 +482,21 @@ async function scheduleRun(action, me, b, db, s, hooks) {
       }
       const wasHL = [row.hire_date || null, row.leave_date || null];
       Object.assign(row, { hire_date: x.hire_date || null, leave_date: x.leave_date || null, birthday: x.birthday || null, phone: x.phone || null });
-      // 示範模式照伺服器：日期真的改了，今天起不在職、還沒鎖定的上班格（W＋班別）與指定一起清；回清了幾格
+      // 示範模式照伺服器：日期真的改了，今天起不在職、還沒鎖定的有班別格子（平日、休息日加班）與指定一起清；回清了幾格（示範沒有打卡資料，不做今天保留）
+      //  總部自填／央廚固定的期（起用日以後）沒有鎖定，直接清，清完加版本、重發那幾期
       let cleared = 0;
       if (wasHL[0] !== row.hire_date || wasHL[1] !== row.leave_date) {
         const today = todayTaipei(), off = (d) => (row.hire_date && d < row.hire_date) || (row.leave_date && d > row.leave_date);
-        const open = (d) => { const per = periodOf(d); return per && !(st.periods[per] || {}).locked; };
-        for (const d of Object.keys(st.days[e] || {}).sort()) { const c = st.days[e][d]; if (d >= today && off(d) && open(d) && c.day_type === 'W' && c.shift_id) { delete st.days[e][d]; cleared++; } }
-        for (const d of Object.keys(st.pins[e] || {})) if (d >= today && off(d) && open(d)) delete st.pins[e][d];
+        const isHq = (per) => !!st.mode && (!st.modeFrom || periodEnd(per) >= st.modeFrom);
+        const open = (d) => { const per = periodOf(d); return per && (isHq(per) || !(st.periods[per] || {}).locked); };
+        const hqPeriods = new Set(), touched = (d) => { const per = periodOf(d); if (isHq(per)) hqPeriods.add(per); };
+        const gone = clearedOf(st, e);      // 清掉的留一份，恢復在職時放回（restoreCleared）
+        for (const d of Object.keys(st.days[e] || {}).sort()) { const c = st.days[e][d]; if (d >= today && off(d) && open(d) && (c.shift_id || c.shift2_id)) { gone.days[d] = c; delete st.days[e][d]; cleared++; touched(d); } }
+        for (const d of Object.keys(st.pins[e] || {})) if (d >= today && off(d) && open(d)) { gone.pins[d] = st.pins[e][d]; delete st.pins[e][d]; touched(d); }
+        if (hqPeriods.size) afterClear(st, e, [...hqPeriods].sort());
       }
-      return ok({ emp_id: e, station_filled: filled, cleared });
+      const restored = wasHL[0] !== row.hire_date || wasHL[1] !== row.leave_date ? restoreCleared(st, row) : null;
+      return ok(Object.assign({ emp_id: e, station_filled: filled, cleared }, restored ? { restored } : {}));
     }
     case 'addHire': {   // 照 server/schedule.js addHire：先檢查欄位與同名 → 有打卡的店代建打卡帳號（假出勤核定名冊）→ 寫排班資料
       const h = b.hire || {};
@@ -641,7 +672,8 @@ async function scheduleRun(action, me, b, db, s, hooks) {
       const withdraw = clockAlias !== null && (st.pubs[period] || []).some((x) => x.kind === 'publish');
       if (withdraw) pubSet('unpublish');
       lockLogAdd('unlock', withdraw ? '從 LINE 撤下' : '');
-      return ok({ version: bump(), withdraw });
+      const restored = st.staff.map((x) => { const r = restoreCleared(st, x, period); return r ? Object.assign({ emp_id: x.emp_id, name: x.name }, r) : null; }).filter(Boolean);      // 鎖定期間恢復在職的人，解鎖時放回
+      return ok(Object.assign({ version: bump(), withdraw }, restored.length ? { restored } : {}));
     }
     case 'resend': {
       const n = needDuty(); if (n) return n;
