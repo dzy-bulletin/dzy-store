@@ -658,6 +658,7 @@ export function hasOpenSegExceptDup(segments, groups) {
 
 /** 正職上班日滿 8 小時（2026-11-13 Eason）：卡片合計列。emp.ft===true 且班表是上班日（W）才回 {work, trip, leave, sum, gap}，否則 null。
  *  假單只算登記的（出差另計）；真正擋不擋看打卡端（看已核准的申請單、跨店相加），這裡只是先讓主管看到差多少。
+ *  emp.hol_free===true（伺服器 mgr_day 附，2026-12-26 主管）：國定假日當天有打卡或出差單、而且這期班表沒把假排到別天的正職（2026-12-27 主管），不足也 gap 0、多 hol:true（伺服器同時送 sched_hol_free，打卡端只跳過不滿 8 那段；超過 8、跨店合計照舊）。
  *  date（可不帶）是投票日（vote-days.js，2026-11-29 主管定案 D）：不足也 gap 0、多 vote:true（同打卡端 reqFt8_ 跳過不滿 8 那段）；沒帶日期或不是投票日＝逐字照舊 */
 export const FT8_H = 8;
 export function ft8Summary(emp, workH, leaves, date) {
@@ -670,14 +671,22 @@ export function ft8Summary(emp, workH, leaves, date) {
   const work = round2(Number(workH) || 0), sum = round2(work + trip + leave + other + plv);
   const out = { work, trip, leave, sum, gap: sum >= FT8_H - 0.005 ? 0 : round2(FT8_H - sum) };
   if (out.gap && isVoteDay(date)) Object.assign(out, { gap: 0, vote: true });      // 投票日：不足 8 小時不用補單
+  if (out.gap && emp.hol_free === true) Object.assign(out, { gap: 0, hol: true });      // 國定假日當天有出勤：不足 8 小時不用補單
   if (plv > 0) out.plv = plv;
   return others.length ? Object.assign(out, { other, others }) : out;
 }
 export const FT8_VOTE_NOTE = '（投票日，不足 ' + FT8_H + ' 小時不用補假單）';
+export const FT8_HOL_NOTE = '（國定假日當天，不足 ' + FT8_H + ' 小時不用補假單）';
+/** 國定假日出勤（2026-12-26）：伺服器 mgr_day 附的 hol_work（甲＝班表排「國」卻有來、排上班而且有打卡或出差單，含支援帳號看原單位）或 hol_free。
+ *  計時、一般上班日、這期已把假排到別天的人（當天就是一般上班日，2026-12-27 主管）兩個都不帶。hol_in＝排「國」但這天不是國定假日（假移來的那天）：標籤不寫「國定假日出勤」 */
+export const HOL_WORK_TAG = '國定假日出勤';
+export const HOL_IN_TAG = '排國定假日假有出勤';
+export const holTag = (emp) => (emp && emp.hol_in === true ? HOL_IN_TAG : HOL_WORK_TAG);
+export const holWork = (emp) => !!emp && (emp.hol_work === true || emp.hol_free === true);
 export function ft8Text(s) {
   if (!s) return '';
   const oth = (s.others || []).map((x) => '＋' + x.label + ' ' + x.h).join('') + (s.plv > 0 ? '＋別家假單 ' + s.plv : '');
-  return '正職上班日：上班 ' + s.work + '＋出差 ' + s.trip + '＋假單 ' + s.leave + oth + '＝' + s.sum + '／' + FT8_H + ' 小時' + (s.vote ? FT8_VOTE_NOTE : '') + (s.gap ? '，還差 ' + s.gap + ' 小時，要有已核准的假單或補休單' : '');
+  return '正職上班日：上班 ' + s.work + '＋出差 ' + s.trip + '＋假單 ' + s.leave + oth + '＝' + s.sum + '／' + FT8_H + ' 小時' + (s.vote ? FT8_VOTE_NOTE : s.hol ? FT8_HOL_NOTE : '') + (s.gap ? '，還差 ' + s.gap + ' 小時，要有已核准的假單或補休單' : '');
 }
 /* ── 卡片只顯示打卡系統的結論（2026-11-25 Eason 開工確認 A，docs 見 PR）──
    「連同別家夠不夠 8 小時、要不要加班單」規則只有打卡系統一份（11/24 起連別家已核准的出差單也算），營運系統看不到別家的出差單、假單，
@@ -758,6 +767,7 @@ export function crossFact(emp, waiting) {
 export function ft8Line(emp, s, own, ck) {
   if (!ft8Live(emp)) return s ? { text: ft8Text(s), cls: s.gap ? 'short' : '' } : null;      // 打卡系統不檢查滿 8（門市共用登入、舊伺服器）：照主線那一行
   if (!s || !own) return null;
+  if (own.hol && ft8ProbTexts(ck).length) return { text: ft8ProbTexts(ck).join('；'), cls: 'short' };      // 國定假日當天但打卡系統還是擋（打卡端還沒換版就開開關）：照打卡系統原句，不寫「不用補假單」
   if (!own.gap) return { text: ft8Text(s), cls: s.gap ? 'short' : '' };      // 這家自己就滿 8：逐字照舊
   const raw = ft8ProbTexts(ck);
   if (raw.length) return { text: raw.join('；'), cls: 'short' };
@@ -799,6 +809,23 @@ export function peerLeave(emp) {
   if (!hint || !lv || typeof lv !== 'object' || Array.isArray(lv)) return 0;
   const codes = new Set((Array.isArray(emp.elsewhere) ? emp.elsewhere : []).filter((x) => x && x.unit !== false).map((x) => String(x.code || '')));
   return round2(Object.keys(lv).filter((c) => codes.has(c) && Object.prototype.hasOwnProperty.call(hint, c)).reduce((a, c) => a + (Number.isFinite(Number(lv[c])) && Number(lv[c]) > 0 ? Number(lv[c]) : 0), 0));
+}
+/** 已核准的申請（打卡端 mgr_req_day 本來就只給 approved；這裡再擋一次待審、退回、作廢） */
+export const reqApproved = (r) => !!r && r.pending !== true && (r.status == null || r.status === '' || r.status === 'approved') && !r.voided_at;
+/** 半天出差、別店也有打卡（2026-12-28 主管定案）→ { hours }；不符合＝null（照原本，一個字都不變）。
+ *  條件：原單位那一列（不是支援帳號）＋已核准、有起訖的出差單、當天出差合計不滿 8 小時（FT8_H）＋別家店當天有打卡（emp.elsewhere，伺服器附的）。
+ *  為什麼：班表排整天，出差以外的班表時段其實人在別店上班；照班表補滿會把別店那幾小時也核在這裡，別店主管之後就核不進去。 */
+export function halfTripElsewhere(emp, reqs) {
+  if (!emp || (emp.cross_role && emp.cross_role.support === true)) return null;
+  if (!(Array.isArray(emp.elsewhere) ? emp.elsewhere : []).some((x) => x && Array.isArray(x.segs) && x.segs.some((s) => s && (s.in || s.out)))) return null;
+  const trips = (Array.isArray(reqs) ? reqs : []).filter((r) => reqApproved(r) && r.kind === 'trip');
+  if (!trips.some((r) => r.start && r.end)) return null;
+  const hours = round2(trips.reduce((a, r) => {
+    if (Number(r.hours) > 0) return a + Number(r.hours);
+    const s = hmMinL(r.start), e = hmMinL(r.end);
+    return a + (s == null || e == null || s === e ? 0 : (e > s ? e - s : e + 1440 - s) / 60);
+  }, 0));
+  return hours < FT8_H ? { hours } : null;
 }
 export function elsewhereHours(emp, punch) {
   const hint = punch === 'punch' ? null : hintOf(emp);

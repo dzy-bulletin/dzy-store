@@ -31,7 +31,7 @@ export function otLines(oc) {
       : { text: '照核定規則，這天在本店應有加班 ' + f(oc.need) + ' 小時', cls: '' });                                               // 第 9 句
   } else if (oc.rule === 'rest') out.push({ text: '這天班表是休息日（或例假），核定的時數全部算加班：應有加班 ' + f(oc.need) + ' 小時', cls: '' });   // 第 11 句
   else if (oc.rule === 'single') out.push({ text: '本店超過 8 小時的部分算加班：應有加班 ' + f(oc.need) + ' 小時', cls: '' });              // 第 12 句
-  else if (oc.rule === 'pt_cross') out.push({ text: '這天不是正職上班日，打卡系統不把兩家相加，只看本店：應有加班 ' + f(oc.need) + ' 小時', cls: 'dim' });   // 第 13 句
+  else if (oc.rule === 'pt_cross') out.push({ text: (oc.hol === 'day' ? '國定假日出勤' : oc.hol === 'in' ? '這天班表排國定假日假' : '這天不是正職上班日') + '，打卡系統不把兩家相加，只看本店：應有加班 ' + f(oc.need) + ' 小時', cls: 'dim' });   // 第 13 句（oc.hol：2026-12-26 國定假日出勤換前半句）
   if (oc.verdict === 'match') out.push({ text: '✓ 加班單 ' + f(oc.n) + ' 小時，和應有的時數相符', cls: 'ok' });                                 // 第 14 句
   else if (oc.verdict === 'near') out.push({ text: '✓ 加班單 ' + f(oc.n) + ' 小時，和應有的 ' + f(oc.need) + ' 小時相差 15 分鐘以內', cls: 'ok' });   // 第 15 句
   else if (oc.verdict === 'over') out.push({ text: '⚠ 加班單 ' + f(oc.n) + ' 小時，比應有的 ' + f(oc.need) + ' 小時多 ' + f(oc.x) + ' 小時。照現在的資料，核定這天時打卡系統會擋下，要作廢或改單', cls: 'bad' });   // 第 16 句

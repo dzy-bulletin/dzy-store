@@ -200,6 +200,9 @@ export function renderQuick(ctx) {
       Object.assign(p, { status: 'abnormal', tag: C.FT8_WAIT_TAG, note: C.ft8GuardNote(own8.sum, seen8.why), ft8Wait: own8.sum, ft8Guard: seen8.why, hours: null, payload: null,
         ft8Base: p.ft8Base || { hours: C.round2(own8.work + own8.trip), payload: u.pass.payload },
         actions: [{ id: 'full', label: '手動修改', primary: true }, { id: 'skip', label: '先跳過', primary: false }] });
+    } else if (p.holPunch && u.pass && !u.failed && !emp.approved) {
+      // 國定假日出勤（2026-12-26）：檢查通過也不升進「核定通過」、不放一鍵（單人按鈕）；打卡系統要選原因＝那顆按鈕改成先選
+      if (u.cards && u.cards.length && p.actions[0] && p.actions[0].id !== 'full') p.actions = [Object.assign({}, p.actions[0], { askReason: true, cards: u.cards, label: p.actions[0].label + '（選原因）' })].concat(p.actions.slice(1));
     } else if (u.pass && !u.failed && !emp.approved && !p.noCheck && !p.pendReq && !p.hasPend && !e2eNoCore() && (p.status === 'ok' || p.status === 'abnormal')) {      // noCheck＝不送檢查的卡（已核定但加班單比核定多等）：同一天重讀時舊的 u.pass 不能把他升進一鍵核定（2026-11-23）；已核定又有待審單：維持「有待審單」（2026-11-16）；還沒核定、有待審單（hasPend）也不升（2026-11-18 第 7 題，第二道）
       const cards = u.cards && u.cards.length ? u.cards : null;
       const act = { id: 'plan', label: '核定 ' + C.round2(u.pass.hours) + ' 小時' + (cards ? '（選原因）' : ''), primary: true, hours: u.pass.hours, payload: u.pass.payload, askReason: !!cards, cards };
@@ -234,8 +237,9 @@ export function renderQuick(ctx) {
         Object.assign(p, { status: 'abnormal', tag: '請假卻有打卡', note: '核准的假單時段裡有打卡。要算上班：按手動修改把假單作廢；維持請假：選理由後核定。', actions: acts });
       }
     }
+    //   半天出差、別店也有打卡（2026-12-28）不接這句：別店時數照整天打卡估、含出差那段，會把出差算兩次、寫出多餘的「加班」
     // 跨店加班歸屬提醒（2026-11-18 Eason：總部不擋，但要寫出在金山上幾小時、其中幾小時是加班、單開在哪家）
-    if ((p.status === 'ok' || p.status === 'abnormal') && !emp.approved && !/今天也在/.test(p.note || '')) {
+    if ((p.status === 'ok' || p.status === 'abnormal') && !emp.approved && !p.halfTrip && !/今天也在/.test(p.note || '')) {
       if (p.ft8Wait != null && p.tag === C.FT8_WAIT_TAG) {
         // 待確認的卡（2026-11-25 #409 第 3 件）：確認前只寫別家看得到的時數，不寫「合計 N 小時…不用／要有加班單」這種像結論的話
         const ck = st.ckKeys && st.ckKeys.has(key);
@@ -1307,7 +1311,7 @@ export function renderQuick(ctx) {
     const adv = !!p.mgrNote || !!p.ft8Raw || /^(要補齊|請同仁|還沒有|要有|要補)/.test(p.note || '');      // 核定登記假別（mgrNote）也是建議，但是主管要做的事（2026-11-18）；打卡系統「正職上班日要滿 8 小時」原句（ft8Raw，2026-11-25）也放在建議框
     const noteTxt = adv ? String(p.note).replace(/^要補齊：\s*(要補)?/, '請同仁補').replace(/^要補/, '請同仁補') : p.note;
     const waitLb = p.ft8Wait != null && p.tag === C.FT8_WAIT_TAG;      // 未滿 8 小時（待確認）那句是提醒，不是同仁送的申請（2026-11-25）
-    const xw = !!(p.redo || p.xclash);      // 要重核、跟別家單據重疊（2026-12-10）：那句是提醒，不是同仁送的申請
+    const xw = !!(p.redo || p.xclash || p.halfTrip);      // 要重核、跟別家單據重疊（2026-12-10）：那句是提醒，不是同仁送的申請
     const plain = !adv && !waitLb && !xw && !/^(打卡跟核定差|班表 [\d.]+ 小時，超過)/.test(p.note || '');      // 「申請」那種：只看重點時「申請」「比對」兩行用原字併成一句（建議、提醒保留標籤與兩行，那是主管要做的事）
     if (slim && plain && (noteTxt || p.chk)) {
       const cl = h('div', 'dq-concl');

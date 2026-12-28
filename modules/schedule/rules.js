@@ -304,6 +304,25 @@ function hasPrior(ctx, emp, start) {
   return false;
 }
 
+/** 國定假日假（L＋國）抵掉哪一個國定假日——計時檢查（ptHolChecks）與正職核定（server/schedule.js dutyHolState，2026-12-26）共用同一套，
+ *  跟薪資端 mala-clock-in apps-script/Payroll.gs payHolMovedCore_ 逐天相同（測試有對照）：
+ *   先把「排在國定假日當天」的國對掉那天；排在別天的國（moved）依日期先後，抵剩下的國定假日（由早到晚），不管那天有沒有上班。
+ *  dates＝整期 28 天、hol＝這個人認的節日表、guo＝採計的 L＋國 日期（由早到晚；計時的上限由呼叫端先截掉）。
+ *  回 { moved:[移到別天的國], covered:{ 被抵掉的國定假日: 移到哪一天 } }（移到哪一天＝照先後一對一，只給畫面寫字用；薪資只認「有沒有被抵」） */
+export function holMoves(dates, hol, guo) {
+  const hols = dates.filter(d => isHoliday(hol, d));
+  const moved = guo.filter(d => !hols.includes(d)), covered = {};
+  let k = 0;
+  for (const d of hols) { if (guo.includes(d) || k >= moved.length) continue; covered[d] = moved[k++]; }
+  return { moved, covered };
+}
+/** 國定假日當天的狀態：'guo'＝當天就排國、'moved'＝假已移到同期別天、'open'＝沒移（當天沒排國、同期也沒有多的國抵它）；不是國定假日＝null */
+export function holDayState(dates, hol, guo, d) {
+  if (!isHoliday(hol, d)) return null;
+  if (guo.includes(d)) return 'guo';
+  return holMoves(dates, hol, guo).covered[d] ? 'moved' : 'open';
+}
+
 /** 計時的國定假日檢查（門市 checkPeriod、總部 checkSelfPeriod、央廚 checkSelfMonth 共用同一段，2026-11-28 主管「總部也改」「央廚也改」）。
  *  dates＝整期 28 天（T 期，起點同薪資端 payPeriodRange_）；inPeriod＝在職的那幾天；ptMove＝這期開放移假（ptHolMove）。國定假日只認 hol.days（節日當天）。 */
 function ptHolChecks(add, e, who, mine, hol, dates, inPeriod, ptMove, guoSet) {
@@ -326,10 +345,7 @@ function ptHolChecks(add, e, who, mine, hol, dates, inPeriod, ptMove, guoSet) {
   //   上限（第 3 條，Codex 第 2 輪擋項 1）：只採計在職日的 L國 依日期先後前 N 筆（N＝在職國定假日數＝hols.length），第 N+1 筆起就是上面 C7 那筆、當作沒排、不抵任何一天。
   //   央廚（soft）C7 只提醒、總部違反照存，多排的班表還是會發布；薪資端 payHolMovedCore_（cap）同樣不採計，C3／C4 的說法才會跟薪資一致。
   const valid = ptMove ? guo.slice(0, hols.length) : [];
-  const periodHols = dates.filter(d => isHoliday(hol, d));
-  const moved = valid.filter(d => !periodHols.includes(d));
-  const covered = {};
-  if (ptMove) { let left = moved.length; for (const d of periodHols) { if (valid.includes(d) || left <= 0) continue; left--; covered[d] = true; } }
+  const { moved, covered } = holMoves(dates, hol, valid);      // 沒開放移假（ptMove false）＝valid 空的＝都沒被抵
   const movedTxt = moved.map(md).join('、');
   for (const d of hols) {
     const c = mine[d];

@@ -1038,6 +1038,14 @@ function mockMirror(d, action, b, run, pendGate) {
   }
   return null;
 }
+/** 國定假日出勤旗標（示範，同伺服器 mgr_day：hol_free／hol_work）：甲＝d.ftEmps 的人班表排「國」；有出勤的上班日＝e2e 設 d.holFree[日期+員編]（班表要是上班日；
+ *  d.ftEmps 沒有他＝支援帳號只標原單位正職，伺服器一樣兩個都帶） */
+function mockHol(d, date, empId) {
+  const pl = d.plans && d.plans[empId], ft = Array.isArray(d.ftEmps) && d.ftEmps.includes(empId);
+  const free = !!(d.holFree && d.holFree[date + empId]) && !!pl && pl.day_type === 'W';
+  const guo = ft && !!pl && pl.work === false && !pl.away && pl.day_type === 'L' && pl.leave === '國';
+  return Object.assign({}, free ? { hol_free: true } : {}, free || guo ? { hol_work: true } : {});
+}
 function dutyDo(d, action, b) {
   const MGR = '門市營運系統';
   const today = taipeiDay();
@@ -1049,6 +1057,7 @@ function dutyDo(d, action, b) {
       const out = { emp_id: r.emp_id, name: r.name, segments: f.segs.map(x => ({ ...x })), reference: f.ref, attempts: f.attempts || 0,
         ...leaveOut(d.leave[date + r.emp_id]), shift_in: f.shift[0], shift_out: f.shift[1],
         plan: (d.plans && d.plans[r.emp_id]) || null, brk: { start: d.brk[0], end: d.brk[1] }, ...(Array.isArray(d.ftEmps) ? { ft: d.ftEmps.includes(r.emp_id) } : {}) };      // ft：正職（2026-11-13，e2e 設 d.ftEmps 才有）
+      Object.assign(out, mockHol(d, date, r.emp_id));
       if (r.no_line) out.no_line = true;                // 打卡端 mgr_day 帶的「沒綁 LINE」（2026-11-10）
       if (d.empElse && d.empElse[date + r.emp_id]) Object.assign(out, JSON.parse(JSON.stringify(d.empElse[date + r.emp_id])));      // 伺服器 attachElsewhere 附的 elsewhere／cross_role（e2e 設 d.empElse 才有，2026-11-25）
       if (d.capSys && Array.isArray(d.capSys[date + r.emp_id])) out.cap_sys = d.capSys[date + r.emp_id].slice();
@@ -1177,6 +1186,7 @@ function dutyDo(d, action, b) {
     // 別家店摘要（打卡端 reqPeerDay_ 的結果，e2e 設 d.ftPeer[日期+員編] 才走這條；2026-11-25）：照打卡端 #233 reqFt8_／reqFt8Split_ 的規則與字句（mala-clock-in apps-script/Requests.gs）。
     //   d.ftRole[日期+員編]＝{support:true|false, home:'hq'}（營運系統帶的 sched_support／sched_home）。沒設 d.ftPeer 的人照下面舊的單店寫法（舊測試不變）
     const peer = d.ftPeer && d.ftPeer[date + emp.emp_id];
+    const holFree = mockHol(d, date, emp.emp_id).hol_free === true;      // 國定假日當天有出勤：打卡端只跳過「不滿 8」（sched_hol_free，2026-12-26）；超過 8、跨店合計照舊
     if (peer && Array.isArray(d.ftEmps) && d.ftEmps.includes(emp.emp_id) && pl0 && pl0.day_type === 'W') {
       const r2 = x => Math.round(x * 100) / 100, f = x => String(r2(x));
       const NM = { gf: '小辛辣新竹光復', mztjs: '墨竹亭新竹金山', mztgf: '墨竹亭新竹光復', mztlzl: '墨竹亭台北六張犁', mztmc: '墨竹亭台中美村', mztrg: '墨竹亭內湖瑞光', mztwx: '墨竹亭台中文心', hq: '總部', cf: '中央廚房' };
@@ -1190,7 +1200,7 @@ function dutyDo(d, action, b) {
       const role = (d.ftRole && d.ftRole[date + emp.emp_id]) || {}, support = role.support === true, home = role.support === false;
       const pr = Object.assign({ worked: false, pending: false, failed: false, work: 0, leave: 0, names: [] }, peer);
       const probs = []; let gap = 0, otNeed = 0;
-      if (own < 8 - 0.005 && !pr.failed && !isVoteDay(date)) {      // 投票日不檢查不滿 8（同打卡端 REQ_VOTE_DAYS_）
+      if (own < 8 - 0.005 && !pr.failed && !isVoteDay(date) && !holFree) {      // 投票日不檢查不滿 8（同打卡端 REQ_VOTE_DAYS_）
         if (!pr.worked && !pr.leave) {
           gap = r2(8 - own);
           probs.push({ rule: 'ft8', text: '正職上班日要滿 8 小時（上班 ' + f(work) + '＋出差 ' + f(tp0) + '＋假單 ' + f(lvH) + '＝' + f(own) + ' 小時），還差 ' + f(gap) + ' 小時，要有已核准的假單或補休單' });
@@ -1227,7 +1237,7 @@ function dutyDo(d, action, b) {
       let wk = trip; periods.forEach(p => { const [a, c] = [p.start, p.end].map(t => +t.slice(0, 2) * 60 + +t.slice(3)); wk += ((c <= a ? c + 1440 : c) - a) / 60; });
       const lv = d.reqs.filter(r => r.emp_id === emp.emp_id && r.date === date && r.status === 'approved' && r.kind === 'leave').reduce((a, r) => a + (Number(r.hours) || 0), 0);
       const sum = Math.round((wk + lv) * 100) / 100;
-      if (sum < 7.995 && !isVoteDay(date)) return Object.assign(fail('BAD_INPUT', '這天還不能核定：正職上班日要滿 8 小時（上班 ' + Math.round((wk - trip) * 100) / 100 + '＋出差 ' + trip + '＋假單 ' + lv + '＝' + sum + ' 小時），還差 ' + Math.round((8 - sum) * 100) / 100 + ' 小時，要有已核准的假單或補休單。請同仁在 LINE「加班請假」補申請；超過 4 天請店長在考勤管理「代開申請」，送總監層級審核（當月的請假、出差，同仁自己也能補）。'),
+      if (sum < 7.995 && !isVoteDay(date) && !holFree) return Object.assign(fail('BAD_INPUT', '這天還不能核定：正職上班日要滿 8 小時（上班 ' + Math.round((wk - trip) * 100) / 100 + '＋出差 ' + trip + '＋假單 ' + lv + '＝' + sum + ' 小時），還差 ' + Math.round((8 - sum) * 100) / 100 + ' 小時，要有已核准的假單或補休單。請同仁在 LINE「加班請假」補申請；超過 4 天請店長在考勤管理「代開申請」，送總監層級審核（當月的請假、出差，同仁自己也能補）。'),
         { probs: [{ rule: 'ft8', text: '正職上班日要滿 8 小時，還差 ' + Math.round((8 - sum) * 100) / 100 + ' 小時' }], need: { leave_hours: Math.round((8 - sum) * 100) / 100 }, need_doc: true });
     }
     let hours, status;

@@ -14,7 +14,7 @@ import { api } from '../../js/api.js';
 import { leaveOverText } from './core-calc.js';      // 2026-11-18 第 5 題提醒（另起一行：上面那行同時有別的分支在改）
 import * as OM from './over-manual.js';      // 手動修改後重算紅框（2026-11-25 Eason，另起一行同上）
 import { lateLeadNote } from './core-calc.js';      // 上午整段沒到改算遲到的灰字（2026-11-26，另起一行同上）
-import { planFlags, REASONS, pendSplit, planOtText, leftView as leftViewOf, approveOnly as approveOnlyOf, proxyAllowed as proxyAllowedOf, proofShown as proofShownOf } from './quick-calc.js';
+import { proposeOf, planFlags, REASONS, pendSplit, planOtText, leftView as leftViewOf, approveOnly as approveOnlyOf, proxyAllowed as proxyAllowedOf, proofShown as proofShownOf } from './quick-calc.js';
 import { leaveIncrements, leaveShort } from './leave-batch.js';
 import * as UX from './ux-b1.js';      // 考勤第 1 批（2026-12-02）：額度看副本、確認框改頁內提示、版本被退的重新載入（另起一行）
 import { pendingFor } from './pend-gate.js';
@@ -440,6 +440,8 @@ const CHECK_MAX = 40;
 const EDIT_CHECK_MS = 10000;
 const editCheckMs = () => (isMock() && Number(window.__duEditCheckMs)) || EDIT_CHECK_MS;
 const TIMEOUT_HINT = '檢查逾時（打卡系統回得比較慢）。可以直接按「送出核定」，送出時系統會再檢查一次。';
+const HALF_TRIP_HINT = '別店也有打卡，沒有照班表補其他時段；這裡另外有上班，請自己加一段';      // 2026-12-28 半天出差
+const HALF_TRIP_OWN = '別店也有打卡，上班時段只照這裡的打卡，沒有照班表補其他時段';
 const STALE_TITLE = '時段剛改過，檢查完才能送出';
 const CHECK_DEBOUNCE_MS = 350;      // 改了時段後停手多久才問打卡系統（2026-11-20 由 1000 縮短；畫面上的「檢查中…」是當下就標）
 function runChecks(box, date, current) {
@@ -952,7 +954,7 @@ function buildCard(emp, date, bopt) {
       if (C.personalOver(d0, q0)) leaveNotes.push(C.personalOverText(emp.name, q0));
     }
     const t2 = tripH(), tot = periods.length ? C.analyzePeriods(periods) : null, cw = periods.length ? C.contBreakWarn(periods) : null;
-    const pn = UX.preNotes({ name: emp.name, periods, leaves: lv, lvText: C.leavesText(lv), tripH: t2, totals: tot,
+    const pn = UX.preNotes({ name: emp.name, periods, leaves: lv, lvText: C.leavesText(lv), tripH: t2, totals: tot, halfTrip: t2 > 0 && t2 < C.FT8_H && (card.__dayReqs || []).some(r => C.reqApproved(r) && r.kind === 'trip' && r.start && r.end),
       dayOver: tot ? C.dayLoadOver(emp, tot.totalH + t2, lv) : false, dayOverText: C.dayOverText(emp), contText: cw ? C.contBreakText(cw) : '',
       dupLine: C.dupConfirmLine(dupGroups, dupPicks), openSeg: hasOpenSeg, leaveNotes });
     // 上班日有已核准加班單、目前填的時段沒有涵蓋它（2026-12-19）：加班單只是憑證、不自動帶進時段（2026-11-23），主管沒注意直接送出時數會比以前少。只提示、不擋；休假日（另有擋下句）與已核定的不提示
@@ -1010,11 +1012,13 @@ function buildCard(emp, date, bopt) {
     sysEl.hidden = false;
     const hrs = C.round2(C.sumPeriods(filled).total + C.tripHoursOfList(sn.leaves)), pr = card.__prop;
     sysEl.append('系統建議（參考）：');
-    if (!filled.length) sysEl.append('整天請假');
+    const ht = !!(pr && pr.halfTrip);      // 半天出差、別店也有打卡（2026-12-28）：不寫「整天請假」
+    if (!filled.length) sysEl.append(ht ? '只核出差時段' : '整天請假');
     filled.forEach((x, i) => { if (i) sysEl.append('、'); sysEl.append(h('span', null, x.start + '–' + x.end)); });      // 每一段時間不拆開；後面的「，N 小時，遲到 N 分」照一般文字換行（中文標點不能放行首，整串都不能斷會把手機版撐出橫向捲動）
     sysEl.append('，' + hrs + ' 小時');
     if (pr && pr.late > 0) sysEl.append('，遲到 ' + pr.late + ' 分');
     if (pr && pr.early > 0) sysEl.append('，早退 ' + pr.early + ' 分');
+    if (ht) sysEl.append('；' + (filled.length ? HALF_TRIP_OWN : HALF_TRIP_HINT));
     const pend = card.__pendMine.concat(card.__pendUpper);
     if (pend.length) sysEl.append('；' + [...new Set(pend.map(it => (C.REQ_KIND_LABEL[it.kind] ? C.REQ_KIND_LABEL[it.kind] + '單' : '申請單')))].join('、') + '審完後會重算');
   };
@@ -1138,7 +1142,7 @@ function buildCard(emp, date, bopt) {
   };
   card.__propose = (po) => {      // po.user＝主管自己選了重複打卡哪張：重算時段，但那不是新的「系統建議」（取消手動修改要還原到選之前）
     if (readOnly || !card.__pending || emp.approved || e2eNoCore()) return;
-    const pr = corePeriods({ segs: C.segsWithDupPicks(emp.segments, dupGroups, dupPicks), plan: emp.plan, reqs: card.__dayReqs || [], brk: br, date });      // date：上午整段沒到改算遲到生效日起才套（2026-11-26；門市登入的班表沒帶日期，這裡補）
+    const pr = proposeOf({ emp, segs: C.segsWithDupPicks(emp.segments, dupGroups, dupPicks), reqs: card.__dayReqs || [], brk: br, date });      // 半天出差、別店也有打卡＝只留出差（2026-12-28），其他照 corePeriods。date：上午整段沒到改算遲到生效日起才套（2026-11-26；門市登入的班表沒帶日期，這裡補）
     card.__prop = pr;
     // 假單沒填時段、上班＋假單比班表多（2026-11-18 Eason 第 5 題）：只提醒、不擋
     const lw = leaveOverText(pr);
@@ -1246,8 +1250,9 @@ function buildCard(emp, date, bopt) {
     } else if (ck.ok) {
       mini.className = 'du-mini ok'; mini.textContent = '核定通過';
       verdict.className = 'du-verdict ok';
-      verdict.append(h('div', 'du-verdict-t', (single ? '✓ 檢查通過：' : '✓ 核定通過：') + (ps || '整天請假') + '＝' + ck.approved_hours + ' 小時'));      // single：這一行不再是按鈕，改叫「檢查通過」
-      C.crossNotes(emp, pr && !editOpen ? pr.notes : [], ck.approved_hours).forEach(n => verdict.append(h('div', 'du-verdict-n', n)));   // 跨店加班歸屬提醒（2026-11-18）
+      verdict.append(h('div', 'du-verdict-t', (single ? '✓ 檢查通過：' : '✓ 核定通過：') + (ps || (pr && pr.halfTrip ? '只核出差時段' : '整天請假')) + '＝' + ck.approved_hours + ' 小時'));      // single：這一行不再是按鈕，改叫「檢查通過」
+      // 半天出差、別店也有打卡（2026-12-28）：不寫跨店合計那句——別店時數照整天打卡估、含出差那段，會把出差算兩次、寫出多餘的「加班」
+      if (!(pr && pr.halfTrip)) C.crossNotes(emp, pr && !editOpen ? pr.notes : [], ck.approved_hours).forEach(n => verdict.append(h('div', 'du-verdict-n', n)));   // 跨店加班歸屬提醒（2026-11-18）
       // 考勤第 4 批 A03（2026-12-03 主管：「預設帶最常用的原因，主管確認一下即可」）：這張卡的原因是系統預填過的，通過畫面上就看得到、一步能改；不改就照舊一按核定送出。
       //   主管改選別的之後這一行還在（顯示他選的值、可再改，提示句換成「差超過 30 分鐘的原因：」）；清空或選「其他」沒打字＝原因欄空了，照舊退回「要選原因」
       const rdp = card.__rdPre, rdPicks = card.__cardPicks || {};

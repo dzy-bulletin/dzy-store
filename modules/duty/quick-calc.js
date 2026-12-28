@@ -503,6 +503,19 @@ function classifyRaw(inp) {
   const skip = (label) => ({ id: 'skip', label: label || '先跳過', primary: false });
   const fullAct = { id: 'full', label: '手動修改', primary: false };
   const payloadOf = (periods, leaves) => ({ periods, leaves: leaves || [], late_min: '' });
+  // 國定假日出勤（2026-12-26 主管：正職國定假日當天沒滿 8 小時一樣可以核定）：主按鈕一律照打卡（punchPeriods，往內取整 15 分），不給「照班表」。
+  //   holPunch＝送出前檢查照這顆按鈕的時段送（不換成 corePeriods 照班表開始算的時段），通過也不升進一鍵核定（quick.js）
+  const hol = C.holWork(emp);
+  const holCard = (tag, note, word) => {
+    const pp = punchPeriods(segs, brk);
+    if (!pp) return full('打卡時間要核對', '');
+    const h = hoursOf(pp);
+    if (h > OK_MAX_H) return full('打卡超過 ' + OK_MAX_H + ' 小時', C.holTag(emp) + '：打卡 ' + fmtH(h) + ' 小時，超過 ' + OK_MAX_H + ' 小時的部分要有加班單');
+    return Object.assign(base, { status: 'abnormal', tag, note, hours: h, payload: payloadOf(pp), holPunch: true,
+      actions: [{ id: 'punch', label: (word || '照打卡 ') + fmtH(h) + ' 小時', primary: true, hours: h, payload: payloadOf(pp), askReason: false }, fullAct] });
+  };
+  // 國定假日出勤、有遲到早退，但卡在要主管自己判斷的情形：不送檢查（檢查通過會照班表開始的時段升進核定通過、記遲到）
+  const holManual = (res) => { if (hol) { const x = lateEarlyOf(emp, brk); if (x.late || x.early) res.noCheck = true; } return res; };
 
   if ((emp.dup_groups || []).length) return full('重複打卡', '有重複打卡，要選以哪張為準');
   if (C.leavesOf(emp).length) return full('已有假別記錄', '這天已經記過假別');
@@ -511,10 +524,12 @@ function classifyRaw(inp) {
     return Object.assign(base, { status: 'blocked', tag: '等上層審核', note: (r.hours_only ? '這天有一張' + reqLine(r) + '在審核中，內容你沒有權限看，' : reqLine(r) + ' ') + '要由上層主管審核，審完才能核定', actions: [skip('先跳過，等上層審核')] });
   }
   // 已核准、有填時段的假單／出差單（2026-11-18 Eason，docs/approve-once/）：預檢帶假別，打卡系統說會過才進一鍵核定（quick.js checkOk）；前端先擋的留在逐筆確認、不送檢查
+  const halfTrip = C.halfTripElsewhere(emp, reqs);
   const timed = (res, on) => {
     const lc = on ? timedLeaveCheck({ emp, date, LO, brk, reqs }) : null;
+    if (lc && lc.stop) return Object.assign(full(lc.stop[0], lc.stop[1]), { noCheck: true });
+    if (halfTrip) return reqs.length > 1 ? res : Object.assign(res, { note: HALF_TRIP_NOTE });      // 半天出差、別店也有打卡（2026-12-28）：不帶假別；旗標、原因、不送檢查在 classify 統一標
     if (!lc) return res;
-    if (lc.stop) return Object.assign(full(lc.stop[0], lc.stop[1]), { noCheck: true });
     if (lc.clash) return Object.assign(full(lc.clash[0], lc.clash[1]), { clashNote: lc.clash[1] });      // 重疊：不帶假別（照原本只送時段），換成講清楚的標籤
     return Object.assign(res, { leaveCheck: lc.leaves });
   };
@@ -530,7 +545,7 @@ function classifyRaw(inp) {
     const ps = emp.plan.segs, st0 = hm(ps[0].start), en0 = hm(ps[ps.length - 1].end);
     if (st0 != null && en0 != null && (en0 <= st0 || inp.nowMin < en0)) return Object.assign(base, { status: 'blocked', tag: '今天還沒下班', note: '班表還沒結束，下班後再核定', actions: [skip('先跳過，下班後再核')] });
   }
-  if (pv.mode === 'plan' && splitBreak(emp.plan, brk)) return full('分段班碰到休息時間', '其中一段班蓋過休息時間，照班表會多算休息，請按「手動修改」核對');
+  if (pv.mode === 'plan' && splitBreak(emp.plan, brk)) return holManual(full('分段班碰到休息時間', '其中一段班蓋過休息時間，照班表會多算休息，請按「手動修改」核對'));
 
 
   // ================= 有一張申請 =================
@@ -580,6 +595,7 @@ function classifyRaw(inp) {
       const lastOut = hm(segs[segs.length - 1].out), firstIn = hm(segs[0].in), rs = hm(r.start), re = hm(r.end);
       if (rs == null || re == null) return full('加班單沒有時段', '');
       const offDay = pv.mode === 'off';
+      const holOff = offDay && hol;      // 排「國」有來又有加班單（超過 8 小時）：核定＝實際打卡，不是只算加班單那段（那是休息日／例假的算法）
       if (!offDay && pv.mode !== 'plan') return full('沒有班表', '有加班單，但沒有班表可以對');
       if (uncoveredMin(rs, re, segs, br) >= THRESHOLD_MIN) {
         return mismatch('打卡 ' + segs[0].in + '–' + segs[segs.length - 1].out + '，沒有涵蓋加班單 ' + r.start + '–' + r.end);
@@ -590,13 +606,15 @@ function classifyRaw(inp) {
       }
       const ot = C.otPeriods([r]);
       if (!ot.length) return full('加班單沒有時段', '');
-      periods = offDay ? ot : planPeriods.concat(ot);
+      periods = holOff ? punchPeriods(segs, br) : offDay ? ot : planPeriods.concat(ot);
+      if (!periods) return full('打卡時間要核對', '');
       if (realOverlap(periods)) return full('班表和加班單時段重疊', '');
       const total = hoursOf(periods);
       const rawP = rawPunchMinutes(segs, br);
       if (rawP == null || Math.abs(rawP - total * 60) >= DIFF_MIN) return full('打卡和核定時段差太多', '打卡 ' + segs[0].in + '–' + segs[segs.length - 1].out + '（扣休息 ' + fmtH((rawP || 0) / 60) + ' 小時）和要核定的 ' + fmtH(total) + ' 小時差 30 分鐘以上，不算涵蓋');
       if (!offDay && edgeShift(emp.plan, br)) return full('班表碰到休息時間', '半天班剛好碰到休息時間，要自己判斷扣不扣休息');
-      tag = offDay ? '排休有打卡' : '超過班表，有加班單';
+      tag = holOff ? C.holTag(emp) : offDay ? '排休有打卡' : '超過班表，有加班單';
+      if (holOff) base.holPunch = true;
       Object.assign(base, { status: 'abnormal', tag, hours: total, payload: payloadOf(periods), chk: '打卡 ' + segs[0].in + '–' + segs[segs.length - 1].out + '，涵蓋加班單' });
       base.actions = [reqAct(total), ...rejectAct];
       return base;
@@ -683,16 +701,20 @@ function classifyRaw(inp) {
     return base;
   }
   if (pv.mode === 'off') {
+    if (hol) return holCard(C.holTag(emp), (emp.hol_in === true ? '這天不是國定假日，是班表把國定假日假排在這天，但有來上班' : '班表排國定假日假但有來上班') + '：照實際打卡核定，8 小時以內不用補加班單', '照打卡核定 ');
     return Object.assign(base, { status: 'blocked', tag: '排休有打卡', note: '還沒有加班單，請同仁到 LINE 補加班單', actions: [skip('先跳過，等同仁補單'), fullAct] });
   }
   if (pv.mode !== 'plan') return full('沒有班表', '沒有排這天的班，要自己核對');
 
-  if (edgeShift(emp.plan, br)) return full('班表碰到休息時間', '半天班剛好碰到休息時間，要自己判斷扣不扣休息');
+  if (edgeShift(emp.plan, br)) return holManual(full('班表碰到休息時間', '半天班剛好碰到休息時間，要自己判斷扣不扣休息'));
   const cp = comparePlan(comparePlanOf(emp.plan), emp.segments, { past: true, brk: br, date: emp.plan && emp.plan.date });
   const fl = parseFlags(cp ? cp.flags : []);
   const nPlanSegs = emp.plan.segs.length;
-  if (!segCountOk(emp.plan, segs, br)) return full('打卡段數和班表不同', '班表 ' + nPlanSegs + ' 段，打卡 ' + segs.length + ' 段（可能中途離店）');
-  if (fl.other.length) return full('班表和打卡對不上', fl.other.join('、'));
+  if (!segCountOk(emp.plan, segs, br)) {
+    const why = '班表 ' + nPlanSegs + ' 段，打卡 ' + segs.length + ' 段（可能中途離店）';
+    return hol ? holCard('打卡段數和班表不同', C.HOL_WORK_TAG + '：' + why + '，照打卡只算有打卡的時段') : full('打卡段數和班表不同', why);
+  }
+  if (fl.other.length) return hol ? holCard('班表和打卡對不上', C.HOL_WORK_TAG + '：' + fl.other.join('、')) : full('班表和打卡對不上', fl.other.join('、'));
   const pp = punchPeriods(segs, br);
   if (!pp) return full('打卡時間要核對', '');
   const punchHours = hoursOf(pp);
@@ -706,6 +728,7 @@ function classifyRaw(inp) {
   const lg = nPlanSegs >= 2 && segs.length === nPlanSegs ? segLag(emp.plan.segs, segs) : lag(comparePlanOf(emp.plan), segs, br, emp.plan && emp.plan.date);
   const le = lateEarlyOf(emp, br), lateV = le.late, earlyV = le.early;      // 達 15 分鐘就算（compare.js 2026-11-10 起同一個標準；另外用 lag／segLag 再算一次，兩邊取大的）
   if (lateV || earlyV) {
+    if (hol) return holCard(C.HOL_WORK_TAG, '和班表比：' + le.tags.join('、') + '。國定假日當天照實際打卡核定，不記遲到早退，不滿 8 小時不用補假單');
     if (planHours > OK_MAX_H) return full('班表超過 ' + OK_MAX_H + ' 小時', '有遲到早退，要自己核對');
     if (punchHours > OK_MAX_H) return full('打卡超過 ' + OK_MAX_H + ' 小時', '打卡 ' + fmtH(punchHours) + ' 小時，沒有加班單');
     const tag = le.tags.join('、');
@@ -722,7 +745,10 @@ function classifyRaw(inp) {
     return Object.assign(base, { status: 'abnormal', tag: '班表超過 ' + OK_MAX_H + ' 小時', note: planOtText(emp, brk), hours: planHours, payload: planPayload, actions: [planAct(true), fullAct] });
   }
   if (!planPeriods.length) return full('班表時段不全', '');
-  if (raw != null && Math.abs(planHours * 60 - raw) >= DIFF_MIN) return full('打卡時數和班表差太多', '班表 ' + fmtH(planHours) + ' 小時，實際打卡 ' + fmtH(raw / 60) + ' 小時');
+  if (raw != null && Math.abs(planHours * 60 - raw) >= DIFF_MIN) {
+    const why = '班表 ' + fmtH(planHours) + ' 小時，實際打卡 ' + fmtH(raw / 60) + ' 小時';
+    return hol ? holCard('打卡時數和班表差太多', C.HOL_WORK_TAG + '：' + why) : full('打卡時數和班表差太多', why);
+  }
   return Object.assign(base, { status: 'ok', hours: planHours, payload: planPayload });
 }
 
@@ -801,7 +827,7 @@ export function checkPlanItems(people, date, env) {
   checkTargets(people).forEach((p) => {
     const emp = env.empOf(p.key); if (!emp) return;
     const reqs = env.reqsOf(p.key) || [];
-    const core = corePeriods({ segs: emp.segments, plan: emp.plan, reqs, brk: env.brkOf(emp) });
+    const core = p.holPunch ? null : corePeriods({ segs: emp.segments, plan: emp.plan, reqs, brk: env.brkOf(emp) });      // holPunch（國定假日出勤）：照按鈕的打卡時段檢查
     if (offDayNoProofOf(emp, date, reqs, core)) return;
     const it = precheckItem(p, emp, core); if (!it) return;      // 前端先擋（Q2 noCheck）、或沒有東西可送：不送檢查，照原本分類
     out.push({ p, emp, it, core });
@@ -848,10 +874,71 @@ export function leaveNeedText(probs) {
   return parts.length ? parts.join('；') + '，請按「手動修改」' : '';
 }
 
+/** 半天出差、別店也有打卡（2026-12-28 主管定案，calc.js halfTripElsewhere）：不進一鍵核定，列「要你處理」 */
+export const HALF_TRIP_NOTE = '當天有半天出差，別店也有打卡，請確認只核出差時段';
+/**
+ * 半天出差、別店也有打卡：這家自己的打卡時段（分鐘 → [{start,end}]）。只照這家實際的完整打卡（已核准忘打卡單補得齊的也算），不看班表、不往班表起點補，所以不會冒出遲到。
+ * 每段先扣掉出差、有時段的假單、別店的打卡、不打卡休息帶（班表整段蓋過或沒班表才扣，同 core-calc），再往內取整 15 分；不到 15 分的不列。
+ */
+function ownPunchPeriods(emp, segs, reqs, brk) {
+  const day = (a, b, cross) => (a == null || b == null || (a === b && !cross) ? null : [a, b > a ? b : b + 1440]);
+  const list = (Array.isArray(segs) ? segs : []).filter(Boolean).map((x) => ({ a: hm(x.in), b: hm(x.out), cross: !!x.cross }));
+  for (const r of reqs.filter((x) => x.kind === 'miss')) {      // 補的那張卡接最近、12 小時內的那段（同 core-calc 忘打卡單）；接不上就不算
+    const a = hm(r.start), b = hm(r.end), near = (f) => list.map((x) => [x, f(x)]).filter((y) => y[1] != null && y[1] > 0 && y[1] < 720).sort((x, y) => x[1] - y[1]).map((y) => y[0])[0];
+    const gap = (i, o) => (i == null || o == null ? null : (o - i + 1440) % 1440);
+    if (r.miss_type === 'both') list.push({ a, b, cross: false });
+    else if (r.miss_type === 'in') { const x = near((y) => (y.a == null ? gap(a, y.b) : null)); if (x) x.a = a; }
+    else if (r.miss_type === 'out') { const x = near((y) => (y.b == null ? gap(y.a, b) : null)); if (x) x.b = b; }
+    else if (r.miss_type === 'break' && a != null && b != null) { const x = list.find((y) => { const p = day(y.a, y.b, y.cross); return p && p[0] < b && p[1] > a; }); if (x) { list.push({ a, b: x.b, cross: x.cross }); x.b = b; x.cross = false; } }
+  }
+  const cut = reqs.filter((r) => r.kind === 'trip' || r.kind === 'leave').map((r) => day(hm(r.start), hm(r.end)))
+    .concat(...(Array.isArray(emp.elsewhere) ? emp.elsewhere : []).map((x) => (x && Array.isArray(x.segs) ? x.segs : []).filter(Boolean).map((g) => day(hm(g.in), hm(g.out), g.cross)))).filter(Boolean);
+  const bs = hm(brk && brk.start), be = hm(brk && brk.end), ps = emp.plan && emp.plan.work && Array.isArray(emp.plan.segs) ? emp.plan.segs : [];
+  if (bs != null && be != null && be > bs) {
+    const p0 = ps.length ? hm(ps[0].start) : null, p1 = ps.length ? day(hm(ps[ps.length - 1].start), hm(ps[ps.length - 1].end)) : null;
+    if (p0 == null || !p1 || (p0 <= bs && p1[1] >= be)) cut.push([bs, be]);
+  }
+  let out = list.map((x) => day(x.a, x.b, x.cross)).filter(Boolean).sort((x, y) => x[0] - y[0]);
+  let end = -Infinity;      // 自己的兩段重疊（重複打卡）只算一次
+  out = out.map(([a, b]) => { const r = [Math.max(a, end), b]; end = Math.max(end, b); return r; }).filter(([a, b]) => b > a);
+  for (const [c, d] of cut) for (const sh of [-1440, 0, 1440]) out = out.flatMap(([a, b]) => (d + sh <= a || c + sh >= b ? [[a, b]] : [[a, c + sh], [d + sh, b]]));
+  const txt = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  return out.map(([a, b]) => [Math.ceil(a / 15) * 15, Math.floor(b / 15) * 15]).filter(([a, b]) => b - a >= 15).map(([a, b]) => ({ start: txt(a), end: txt(b) }));
+}
+/** 自己的打卡時段 ∩ 主線（corePeriods）算進核定的時段；不到 15 分的不列。core 沒有結果（null）＝不裁 */
+function withinCore(periods, core) {
+  if (!core) return periods;
+  const day = (x) => { const a = hm(x.start), b = hm(x.end); return [a, b > a ? b : b + 1440]; };
+  const txt = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  const cs = (core.periods || []).map(day).flatMap(([a, b]) => [-1440, 0, 1440].map((sh) => [a + sh, b + sh]));
+  return periods.map(day).flatMap(([a, b]) => cs.map(([c, d]) => [Math.max(a, c), Math.min(b, d)]).filter(([x, y]) => y - x >= 15).sort((x, y) => x[0] - y[0]))
+    .map(([a, b]) => ({ start: txt(a), end: txt(b) }));
+}
+/**
+ * 核定卡片（手動修改）的時段預填＝系統建議（approve.js __propose）。平常就是 corePeriods，一字不差。
+ * 半天出差、別店也有打卡：出差時數由出差單帶進假別列，上班時段只放這家自己實際打卡的（ownPunchPeriods），不拿班表補其餘時段、不算遲到。
+ * 超過班表／滿 8 小時的部分照主線同一套規則：over、overMin 直接用 corePeriods 同一組輸入的結果（「要補加班單」紅框照出），
+ * 時段也只留主線會算進核定的（沒有加班單的超額不預填；已核准加班單蓋到的照算）。假單沒填時段的提醒（leaveOver）扣掉沒預填的那些時數。
+ * 回傳多 halfTrip:true 給畫面換字。o＝{ emp, segs（已套重複打卡的選擇）, reqs, brk, date }
+ */
+export function proposeOf(o) {
+  const { emp, segs, reqs, brk, date } = o;
+  const core = corePeriods({ segs, plan: emp.plan, reqs: reqs || [], brk, date });
+  if (!C.halfTripElsewhere(emp, reqs)) return core;
+  const periods = withinCore(ownPunchPeriods(emp, segs, reqs.filter(C.reqApproved), brk), core), hours = hoursOf(periods);
+  const leaveOver = core ? Math.max(0, Math.round((core.leaveOver || 0) - (core.hours - hours) * 60)) : 0;
+  return { periods, hours, notes: [], late: 0, early: 0, over: core ? core.over : [], overMin: core ? core.overMin : 0, leaveOver, halfTrip: true };
+}
+
 export const OVER8_TAG = '上班＋請假超過 8 小時';
 /** 全域防呆：任何按鈕要送的時段不合理、或時數不在 0～12 小時 → 只剩「到完整頁核對」，不出現一鍵或照打卡／照班表 */
 export function classify(inp) {
   const res = classifyRaw(inp);
+  // 半天出差、別店也有打卡（2026-12-28）：不管前面標成哪一種（部分時段出差、多張申請、重複打卡、已有假別、排休…），一律不送檢查＝不會被升進一鍵核定；原本的原因留著、後面接這一句
+  if ((res.status === 'ok' || res.status === 'abnormal') && !inp.emp.approved && C.halfTripElsewhere(inp.emp, inp.reqs)) {
+    Object.assign(res, { noCheck: true, halfTrip: true, note: res.note === HALF_TRIP_NOTE ? res.note : [res.note, HALF_TRIP_NOTE].filter(Boolean).join('；') });
+    delete res.leaveCheck;
+  }
   const sends = [res.payload].concat((res.actions || []).map((a) => a.payload)).filter(Boolean);
   const hs = [res.hours].concat((res.actions || []).map((a) => a.hours)).filter((h) => h != null);
   const bad = sends.some((x) => !periodsOk(x.periods)) || hs.some((h) => !isFinite(h) || h < 0 || h > MAX_SEND_H);

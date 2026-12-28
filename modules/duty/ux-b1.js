@@ -102,7 +102,9 @@ export function preNotes(f) {
   if (!periods.length) {
     if (!leaves.length) return { red, info };
     if (leaves.some((x) => x && x.type === '出差')) {
-      if (f.tripH) info.push('整天出差：' + f.name + '\n' + f.lvText + '\n核定時數 ' + f.tripH + ' 小時（只有出差時數算進核定）');
+      // 半天出差（這天的出差單有起訖、不滿 8 小時，2026-12-28）：不寫「整天出差」；只有出差一種時不重複寫「出差 N 小時」
+      if (f.tripH && f.halfTrip) info.push('出差 ' + f.tripH + ' 小時：' + f.name + '\n' + (leaves.length > 1 ? f.lvText + '\n' : '') + '核定時數 ' + f.tripH + ' 小時（只有出差時數算進核定）');
+      else if (f.tripH) info.push('整天出差：' + f.name + '\n' + f.lvText + '\n核定時數 ' + f.tripH + ' 小時（只有出差時數算進核定）');
     } else info.push('整天請假：' + f.name + '\n' + f.lvText + '\n核定時數 0 小時（整天沒上班）');
     return { red, info };
   }
