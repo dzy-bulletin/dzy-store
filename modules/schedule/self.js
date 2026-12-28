@@ -11,6 +11,7 @@ import { createPeriodCache, cacheGet, cachePut, cacheClear, prefetch } from './p
 import { onPick, saveNotice, markFails } from './autosave.js';
 import { startTiming } from './timing.js';
 import { saveBlockOn } from './rules.js';
+import { rosterNotesHtml } from './cleared.js';
 
 const DIR_NOTE = '總監的班表由系統從管理系統的總監名單自動帶入：週六休息日、週日例假、國定假日、其他平日出差（只顯示，不算工時）。';
 export const H = { key: null, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, shErr: '', msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '' };
@@ -57,7 +58,7 @@ function head(D, title, extra) {
   const start = periodStart(H.period), end = periodEnd(H.period);
   return `<div class="card sc-head"><div class="sc-period"><button type="button" class="btn ghost sm" id="hqPrev" aria-label="上一期" ${n <= lo ? 'disabled' : ''}>‹</button>
     <div><b id="hqMonth">${esc(H.period)}</b><span class="sc-range" id="hqRange">${md(start)}（日）– ${md(end)}（六）・${esc(title)}</span></div>
-    <button type="button" class="btn ghost sm" id="hqNext" aria-label="下一期" ${n >= hi ? 'disabled' : ''}>›</button></div>${extra || ''}
+    <button type="button" class="btn ghost sm" id="hqNext" aria-label="下一期" ${n >= hi ? 'disabled' : ''}>›</button></div>${extra || ''}${rosterNotesHtml(D.rosterNotes, esc)}
     <div id="hqMsg" class="${H.err ? 'err' : 'okmsg'}" role="status">${esc(H.err || H.msg || '')}</div></div>`;
 }
 function bindMonth(ctx, el) {

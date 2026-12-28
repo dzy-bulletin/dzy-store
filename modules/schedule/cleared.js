@@ -13,6 +13,13 @@ export function restoredBody(r) {
     r.past ? `${r.past} 格的日子已經過了，沒有放回` : '', r.locked ? `${r.locked} 格在已鎖定的期別，解除鎖定時會放回` : ''].filter(Boolean).join('；');
   return (what ? `已放回先前清掉的 ${what}` : '先前清掉的班沒有放回') + (notes ? `（${notes}）` : '');
 }
+/** 同一個員工編號換了人（姓名跟清班時不同），先前清掉的沒放回（saveStaff 回的 name_skipped 筆數；2026-12-28）→ 半句話；0＝空字串 */
+export const nameSkippedText = (n) => (n ? `這個員工編號換了人（姓名跟清班時不同），先前清掉的 ${n} 筆沒有放回` : '');
+/** unlock 回的 name_skipped（一人一筆）→ 一人一句 */
+export const unlockNameSkippedText = (list) => (list || []).map((x) => `${x.name}：${nameSkippedText(x.count)}。`).join('');
+/** load／selfLoad／fixedLoad 回的 rosterNotes（打卡名冊在背景放回班、換了人）→ 班表上方一行提示（已跳脫的 HTML）；沒有＝空字串 */
+export const rosterNotesHtml = (list, esc) => (list && list.length ? `<div class="note mt sc-roster-note" role="status">打卡名冊更新：${esc(list.join('；'))}。</div>` : '');
+
 /** unlock 回的 restored（一人一筆）→ 一人一句；沒有＝空字串 */
 export const restoredText = (list) => (list || []).map((x) => `${x.name} 已恢復在職，${restoredBody(x)}。`).join('');
 

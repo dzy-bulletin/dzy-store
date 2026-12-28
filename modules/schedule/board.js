@@ -12,7 +12,7 @@ import { EMBED, ONLY } from '../../js/config.js';
 import { movedNote, ptNote, withPtNote } from './holsub.js';
 import { importButtons, bindImport } from './importui.js';
 import { onPick, saveNotice, markFails } from './autosave.js';
-import { clearedText, restoredText } from './cleared.js';
+import { clearedText, restoredText, unlockNameSkippedText, rosterNotesHtml } from './cleared.js';
 import { startTiming } from './timing.js';
 
 const PEND_TITLE = '存檔中，提醒清單稍後更新';      // 樂觀更新：格子先畫好、還沒存回來（排班批次 2・B1）
@@ -233,6 +233,7 @@ export function renderBoard(ctx) {
     ${checkHtml}
     ${awayNote}
     ${D.meta.needs_recheck ? '<div class="note warn mt" role="alert">這一期已鎖定，但之後的變動（上一期改班、同仁到職或離職日、別家門市排了同一個人）讓它出現不合規定的地方，請看提醒清單的紅字。請解除鎖定、修正後再鎖定。</div>' : ''}
+    ${rosterNotesHtml(D.rosterNotes, esc)}
     <div id="scMsg" class="${S.err ? 'err' : 'okmsg'}" role="status">${esc(S.err || S.msg || '')}${S.err && (S.goTabs || []).length ? goLinks(S.goTabs) : ''}</div>
   </div>`;
 
@@ -644,7 +645,7 @@ export function renderBoard(ctx) {
     try {
       if (locked) {
         const r = await mutate('unlock');
-        const done = pub && pub.kind === 'publish' ? '已解除鎖定，LINE 上的這一期班表會撤下' : '已解除鎖定', cleared = clearedText(r && r.cleared) + restoredText(r && r.restored);      // 解鎖時補清了離職同仁的班、放回了恢復在職同仁的班：講清楚
+        const done = pub && pub.kind === 'publish' ? '已解除鎖定，LINE 上的這一期班表會撤下' : '已解除鎖定', cleared = clearedText(r && r.cleared) + restoredText(r && r.restored) + unlockNameSkippedText(r && r.name_skipped);      // 解鎖時補清了離職同仁的班、放回了恢復在職同仁的班、換了人沒放回：講清楚
         say(cleared ? `${done}。${cleared}` : done);
       }
       else {

@@ -11,6 +11,7 @@ import { createPeriodCache, cacheGet, cachePut, cacheClear, prefetch } from './p
 import { onPick, saveNotice, markFails } from './autosave.js';
 import { startTiming } from './timing.js';
 import { saveBlockOn } from './rules.js';
+import { rosterNotesHtml } from './cleared.js';
 
 export const F = { key: null, period: null, data: null, loading: null, sel: null, msg: '', err: '' };
 // 設定頁（班別、站別）改了東西後，央廚班表／固定班別的快取要作廢，下次進去重讀（不然新站別、新班別要換期才看得到）
@@ -61,7 +62,7 @@ function head(D, title, extra, nav) {
     <div class="sc-period"><button type="button" class="btn ghost sm" id="fxPrev" aria-label="上一期" ${n <= lo ? 'disabled' : ''}>‹</button>
     <div><b id="fxPeriod">${esc(F.period)}</b><span class="sc-range" id="fxRange">${md(start)}（日）– ${md(end)}（六）・${esc(title)}</span></div>
     <button type="button" class="btn ghost sm" id="fxNext" aria-label="下一期" ${n >= hi ? 'disabled' : ''}>›</button></div>`;
-  return `<div class="card sc-head">${bar}${extra || ''}
+  return `<div class="card sc-head">${bar}${extra || ''}${rosterNotesHtml(D.rosterNotes, esc)}
     <div id="fxMsg" class="${F.err ? 'err' : 'okmsg'}" role="status">${esc(F.err || F.msg || '')}</div></div>`;
 }
 function bindPeriod(ctx, el) {

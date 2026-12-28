@@ -124,6 +124,23 @@ function restoreCleared(st, row, only) {
   for (const p of touched) if (!isHq(p)) prow(st, p).version++;
   return Object.values(r).some((n) => n > 0) ? r : null;
 }
+/** 班別用過就不准改時間（擋法、順序、訊息同 server/schedule.js saveShift、usedBeforeToday、noLockUnitsBeforeToday）。回擋下來的訊息，可以改回 null。
+ *  changed＝上班、下班、休息有變；segsChanged＝只換分段。總部、央廚（st.mode）沒有鎖定，看今天以前的格子（含總監代改格 dirCells） */
+function shiftTimeErr(db, st, code, id, changed, segsChanged) {
+  if (!changed && !segsChanged) return null;
+  const today = todayTaipei(), key = code + '.' + id;
+  const uses = (src, sid, hit) => Object.values(src || {}).some((m) => Object.entries(m || {}).some(([d, c]) => c && (c.shift_id === sid || c.shift2_id === sid) && hit(d)));
+  const pastUse = (x, sid) => [x.days, x.dirCells].some((src) => uses(src, sid, (d) => d < today));
+  const others = Object.entries(db.sched || {}).filter(([oc, x]) => oc !== code && x && db.accounts[oc]).sort((a, z) => (a[0] < z[0] ? -1 : 1));
+  if (st.mode && (pastUse(st, id) || others.some(([, x]) => pastUse(x, key)))) return '這個班別已經用在今天以前的班表，不能改時間（會讓過去的班表時間跟著變）。要換時間請新增一個班別。';
+  if (changed) {
+    const lockedUse = (x, sid) => Object.keys(x.periods || {}).some((p) => { if (!x.periods[p].locked) return false; const ds = periodDates(p); return uses(x.days, sid, (d) => d >= ds[0] && d <= ds[27]); });
+    if (lockedUse(st, id)) return '這個班別已經用在已鎖定的班表，不能改時間（會讓已發布的班表跟實際對不上）。要換時間請新增一個班別。';
+    if (others.some(([, x]) => lockedUse(x, key))) return '這個班別已經被別家門市排了支援，而且那家店的班表已鎖定，不能改時間（會讓已發布的班表跟實際對不上）。要換時間請新增一個班別。';
+  }
+  const by = others.filter(([, x]) => x.mode && pastUse(x, key)).map(([oc]) => shortOf(db.accounts[oc]));
+  return by.length ? `這個班別已經被${by.join('、')}排在今天以前的班表，不能改時間（會讓過去的班表時間跟著變）。要換時間請新增一個班別。` : null;
+}
 function demandFor(st, dates) {
   const out = {};
   for (const d of dates) { const w = weekday(d), k = w === 0 ? 'sun' : w === 6 ? 'sat' : 'wd'; out[d] = Object.assign({}, st.dayDemand[d] || st.tpl[k] || {}); }
@@ -418,6 +435,12 @@ async function scheduleRun(action, me, b, db, s, hooks) {
       if (x.id && x.active === false && st.shifts[x.id] && st.shifts[x.id].active) {      // 還有人的固定班別是這個班：不能停用（同 server/schedule.js saveShift，2026-11-10）
         const fx = st.staff.filter((m) => m.fixed_shift === x.id && (!m.leave_date || m.leave_date >= todayTaipei()));
         if (fx.length) return fail('BAD_INPUT', `還有 ${fx.length} 位同仁的固定班別是這個班（${fx.slice(0, 3).map((m) => m.name).join('、')}${fx.length > 3 ? ' 等' : ''}），停用後他們平日會沒有班。請先到「固定班別」把他們改成別的班，再停用`);
+      }
+      const old = x.id ? st.shifts[x.id] : null;
+      if (old) {
+        const changed = old.start !== sh.start || old.end !== sh.end || (old.break_min || 0) !== sh.break_min;
+        const no = shiftTimeErr(db, st, me.code, x.id, changed, !changed && JSON.stringify(old.segs || null) !== JSON.stringify(sh.segs || null));
+        if (no) return fail('BAD_INPUT', no);
       }
       let id = x.id; if (!id) { let i = Object.keys(st.shifts).length + 1; while (st.shifts['S' + i]) i++; id = 'S' + i; }
       st.shifts[id] = Object.assign({ id, name: String(x.name).trim(), color: x.color || '', sort: Number(x.sort) || 0, active: x.active === false ? 0 : 1 }, sh);

@@ -12,7 +12,7 @@ import { termAt } from './rules.js';
 import { leaveOf } from './calc.js';
 import { shiftCode } from './hours.js';
 import { termFromWarn, termLateInfo, termMd } from './termguard.js';
-import { keptText, restoredBody } from './cleared.js';
+import { keptText, restoredBody, nameSkippedText } from './cleared.js';
 
 export function renderStaff(ctx) {
   const el = ctx.el, D = S.data;
@@ -262,7 +262,8 @@ export function renderStaff(ctx) {
         const filledTxt = savedR && savedR.station_filled ? `，${savedR.station_filled} 個還沒選站的上班日已帶入預設站別` : '';   // 換預設站別時伺服器一起帶入（2026-10-31）
         const clearedTxt = savedR && savedR.cleared ? `，不在職日子還沒發布的班已清掉 ${savedR.cleared} 格` : '';   // 改了報到日／離職日，伺服器一起清（2026-11-27）
         const keptTxt = savedR && savedR.kept_today ? `，${keptText(savedR.kept_today)}` : '';   // 今天已打卡：今天那格沒清，C6 還會提醒
-        const backTxt = savedR && savedR.restored ? `，${restoredBody(savedR.restored)}` : '';   // 又變成在職的日子：先前清掉的班放回去（2026-12-27）
+        const backTxt = (savedR && savedR.restored ? `，${restoredBody(savedR.restored)}` : '')   // 又變成在職的日子：先前清掉的班放回去（2026-12-27）
+          + (savedR && savedR.name_skipped ? `，${nameSkippedText(savedR.name_skipped)}` : '');   // 換了人所以沒放回：不要只顯示「已儲存」（2026-12-28）
         S.staffSaved = { emp, bad: !kind, text: kind ? '✓ 已儲存' + filledTxt + clearedTxt + keptTxt + backTxt : `報到日、生日等資料已存${backTxt}。身分還沒設定：請在「身分」選正職或計時再按一次儲存，才排得進班表（開始日期可空白＝一直都是）。` };
         await load(); ctx.rerender();
       } catch (e) { say(f('.f-msg'), e.message, true); }
