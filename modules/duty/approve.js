@@ -28,6 +28,7 @@ import { mirrorLine, mirrorFlags } from './mirror-line.js';      // 「資料更
 import { isRecent, RECENT_TEXT } from './check-nowait.js';
 import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：別家這天的單、要重核；伺服器沒附就一個字都不多      // 核定前檢查不等副本（2026-12-04）：剛有異動的人卡片多一行提示
 import * as RT from './reopen-text.js';      // 補單核准後打回待核定（2026-11-26，另起一行）
+import { roText, panelSub, panelHead } from './ro-text.js';      // 按不到「重新核定」的人看到的指示句（2026-12-28）
 
 // 2026-11-15 考勤核定合成一頁時間軸（docs/duty-timeline/）：所有人都用新頁（quick.js）；舊的完整頁只留系統管理員從新頁最下面切回，
 // 到 FULL_UNTIL 為止當緊急備用（Eason 定 14 天），之後連程式一起刪。卡片的編輯（buildCard）搬進新頁的「細調」，所以這支檔留著。
@@ -333,9 +334,23 @@ export function pendingPanel(pendEl, onPick) {
   }
   return { load: loadPending, draw: drawPending };
 }
+// 彙總框的標題與說明行（2026-12-28）：框裡和當天名單都沒有一列是他能核的，才改成請誰做、請誰送；當天名單晚到＝quick.js 重畫時叫 paint 再判一次
+function headPainter(dayCan) {
+  let spots = [], items = [];
+  const paint = () => {
+    const can = items.some((it) => canWriteRow('hours', it.emp_id, it.store)) || !!(dayCan && dayCan());
+    spots.forEach(([el, text, ro]) => { el.textContent = ro(text, can); });
+  };
+  return { paint, make: (title, sub, list) => {
+    spots = [[h('div', 'du-pa-title'), title, panelHead], [h('div', 'du-pa-sub'), sub, panelSub]]; items = list; paint();
+    return spots.map((x) => x[0]);
+  } };
+}
+
 // ---------- 人資退回待重核（2026-11-13，管理系統 docs/att-void-hr/return-spec.md）：沒有就整塊不畫 ----------
-export function returnsPanel(retEl, onPick, onCancel, live) {
+export function returnsPanel(retEl, onPick, onCancel, live, dayCan) {
   let redoEl = null;
+  const retHead = headPainter(dayCan), redoHead = headPainter(dayCan);
   function loadReturns() {
     (S.all ? callAll('hr_return_list') : call('hr_return_list')).then(r => { if (live()) drawReturns(Array.isArray(r.items) ? r.items : []); }, () => { if (live()) { retEl.innerHTML = ''; redoEl = null; } }).then(loadRedo);
   }
@@ -353,8 +368,7 @@ export function returnsPanel(retEl, onPick, onCancel, live) {
     const items = all.filter(it => !(S.reopenKeys && S.reopenKeys.has(String(it.date) + '|' + String(it.emp_id))));      // 補單打回（2026-12-16 v2）：同一人同一天已在「補單後打回」那一框 → 這一框不再列（打回框優先）；沒有打回清單＝全留，跟主線一樣
     if (!items.length) return;
     const card = h('div', 'du-pa du-redo-list');
-    card.append(h('div', 'du-pa-title', '核定後有新單（要重核）' + items.length + ' 筆'));
-    card.append(h('div', 'du-pa-sub', '點名字跳到那天，核對後重新送出核定就結案；薪資已鎖定的月份不能重核，請人資在下個月補差'));
+    card.append(...redoHead.make('核定後有新單（要重核）' + items.length + ' 筆', '點名字跳到那天，核對後重新送出核定就結案；薪資已鎖定的月份不能重核，請人資在下個月補差', items));
     items.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).forEach(it => {
       const row = h('div', 'du-pa-group');
       row.append(h('div', 'du-pa-date', C.weekdayLabel(it.date)));
@@ -371,8 +385,7 @@ export function returnsPanel(retEl, onPick, onCancel, live) {
     retEl.innerHTML = ''; redoEl = null;
     if (!items.length) return;
     const card = h('div', 'du-pa du-hrret-list');
-    card.append(h('div', 'du-pa-title', '人資退回 ' + items.length + ' 筆，請重新核定'));
-    card.append(h('div', 'du-pa-sub', '點名字跳到那天，核對後重新送出核定就結案；原本的核定在重新核定前照舊算'));
+    card.append(...retHead.make('人資退回 ' + items.length + ' 筆，請重新核定', '點名字跳到那天，核對後重新送出核定就結案；原本的核定在重新核定前照舊算', items));
     items.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).forEach(it => {
       const row = h('div', 'du-pa-group');
       row.append(h('div', 'du-pa-date', C.weekdayLabel(it.date)));
@@ -389,12 +402,13 @@ export function returnsPanel(retEl, onPick, onCancel, live) {
     });
     retEl.append(card);
   }
-  return { load: loadReturns };
+  return { load: loadReturns, paint: () => { retHead.paint(); redoHead.paint(); } };
 }
 
 // ---------- 補單核准後打回待核定（2026-11-26 主管照推薦，第 3 題 A；伺服器 duty_reopen_list）：沒有就整塊不畫（開關沒開的店永遠沒有）----------
 // 照人資退回那一框的樣子：標題「補單後打回 N 筆，請重新核定」、說明一行、每列日期＋名字（點了跳到那天那位）＋「出差單核准後打回」；重新送出核定就結案（伺服器做）
-export function reopensPanel(reoEl, onPick, live) {
+export function reopensPanel(reoEl, onPick, live, dayCan) {
+  const head = headPainter(dayCan);
   S.reopenKeys = null;      // 這一頁還沒讀到打回清單：「要重核」那一框先照主線全列，讀到後去掉重複的那天（見 returnsPanel.drawRedo）
   function keys(items) {      // 「要重核」是這家店單店的清單（全部門市不列），所以只用 日期＋員編 對
     const k = S.all ? null : new Set(items.map(it => String(it.date) + '|' + String(it.emp_id)));
@@ -412,7 +426,7 @@ export function reopensPanel(reoEl, onPick, live) {
     keys(items);
     if (!items.length) return;
     const card = h('div', 'du-pa du-reopen-list');
-    card.append(h('div', 'du-pa-title', RT.panelTitle(items.length)), h('div', 'du-pa-sub', RT.PANEL_SUB));
+    card.append(...head.make(RT.panelTitle(items.length), RT.PANEL_SUB, items));
     items.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).forEach(it => {
       const row = h('div', 'du-pa-group');
       row.append(h('div', 'du-pa-date', C.weekdayLabel(it.date)));
@@ -424,7 +438,7 @@ export function reopensPanel(reoEl, onPick, live) {
     });
     reoEl.append(card);
   }
-  return { load, has: () => !!reoEl.firstChild };      // has：現在畫著這一框（開關沒開的店永遠 false，不多發請求）
+  return { load, paint: head.paint, has: () => !!reoEl.firstChild };      // has：現在畫著這一框（開關沒開的店永遠 false，不多發請求）
 }
 
 // ---------- 送出前先檢查（2026-11-14 Eason「五個全做」第 1 項，docs/duty-easy/）----------
@@ -606,6 +620,7 @@ function buildCard(emp, date, bopt) {
   // 手動修改只留一條路（2026-11-24 Eason 方案一，docs 見 PR）：只有一頁核定的手動區（fineCard）、而且有權限核定的卡才用。
   // single＝手動區一開就全部攤開、上方不再有「核定 N 小時」「收起」「手動改時段」，整張卡只有最下面一顆紅色「送出核定 N 小時」；其餘（完整頁、只看）逐字照舊
   const single = !!(bopt && bopt.single) && !readOnly;
+  const how = leftView ? 'left' : readOnly ? 'view' : '';      // 指示句換不換（ro-text.js）；核得了＝'' 逐字照原句
   let ft8Ck = null;      // 「正職上班日」那一行用的檢查結果（見 ft8Draw，2026-11-25）
   let syncLabel = () => {};      // single：送出鈕文字（送出鈕建好之後換成真的；時段變動時 refresh 會叫它）
   const card = h('div', 'du-card'); card.dataset.empId = rowKey(emp); if (emp.store) card.dataset.store = emp.store;
@@ -699,15 +714,15 @@ function buildCard(emp, date, bopt) {
   // ---- 跨店出差重疊三項補強（2026-12-10，design §4）：要重核紅框、別家這天的出差／請假單；伺服器沒附 redo／xdocs＝一個字都不多 ----
   if (XT.redoText(emp)) {
     if (!emp.redo.locked) nameEl.append(h('span', 'du-redo-tag', XT.REDO_TAG));
-    body.append(h('div', 'du-redo', XT.redoText(emp)));
+    body.append(h('div', 'du-redo', roText(XT.redoText(emp), how)));
   }
   XT.docLines(emp, (emp.approved && emp.approved.periods) || [], date).forEach(x => body.append(h('div', 'du-xdoc' + (x.red ? ' red' : ''), x.text)));
   // ---- 補單核准後打回待核定（2026-11-26 第 3 題 A）：原本核了什麼、因為哪張單回來（伺服器 mgr_day 帶 reopen；開關沒開的店不會有）----
-  if (emp.reopen && !single) body.append(h('div', 'du-hrret du-reopen-note', RT.cardText(emp.reopen), { role: 'note' }));      // 一頁核定的細調卡（single）：外面那張卡已經寫了
+  if (emp.reopen && !single) body.append(h('div', 'du-hrret du-reopen-note', roText(RT.cardText(emp.reopen), how), { role: 'note' }));      // 一頁核定的細調卡（single）：外面那張卡已經寫了
   // ---- 人資退回待重核（2026-11-13）：店長看到理由；人資（return_ok）可以退回已核定的這天 ----
   if (leftView) { /* 只能看：人資退回的說明與退回鈕都不出現 */ } else if (emp.hr_return) {
     nameEl.append(h('span', 'du-hrret-tag', '人資退回'));
-    body.append(h('div', 'du-hrret', '人資退回，要重新核定：' + emp.hr_return.reason + '（' + emp.hr_return.by_name + '）。請核對後重新送出核定，送出就結案。'));
+    body.append(h('div', 'du-hrret', '人資退回，要重新核定：' + emp.hr_return.reason + '（' + emp.hr_return.by_name + '）。' + roText('請核對後重新送出核定，送出就結案。', how)));
   } else if (emp.return_ok) {
     const rb = h('div', 'du-hrret-box');
     const btn = h('button', 'btn sm ghost du-hrretbtn', '退回給店長重新核定', { type: 'button' });
@@ -776,7 +791,7 @@ function buildCard(emp, date, bopt) {
   body.append(badge);
   // 曠職（2026-11-26）：已認定的那天寫句 14（伺服器沒附 kz＝不出現）。「認定曠職」鈕只在一頁核定的卡片上：完整頁只給系統管理員（不是個人帳號，伺服器不附 kz），
   //   手動修改（single）這張卡跟一頁核定卡片同一位，不重複放
-  if (emp.kz && emp.kz.m === 1 && KT.markedText(emp.kz)) body.append(h('div', 'du-kznote', KT.markedText(emp.kz)));
+  if (emp.kz && emp.kz.m === 1 && KT.markedText(emp.kz)) body.append(h('div', 'du-kznote', roText(KT.markedText(emp.kz), how)));
 
   // ---- 時段預設值（manager.html:1031–1062）：已核定→帶既有；已核定但沒時段（整天請假／出差）→空白（不可再帶預設，重送會多算）；
   //      班表上班→帶班表（分段班照段）；班表休假→空白；沒排班→個人預設班別；碰到休息帶就預先拆成兩段，不做隱形扣除。刻意不從當天打卡時間推算。（C.planPrefill）

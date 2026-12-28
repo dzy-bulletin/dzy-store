@@ -21,6 +21,7 @@ import { capLockMark } from './cap-note.js';
 import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：別家這天的單、要重核；伺服器沒附就一個字都不多      // 系統鎖卡標示（2026-11-23）
 import { otBoxEl } from './ot-text.js';
 import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz
+import { roText } from './ro-text.js';      // 按不到「重新核定」的人看到的指示句（2026-12-28）
 import { reasonDefault, relaxNote, fillReasonDefault } from './ux4.js';      // 考勤第 4 批（2026-12-02）：A03 原因預設、A01 先放行的那句
 import { confirmBox } from '../../js/ui.js';      // 審單出勤試算（2026-11-25，伺服器開關開著才有 ot_check）
 
@@ -901,6 +902,7 @@ export function renderQuick(ctx) {
   // 沒權限核定的人（只看）不走這條，照舊「查看明細」。呈現集中在這三個函式，之後跟別的分支合併只要看這裡
   const manualOk = (p) => { const e = empOf(p.key); return !!e && !Q.leftView(e) && (canWriteRow('hours', e.emp_id, e.store) || Q.approveOnly(e)); };      // 離職隔天起、只能看的列（left_view）不走手動修改那條路（2026-12-16 新版面補的）
   const isManual = (p) => fineShown(p.key) && manualOk(p);
+  const roHow = (p) => (Q.leftView(empOf(p.key)) ? 'left' : manualOk(p) ? '' : 'view');      // 指示句換不換（ro-text.js）；核得了＝'' 逐字照原句
   const MANUAL_TAG = '手動修改中';
   function manualBody(c, p) {
     const u = U(p.key);
@@ -1289,7 +1291,7 @@ export function renderQuick(ctx) {
   }
   const recentShown = (p) => !!U(p.key).recent && (p.status === 'ok' || p.status === 'abnormal');      // 已核定、只能看的人不標
   // 補單核准後打回：這個人那天被打回、還沒重核＝一定要有卡片、卡片上寫原核定說明（2026-12-17：精簡列 miniCard／ckCard 與收合的群組原本沒有，主管看不到那一行）
-  const reopenNoteEl = (p) => { const ro = emp0(p).reopen; return ro ? h('div', 'dq-info du-reopen-note', RT.cardText(ro), { role: 'note' }) : null; };
+  const reopenNoteEl = (p) => { const ro = emp0(p).reopen; return ro ? h('div', 'dq-info du-reopen-note', roText(RT.cardText(ro), roHow(p)), { role: 'note' }) : null; };
   const reopenedOf = (list) => list.filter((p) => !!emp0(p).reopen);
   function cardEl(p) {
     const u = U(p.key);
@@ -1310,7 +1312,8 @@ export function renderQuick(ctx) {
     const chkBad = p.tag === '申請和打卡對不上' ? ' bad' : '';      // 比對結果的顏色（2026-12-15）：相符綠字、不符紅字；只看已經算好的標籤，判斷相符與否的邏輯（quick-calc）一字不動
     // 要同仁補單的那句是建議，不是同仁送的申請（2026-11-16 Eason：「申請那句話改成建議」）
     const adv = !!p.mgrNote || !!p.ft8Raw || /^(要補齊|請同仁|還沒有|要有|要補)/.test(p.note || '');      // 核定登記假別（mgrNote）也是建議，但是主管要做的事（2026-11-18）；打卡系統「正職上班日要滿 8 小時」原句（ft8Raw，2026-11-25）也放在建議框
-    const noteTxt = adv ? String(p.note).replace(/^要補齊：\s*(要補)?/, '請同仁補').replace(/^要補/, '請同仁補') : p.note;
+    const noteTxt = adv ? String(p.note).replace(/^要補齊：\s*(要補)?/, '請同仁補').replace(/^要補/, '請同仁補')
+      : roText(p.note, roHow(p));      // 按不到「重新核定」的人：指示句改寫或拿掉（只換畫面，p.note 不動）
     const waitLb = p.ft8Wait != null && p.tag === C.FT8_WAIT_TAG;      // 未滿 8 小時（待確認）那句是提醒，不是同仁送的申請（2026-11-25）
     const xw = !!(p.redo || p.xclash || p.halfTrip);      // 要重核、跟別家單據重疊（2026-12-10）：那句是提醒，不是同仁送的申請
     const plain = !adv && !waitLb && !xw && !/^(打卡跟核定差|班表 [\d.]+ 小時，超過)/.test(p.note || '');      // 「申請」那種：只看重點時「申請」「比對」兩行用原字併成一句（建議、提醒保留標籤與兩行，那是主管要做的事）
@@ -1522,7 +1525,7 @@ export function renderQuick(ctx) {
     if (recentShown(p)) c.append(h('div', 'dq-recent', RECENT_TEXT, { role: 'note' }));
     if (p.status === 'ok' && p.ft8Pass) c.append(h('div', 'dq-ft8pass', p.ft8Pass));
     if (p.redoNote) c.append(h('div', 'dq-redo', p.redoNote, { role: 'note' }));      // 要重核但薪資已鎖定（2026-12-10）：照已核定，寫鎖月那句
-    if (p.kzMarked && p.note) c.append(h('div', 'dq-kznote', p.note));      // 已認定曠職（句 14）      // 這家自己不滿 8、打卡系統檢查通過（2026-11-25 第 4 題）；其他人這張卡照舊、不多這一行
+    if (p.kzMarked && p.note) c.append(h('div', 'dq-kznote', roText(p.note, roHow(p))));      // 已認定曠職（句 14）      // 這家自己不滿 8、打卡系統檢查通過（2026-11-25 第 4 題）；其他人這張卡照舊、不多這一行
     const lv = Q.leftView(empOf(p.key));      // 離職隔天起：不給「手動修改（重新核定）」，用既有的「查看明細」
     const fc = h('div', 'dq-fcol');
     // 已核定／未出勤、但不在你的核定工時名單（例：支援門市那筆店長核完，原單位主管只能看）：卡片本來就唯讀，按鈕寫「查看明細」
@@ -1726,6 +1729,7 @@ export function renderQuick(ctx) {
     if (!ctx.barEl) root.append(head);
     root.append(rejectBar((date) => gotoDate(date)));      // 背景送出被打卡系統退回的（考勤副本，2026-11-14）
     root.append(reoEl, retEl);      // 補單後打回（2026-11-26）、人資退回（舊畫面搬來，2026-11-15）；本月待核定提醒已放進頁首
+    retPanel.paint(); reoPanel.paint();      // 說明行照目前名單能不能核再判一次（2026-12-28）
     if (st.loading && !stale) { root.append(h('div', 'card du-center', st.slowLoad ? (st.roSeen ? '還在讀取：這天的資料比較舊，要直接向打卡系統讀，最多約 15 秒…' : '還在讀取：這天的資料 Mac mini 沒有存，要直接向打卡系統讀，最多約 15 秒…') : '載入中…', { id: 'dqLoading' })); return; }
     if (st.error && !stale) { const c = h('div', 'card'); root.append(c); failBar(c, '考勤資料', st.error, load); return; }
     if (stale) {
@@ -1935,8 +1939,9 @@ export function renderQuick(ctx) {
   // 本月待核定提醒在新頁預設只留一行（2026-11-15）：點標題展開名單，詳細模式一律展開
   pendEl.classList.add('fold');
   pendEl.addEventListener('click', (e) => { if (e.target.closest('.du-pa-title')) { pendEl.classList.toggle('fold'); } });
-  const retPanel = returnsPanel(retEl, pick, (date) => { if (date === st.date) load(); }, live);
-  const reoPanel = reopensPanel(reoEl, pick, live);      // 補單核准後打回（2026-11-26 第 3 題 A）：沒有就整塊不畫
+  const dayCan = () => st.people.some(manualOk);      // 當天名單有沒有一列是他能核的（彙總框說明行用）
+  const retPanel = returnsPanel(retEl, pick, (date) => { if (date === st.date) load(); }, live, dayCan);
+  const reoPanel = reopensPanel(reoEl, pick, live, dayCan);      // 補單核准後打回（2026-11-26 第 3 題 A）：沒有就整塊不畫
   // 申請審核按了「去核定這天」（補單核准後打回，2026-11-26）：直接看那天、打開那位同仁
   if (S.goReopen) { const g = S.goReopen; S.goReopen = null; st.manual = g.date; st.openKey = Q.keyOf({ store: g.store || '', emp_id: g.emp_id }); }
   // 細調裡送出核定成功（或背景送出被退回）：重讀這天、收起細調，名單照新的狀態重分
