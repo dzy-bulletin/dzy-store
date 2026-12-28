@@ -1465,6 +1465,7 @@ export function renderQuick(ctx) {
   // 「到完整頁核對／補單」改成「細調」；已經展開的寫「收起細調」
   function fullLabel(a, p) {
     if (fineShown(p.key)) return '收起';
+    if (!manualOk(p)) return '查看明細';      // 只能看的人也會看到列回待處理的已核定列（曠職後又有打卡或單、要重核）：點開是唯讀卡
     const l = String(a.label || '');
     if (Q.approveOnly(empOf(p.key))) return '手動修改';      // 離職同仁可核到完：不能幫同仁開單（2026-11-23）
     return /^手動修改/.test(l) ? l : /補單/.test(l) ? '手動修改（幫同仁開單或改單）' : '手動修改';
@@ -1524,8 +1525,8 @@ export function renderQuick(ctx) {
     if (p.kzMarked && p.note) c.append(h('div', 'dq-kznote', p.note));      // 已認定曠職（句 14）      // 這家自己不滿 8、打卡系統檢查通過（2026-11-25 第 4 題）；其他人這張卡照舊、不多這一行
     const lv = Q.leftView(empOf(p.key));      // 離職隔天起：不給「手動修改（重新核定）」，用既有的「查看明細」
     const fc = h('div', 'dq-fcol');
-    // 已核定、但不在你的核定工時名單（例：支援門市那筆店長核完，原單位主管只能看）：卡片本來就唯讀，按鈕寫「查看明細」
-    fc.append(btn('dq-act ghost dq-finebtn', fineShown(p.key) ? '收起' : (lv || p.status === 'readonly' || (p.status === 'done' && !manualOk(p)) ? '查看明細' : p.status === 'done' ? '手動修改（重新核定）' : p.status === 'absent' ? '補請假或出差' : '手動修改'), () => goFull(p)));
+    // 已核定／未出勤、但不在你的核定工時名單（例：支援門市那筆店長核完，原單位主管只能看）：卡片本來就唯讀，按鈕寫「查看明細」
+    fc.append(btn('dq-act ghost dq-finebtn', fineShown(p.key) ? '收起' : (lv || p.status === 'readonly' || ((p.status === 'done' || p.status === 'absent') && !manualOk(p)) ? '查看明細' : p.status === 'done' ? '手動修改（重新核定）' : p.status === 'absent' ? '補請假或出差' : '手動修改'), () => goFull(p)));
     c.append(fc);
     if (p.status === 'ok') {      // 表格版：這個人單獨核定的鈕收進「⋯」（一鍵核定在這組標題右側），點開在列下面展開
       const u = U(p.key), more = h('div', 'dq-morelist', null, { id: 'dqMore-' + String(p.key).replace(/[^\w-]/g, '_') });
@@ -1837,13 +1838,14 @@ export function renderQuick(ctx) {
       const sc = sect('dq-sect-abs');
       const ln = h('div', 'dq-absline');
       const absOpen = st.detail || st.absentOpen, mob = isMobile();      // 手機（≤860px）預設收起：只有「未出勤 N 人　展開」，姓名與原因點開才有；電腦版一行列姓名與原因
+      const absWord = absent.some(manualOk) ? '補請假或出差' : '查看明細';      // 整區都是只能看的人＝沒有可以補的
       ln.append(h('b', null, '未出勤 ' + absent.length + ' 人'));
       if (!mob || absOpen) ln.append(h('span', 'dq-absnames', absent.map((p) => { const e = empOf(p.key); return p.name + ' ' + (e && e.plan && e.plan.work === false ? '排休' : '沒有班表'); }).join('、')));
-      const tg = foldHead('absent', 'dqAbsentToggle', mob ? (absOpen ? '收起' : '展開') : '補請假或出差', absOpen, 'dq-abstg'); tg.querySelector('span:last-child').remove();
-      if (mob) tg.setAttribute('aria-label', '補請假或出差');
+      const tg = foldHead('absent', 'dqAbsentToggle', mob ? (absOpen ? '收起' : '展開') : absWord, absOpen, 'dq-abstg'); tg.querySelector('span:last-child').remove();
+      if (mob) tg.setAttribute('aria-label', absWord);
       if (!st.detail) ln.append(tg);      // 全部展開：改前沒有這顆鈕（內容本來就攤開），不畫按了不會動的鈕
       sc.append(ln);
-      if (st.detail || st.absentOpen) { sc.append(h('div', 'dq-sec muted', '沒打卡、沒排上班；要核整天請假或出差按手動修改')); absent.forEach((p) => sc.append(miniCard(p, '未出勤'))); }
+      if (st.detail || st.absentOpen) { sc.append(h('div', 'dq-sec muted', absent.some(manualOk) ? '沒打卡、沒排上班；要核整天請假或出差按手動修改' : '沒打卡、沒排上班')); absent.forEach((p) => sc.append(miniCard(p, '未出勤'))); }
       else reopenedOf(absent).forEach((p) => sc.append(miniCard(p, '未出勤')));      // 被打回還沒重核的人，收合時也要有卡片
       board.append(sc);
     }
