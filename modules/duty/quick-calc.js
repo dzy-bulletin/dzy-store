@@ -877,7 +877,7 @@ export function leaveNeedText(probs) {
 /** 半天出差、別店也有打卡（2026-12-28 主管定案，calc.js halfTripElsewhere）：不進一鍵核定，列「要你處理」 */
 export const HALF_TRIP_NOTE = '當天有半天出差，別店也有打卡，請確認只核出差時段';
 /**
- * 半天出差、別店也有打卡：這家自己的打卡時段（分鐘 → [{start,end}]）。只照這家實際的完整打卡（已核准忘打卡單補得齊的也算），不看班表、不往班表起點補，所以不會冒出遲到。
+ * 半天出差、別店也有打卡：這家自己的打卡時段 → [[開始, 結束]]（從當天 00:00 起算的分鐘，過午夜＝1440 以上，依時間先後、互不重疊）。只照這家實際的完整打卡（已核准忘打卡單補得齊的也算），不看班表、不往班表起點補，所以不會冒出遲到。
  * 每段先扣掉出差、有時段的假單、別店的打卡、不打卡休息帶（班表整段蓋過或沒班表才扣，同 core-calc），再往內取整 15 分；不到 15 分的不列。
  */
 function ownPunchPeriods(emp, segs, reqs, brk) {
@@ -902,16 +902,32 @@ function ownPunchPeriods(emp, segs, reqs, brk) {
   let end = -Infinity;      // 自己的兩段重疊（重複打卡）只算一次
   out = out.map(([a, b]) => { const r = [Math.max(a, end), b]; end = Math.max(end, b); return r; }).filter(([a, b]) => b > a);
   for (const [c, d] of cut) for (const sh of [-1440, 0, 1440]) out = out.flatMap(([a, b]) => (d + sh <= a || c + sh >= b ? [[a, b]] : [[a, c + sh], [d + sh, b]]));
-  const txt = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
-  return out.map(([a, b]) => [Math.ceil(a / 15) * 15, Math.floor(b / 15) * 15]).filter(([a, b]) => b - a >= 15).map(([a, b]) => ({ start: txt(a), end: txt(b) }));
+  return out.map(([a, b]) => [Math.ceil(a / 15) * 15, Math.floor(b / 15) * 15]).filter(([a, b]) => b - a >= 15);
 }
-/** 自己的打卡時段 ∩ 主線（corePeriods）算進核定的時段；不到 15 分的不列。core 沒有結果（null）＝不裁 */
-function withinCore(periods, core) {
-  if (!core) return periods;
-  const day = (x) => { const a = hm(x.start), b = hm(x.end); return [a, b > a ? b : b + 1440]; };
+/**
+ * 主線（corePeriods）的時段只有時鐘時間，還原成跟 own（ownPunchPeriods）同一把尺的分鐘 → [[開始, 結束]]。
+ * 主線的時段依時間先後、互不重疊、最多跨到隔天，所以只可能是「前 k 段在當天、後面的在隔天」。主線的時段是從打卡和班表來的（晚到從班表起點補、缺卡照班表補），
+ * 所以排得出先後的 k 裡，取被「打卡（前後放寬 15 分＝主線對齊邊界的範圍）＋班表」蓋到最多分鐘的；一樣多取有自己打卡的段數最多的，再一樣取當天最多的。
+ * 每一段只放在一天（2026-12-28 Codex 第 1 輪擋項）：原本每段前一天、當天、後一天各比一次，同一天有凌晨班又有跨午夜的夜班時，同一段會被兩邊的打卡各算一次（6 小時變 8 小時）。
+ */
+function coreMins(periods, own, segs, plan) {
+  const day = (a, b) => (a == null || b == null ? null : [a, b > a ? b : b + 1440]), ps = periods.map((x) => day(hm(x.start), hm(x.end)));
+  const src = own.concat((Array.isArray(segs) ? segs : []).filter(Boolean).map((x) => day(hm(x.in), hm(x.out)))).filter(Boolean).map(([a, b]) => [a - 15, b + 15]).concat((plan && plan.work && Array.isArray(plan.segs) ? plan.segs : []).map((x) => day(hm(x.start), hm(x.end)))).filter(Boolean).sort((x, y) => x[0] - y[0]);
+  const covered = ([c, d]) => { let n = 0; for (const [a, b] of src) if (Math.min(b, d) > Math.max(a, c)) { n += Math.min(b, d) - Math.max(a, c); c = Math.min(b, d); } return n; };      // 重疊的只算一次
+  let best = ps, most = [-1, -1];
+  for (let k = ps.length; k >= 0; k--) {
+    const at = ps.map(([a, b], i) => (i < k ? [a, b] : [a + 1440, b + 1440]));
+    if (at.some((x, i) => i > 0 && x[0] < at[i - 1][1])) continue;
+    const n = at.reduce((t, x) => t + covered(x), 0), hit = at.filter(([c, d]) => own.some(([a, b]) => Math.min(b, d) > Math.max(a, c))).length;
+    if (n > most[0] || (n === most[0] && hit > most[1])) { most = [n, hit]; best = at; }
+  }
+  return best;
+}
+/** 自己的打卡時段（分鐘）∩ 主線算進核定的時段（分鐘；null＝主線沒有結果，不裁）→ [{start,end}]；不到 15 分的不列。
+ *  兩邊各自互不重疊，所以交集也不重疊，總分鐘不會多過自己的打卡、也不會多過主線 */
+function withinCore(own, core) {
   const txt = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
-  const cs = (core.periods || []).map(day).flatMap(([a, b]) => [-1440, 0, 1440].map((sh) => [a + sh, b + sh]));
-  return periods.map(day).flatMap(([a, b]) => cs.map(([c, d]) => [Math.max(a, c), Math.min(b, d)]).filter(([x, y]) => y - x >= 15).sort((x, y) => x[0] - y[0]))
+  return (core ? own.flatMap(([a, b]) => core.map(([c, d]) => [Math.max(a, c), Math.min(b, d)]).filter(([x, y]) => y - x >= 15)) : own)
     .map(([a, b]) => ({ start: txt(a), end: txt(b) }));
 }
 /**
@@ -925,14 +941,23 @@ export function proposeOf(o) {
   const { emp, segs, reqs, brk, date } = o;
   const core = corePeriods({ segs, plan: emp.plan, reqs: reqs || [], brk, date });
   if (!C.halfTripElsewhere(emp, reqs)) return core;
-  const periods = withinCore(ownPunchPeriods(emp, segs, reqs.filter(C.reqApproved), brk), core), hours = hoursOf(periods);
+  const own = ownPunchPeriods(emp, segs, reqs.filter(C.reqApproved), brk);
+  const periods = withinCore(own, core && coreMins(core.periods, own, segs, emp.plan)), hours = hoursOf(periods);
   const leaveOver = core ? Math.max(0, Math.round((core.leaveOver || 0) - (core.hours - hours) * 60)) : 0;
   return { periods, hours, notes: [], late: 0, early: 0, over: core ? core.over : [], overMin: core ? core.overMin : 0, leaveOver, halfTrip: true };
 }
 
+/** 半天出差那句被後面的判斷整段換掉時（跟別家單據重疊、請假卻有打卡…）補回來：換上去的警告一字不動、這句接在最後（2026-12-28 Codex 第 1 輪）。已經有、或不是半天出差＝不動 */
+export function keepHalfTripNote(p) {
+  const n = String((p && p.note) || '');
+  if (p && p.halfTrip && !n.includes(HALF_TRIP_NOTE)) p.note = n + (!n || n.endsWith('。') ? '' : '；') + HALF_TRIP_NOTE;
+  return p;
+}
+
 export const OVER8_TAG = '上班＋請假超過 8 小時';
+export function classify(inp) { return keepHalfTripNote(classifyMarked(inp)); }
 /** 全域防呆：任何按鈕要送的時段不合理、或時數不在 0～12 小時 → 只剩「到完整頁核對」，不出現一鍵或照打卡／照班表 */
-export function classify(inp) {
+function classifyMarked(inp) {
   const res = classifyRaw(inp);
   // 半天出差、別店也有打卡（2026-12-28）：不管前面標成哪一種（部分時段出差、多張申請、重複打卡、已有假別、排休…），一律不送檢查＝不會被升進一鍵核定；原本的原因留著、後面接這一句
   if ((res.status === 'ok' || res.status === 'abnormal') && !inp.emp.approved && C.halfTripElsewhere(inp.emp, inp.reqs)) {

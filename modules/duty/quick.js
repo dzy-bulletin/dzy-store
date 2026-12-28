@@ -253,6 +253,7 @@ export function renderQuick(ctx) {
       }
     }
     if (p.leaveWarn && !String(p.note || '').includes(p.leaveWarn)) p.note = (p.note ? p.note + '；' : '') + p.leaveWarn;      // 假單沒填時段、上班＋假單比班表多（2026-11-18 第 5 題）：只提醒，前面換掉 note 的也補回來
+    Q.keepHalfTripNote(p);      // 半天出差、別店也有打卡那句：上面換掉 note 的（請假卻有打卡…）補回來，接在最後（2026-12-28）
     // 在等同仁補單、還沒有新的單送來：不列在要處理的人裡（列在「等同仁補單」），不算「還剩幾人」；單送來了就回到原本的分類
     const w = waitOf(key, date);
     if (w && ['ok', 'abnormal', 'blocked'].includes(p.status) && !arrived(w)) p.status = 'waiting';
@@ -1523,7 +1524,8 @@ export function renderQuick(ctx) {
     if (p.kzMarked && p.note) c.append(h('div', 'dq-kznote', p.note));      // 已認定曠職（句 14）      // 這家自己不滿 8、打卡系統檢查通過（2026-11-25 第 4 題）；其他人這張卡照舊、不多這一行
     const lv = Q.leftView(empOf(p.key));      // 離職隔天起：不給「手動修改（重新核定）」，用既有的「查看明細」
     const fc = h('div', 'dq-fcol');
-    fc.append(btn('dq-act ghost dq-finebtn', fineShown(p.key) ? '收起' : (lv || p.status === 'readonly' ? '查看明細' : p.status === 'done' ? '手動修改（重新核定）' : p.status === 'absent' ? '補請假或出差' : '手動修改'), () => goFull(p)));
+    // 已核定、但不在你的核定工時名單（例：支援門市那筆店長核完，原單位主管只能看）：卡片本來就唯讀，按鈕寫「查看明細」
+    fc.append(btn('dq-act ghost dq-finebtn', fineShown(p.key) ? '收起' : (lv || p.status === 'readonly' || (p.status === 'done' && !manualOk(p)) ? '查看明細' : p.status === 'done' ? '手動修改（重新核定）' : p.status === 'absent' ? '補請假或出差' : '手動修改'), () => goFull(p)));
     c.append(fc);
     if (p.status === 'ok') {      // 表格版：這個人單獨核定的鈕收進「⋯」（一鍵核定在這組標題右側），點開在列下面展開
       const u = U(p.key), more = h('div', 'dq-morelist', null, { id: 'dqMore-' + String(p.key).replace(/[^\w-]/g, '_') });
