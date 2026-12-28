@@ -15,6 +15,8 @@ import { leaveOverText } from './core-calc.js';      // 2026-11-18 第 5 題提�
 import * as OM from './over-manual.js';      // 手動修改後重算紅框（2026-11-25 Eason，另起一行同上）
 import { lateLeadNote } from './core-calc.js';      // 上午整段沒到改算遲到的灰字（2026-11-26，另起一行同上）
 import { proposeOf, planFlags, REASONS, pendSplit, planOtText, leftView as leftViewOf, approveOnly as approveOnlyOf, proxyAllowed as proxyAllowedOf, proofShown as proofShownOf } from './quick-calc.js';
+import { nightCore } from './quick-calc.js';      // 跨午夜晚班上班卡 23:46–23:59 預填 23:59 起（2026-12-29，另起一行）
+import { uncoveredNight, uncoveredText, nightOf, nightText } from './midnight.js';
 import { leaveIncrements, leaveShort } from './leave-batch.js';
 import * as UX from './ux-b1.js';      // 考勤第 1 批（2026-12-02）：額度看副本、確認框改頁內提示、版本被退的重新載入（另起一行）
 import { pendingFor } from './pend-gate.js';
@@ -545,7 +547,9 @@ function periodRow(p, onChange) {
   const e = h('input', 'p-end', null, { type: 'time', 'aria-label': '下班時間' }); e.value = (p && p.end) || '';
   const rm = h('button', 'btn sm ghost remove-btn', '－', { type: 'button', 'aria-label': '移除這一段' });
   rm.onclick = () => { row.remove(); onChange(); };
-  ['input', 'change'].forEach(ev => { s.addEventListener(ev, onChange); e.addEventListener(ev, onChange); });
+  row.__night = (p && (p.night || nightOf(p))) || '';      // 系統從 23:59 起算的那一列（2026-12-29）：主管改過時間就不算，恢復原本的跨夜提醒
+  const own = () => { if (row.__night && (s.value !== p.start || e.value !== p.end)) row.__night = ''; };
+  ['input', 'change'].forEach(ev => { s.addEventListener(ev, own); e.addEventListener(ev, own); s.addEventListener(ev, onChange); e.addEventListener(ev, onChange); });
   row.append(s, h('span', 'du-dash', '–'), e, rm);
   return row;
 }
@@ -960,7 +964,7 @@ function buildCard(emp, date, bopt) {
   const noteEl = h('div', 'du-prenote', null, { role: 'status' }); noteEl.hidden = true;
   let warnOn = false;
   const noteData = () => {
-    const lv = leaveList(), periods = readRows().filter(r => r.start && r.end).map(r => ({ start: r.start, end: r.end }));
+    const lv = leaveList(), periods = readRows().filter(r => r.start && r.end).map(r => ({ start: r.start, end: r.end, night: r.row.__night }));
     const leaveNotes = [];
     for (const L of lv) {      // A18：假別期限快到的提醒、事假用完（原本兩個確認框的字）
       if (!LO || prevHad(L.type)) continue;
@@ -974,15 +978,17 @@ function buildCard(emp, date, bopt) {
       dupLine: C.dupConfirmLine(dupGroups, dupPicks), openSeg: hasOpenSeg, leaveNotes });
     // 上班日有已核准加班單、目前填的時段沒有涵蓋它（2026-12-19）：加班單只是憑證、不自動帶進時段（2026-11-23），主管沒注意直接送出時數會比以前少。只提示、不擋；休假日（另有擋下句）與已核定的不提示
     if (!offDay && !emp.approved && (periods.length || !lv.length)) { const ot = C.otNotInPeriodsText(card.__dayReqs, periods); if (ot) pn.info.push(ot); }
+    pn.plain = [...new Set(periods.map(p => nightText(p.night)).filter(Boolean))];      // 系統從 23:59 起算的說明（灰字、不算 ⚠）
     return pn;
   };
   const paintNote = () => {
     if (readOnly) { noteEl.hidden = true; warnOn = false; return; }
-    let n; try { n = noteData(); } catch (e) { n = { red: [], info: [] }; }
+    let n; try { n = noteData(); } catch (e) { n = { red: [], info: [], plain: [] }; }
     noteEl.textContent = '';
     n.info.forEach(t => noteEl.append(h('div', 'du-prenote-info', t)));
     n.red.forEach(t => noteEl.append(h('div', 'du-prenote-red', t)));
-    noteEl.hidden = !(n.info.length || n.red.length);
+    n.plain.forEach(t => noteEl.append(h('div', 'du-xdoc du-night-note', t)));
+    noteEl.hidden = !(n.info.length || n.red.length || n.plain.length);
     warnOn = n.red.length > 0;
   };
   const subLabel = () => {
@@ -1018,7 +1024,7 @@ function buildCard(emp, date, bopt) {
   //   位置由 quick.js 放在時間軸下面（card.__sysEl）；已核定的卡（重新核定）沒有系統建議，不畫
   const sysEl = single && !emp.approved ? h('div', 'dq-sysref') : null;
   let sysSnap = null;
-  const snapNow = () => ({ rows: readRows().map(r => ({ start: r.start, end: r.end })), leaves: leaveList(), late: lateIn.value, diff: diffIn.value });
+  const snapNow = () => ({ rows: readRows().map(r => ({ start: r.start, end: r.end, night: r.row.__night })), leaves: leaveList(), late: lateIn.value, diff: diffIn.value });
   const paintSys = () => {
     if (!sysEl) return;
     sysEl.textContent = '';
@@ -1308,6 +1314,9 @@ function buildCard(emp, date, bopt) {
       const put = reasonPut(cards, picks);
       cards.forEach((cd, i) => box.append(reasonRow(cd, i, picks, touched, put)));
       verdict.append(box);
+      // 沒有哪張卡可以對（例：刪掉跨午夜那一列）：只提示哪一段打卡沒核定到、要加哪一列；送出鈕照舊不能按（2026-12-29）
+      const un = cards.length ? '' : uncoveredText(uncoveredNight(C.segsWithDupPicks(emp.segments, dupGroups, dupPicks), readRows()));
+      if (un) verdict.append(h('div', 'du-leavewarn du-night-miss', un, { role: 'note' }));
       if (rdAdded) put();      // 帶好了＝算選好：寫進原因欄、重新檢查（只在這次有新帶的卡才觸發，不會一直重查）。記下「系統帶的」，通過畫面要讓主管看到（2026-12-03）
       if (rdAdded) card.__rdPre = diffIn.value.trim() ? { cards, written: diffIn.value } : null;      // 記下「系統帶的」：通過畫面要讓主管看得到（2026-12-03）
       if (!single) {
@@ -1816,7 +1825,7 @@ function buildCard(emp, date, bopt) {
       const isOff = offDay && list === fillables;
       card.__lastFilled = list.map(r => r.id).concat(isOff && otP.length ? reqs.filter(r => r.kind === 'ot').map(r => r.id) : []);
       if (isOff && otP.length) {      // 排休日有加班單：上班時段只照打卡（打卡＋單，同 __propose）；沒打卡、或打卡都不在加班單裡＝留空（出差時數照出差單帶進假別列）
-        const pr = corePeriods({ segs: C.segsWithDupPicks(emp.segments, dupGroups, dupPicks), plan: emp.plan, reqs, brk: br, date });      // date 同 __propose（主線 2026-11-26）
+        const sg = C.segsWithDupPicks(emp.segments, dupGroups, dupPicks), pr = nightCore(corePeriods({ segs: sg, plan: emp.plan, reqs, brk: br, date }), { emp, segs: sg, reqs, date, brk: br });      // date 同 __propose（主線 2026-11-26）
         periodRows.textContent = '';
         (pr && pr.periods.length ? pr.periods : [null]).forEach(p => periodRows.append(periodRow(p, refresh)));
       }

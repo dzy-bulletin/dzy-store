@@ -241,7 +241,8 @@ export function analyzePeriods(periods) {
   });
   const totalH = round2(segs.reduce((a, s) => a + (s.em - s.sm) / 60, 0));
   const warnings = [];
-  segs.forEach(s => { if (s.overnight) warnings.push('・' + s.start + '–' + s.end + ' 會算成跨夜到隔天（' + round2((s.em - s.sm) / 60) + ' 小時），若是打錯請改回。'); });
+  // night：系統自己從 23:59 起算的那一段、主管沒改過（2026-12-29）→ 不叫人改回；其他跨夜照舊
+  segs.forEach((s, i) => { if (s.overnight && !periods[i].night) warnings.push('・' + s.start + '–' + s.end + ' 會算成跨夜到隔天（' + round2((s.em - s.sm) / 60) + ' 小時），若是打錯請改回。'); });
   const sorted = segs.slice().sort((a, b) => a.sm - b.sm);
   let runMax = -Infinity, runSeg = null;
   sorted.forEach((s, i) => {

@@ -1498,6 +1498,7 @@ export function renderQuick(ctx) {
     if (!pt) { const t = h('div', 'dq-tltxt'); t.append(h('span', null, '沒有打卡')); w.append(t); }
     // 別家這天的出差／請假單（2026-12-10，design §4）：灰字一行一張；已核定的卡跟核定時段重疊＝紅字（還沒核定的重疊已寫在卡片提醒，這裡只列灰字）
     XT.docLines(e, e.approved && !p.xclash ? (e.approved.periods || []) : [], st.date).forEach((x) => w.append(h('div', 'dq-xdoc' + (x.red ? ' red' : ''), x.text)));      // 打卡時間標在時間軸上（2026-11-16）、班表寫在姓名右邊（2026-11-16 Eason：省版面）
+    const nt = Q.nightNoteOf({ emp: e, segs: e.segments, reqs: st.appr[p.key] || [], brk: brkOf(e), date: st.date }); if (nt) w.append(h('div', 'dq-xdoc dq-night', nt));      // 系統從 23:59 起算（2026-12-29）
     return w;
   }
   // 姓名列：姓名、支援標籤、班表時段（2026-11-16 Eason：「班表顯示的位置移到姓名的右側」）。.dq-name 只放姓名，測試與讀螢幕照舊

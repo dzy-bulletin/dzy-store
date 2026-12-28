@@ -5,6 +5,7 @@ import * as C from './calc.js';
 import { comparePlan, THRESHOLD_MIN } from '../schedule/compare.js';
 import { lateMinusBrk } from '../schedule/compare.js';      // 2026-11-26 晚到不算休息帶（另起一行：上面那行別的分支也可能改）
 import { corePeriods, leaveOverText } from './core-calc.js';
+import { midnightStart, nightCard, nightOf, nightText } from './midnight.js';      // 跨午夜晚班上班卡 23:46–23:59：預填 23:59 起（2026-12-29）
 import * as KT from './kuangzhi-text.js';
 import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：伺服器沒附 xdocs／redo 時整段不參與      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz，沒有就整段不參與
 import { over8On, over8Of, over8Text } from './over8.js';      // 上班＋請假超過 8 小時擋核定（2026-12-19；mgr_day 該列帶 over8_on:1 才作用）
@@ -161,6 +162,17 @@ export function splitBreak(plan, br) {
   return plan.segs.some((g) => C.shiftCoversBreak(br, g.start, g.end));
 }
 export const hoursOf = (periods) => C.round2(C.sumPeriods(periods || []).total);
+/** corePeriods 的結果套上「跨午夜晚班預填 23:59 起」（2026-12-29，條件見 midnight.js）；不適用＝回同一個物件。o＝{ emp, segs, reqs, date, brk } */
+export function nightCore(core, o) {
+  const periods = core && midnightStart(core.periods, o);
+  return !core || periods === core.periods ? core : Object.assign({}, core, { periods, hours: hoursOf(periods) });
+}
+/** 這天的預填有沒有從 23:59 起算 → 卡片上那句說明（2026-12-29）；沒有、已核定＝''。o 同 proposeOf */
+export function nightNoteOf(o) {
+  if (!o.emp || o.emp.approved || !nightCard(o.segs)) return '';
+  const pr = proposeOf(o);
+  return nightText(((pr && pr.periods) || []).map(nightOf).find(Boolean));
+}
 const periodsOfPrefill = (pv) => (pv.initial || []).filter((p) => p && p.start && p.end).map((p) => ({ start: p.start, end: p.end }));
 
 /** 班表本身超過 8 小時（例：8.5 小時）：超過的部分準時下班也要有加班單（加班時數＝核定時數－8；2026-11-20 吳小明案）。
@@ -506,8 +518,14 @@ function classifyRaw(inp) {
   // 國定假日出勤（2026-12-26 主管：正職國定假日當天沒滿 8 小時一樣可以核定）：主按鈕一律照打卡（punchPeriods，往內取整 15 分），不給「照班表」。
   //   holPunch＝送出前檢查照這顆按鈕的時段送（不換成 corePeriods 照班表開始算的時段），通過也不升進一鍵核定（quick.js）
   const hol = C.holWork(emp);
+  // 照打卡的時段一樣套「跨午夜晚班 23:59 起」（2026-12-29）；只在手動修改的預填也會改的日子才改，兩邊一致
+  const punchNight = (pp) => {
+    if (!pp || !nightCard(segs)) return pp;
+    const o = { emp, segs, reqs: inp.reqs, date, brk }, core = corePeriods({ segs, plan: emp.plan, reqs: inp.reqs || [], brk, date });
+    return nightCore(core, o) === core ? pp : midnightStart(pp, o);
+  };
   const holCard = (tag, note, word) => {
-    const pp = punchPeriods(segs, brk);
+    const pp = punchNight(punchPeriods(segs, brk));
     if (!pp) return full('打卡時間要核對', '');
     const h = hoursOf(pp);
     if (h > OK_MAX_H) return full('打卡超過 ' + OK_MAX_H + ' 小時', C.holTag(emp) + '：打卡 ' + fmtH(h) + ' 小時，超過 ' + OK_MAX_H + ' 小時的部分要有加班單');
@@ -606,7 +624,7 @@ function classifyRaw(inp) {
       }
       const ot = C.otPeriods([r]);
       if (!ot.length) return full('加班單沒有時段', '');
-      periods = holOff ? punchPeriods(segs, br) : offDay ? ot : planPeriods.concat(ot);
+      periods = holOff ? punchNight(punchPeriods(segs, br)) : offDay ? ot : planPeriods.concat(ot);
       if (!periods) return full('打卡時間要核對', '');
       if (realOverlap(periods)) return full('班表和加班單時段重疊', '');
       const total = hoursOf(periods);
@@ -792,7 +810,7 @@ export function timedLeaveCheck(inp) {
   if (po) return { stop: ['事假超過 14 天', po] };
   // 假單時段跟要核定的上班時段重疊：2026-11-18 起 corePeriods 已扣掉已核准、有時段的假單（遲到從假單結束算、請假時段裡有打卡也扣），正常不會再發生；
   // 留著當防呆（算法以後改壞時不帶假別、留逐筆），打卡系統也會擋（Requests.gs leave_overlap）
-  const core = corePeriods({ segs: emp.segments, plan: emp.plan, reqs: allReqs, brk });      // 加班單照樣算進時段（同手動修改卡片、同 quick.js precheck 的 core）
+  const core = nightCore(corePeriods({ segs: emp.segments, plan: emp.plan, reqs: allReqs, brk }), { emp, segs: emp.segments, reqs: allReqs, date, brk });      // 加班單照樣算進時段（同手動修改卡片、同 quick.js precheck 的 core）
   if (!core || !core.periods.length) return null;      // 上班時段全被假單蓋掉（整天有時段假單、當天卻有打卡）：照原本逐筆（2026-11-18 第 4 題維持現狀；手動修改卡片照假單預填、上班時段空）
   const ps = core.periods.map((x) => spanOf(x.start, x.end)).filter(Boolean);
   const hit = reqs.find((r) => { const q = spanOf(r.start, r.end); return q && ps.some((p) => clashMin(p, q) > 0); });
@@ -827,7 +845,7 @@ export function checkPlanItems(people, date, env) {
   checkTargets(people).forEach((p) => {
     const emp = env.empOf(p.key); if (!emp) return;
     const reqs = env.reqsOf(p.key) || [];
-    const core = p.holPunch ? null : corePeriods({ segs: emp.segments, plan: emp.plan, reqs, brk: env.brkOf(emp) });      // holPunch（國定假日出勤）：照按鈕的打卡時段檢查
+    const core = p.holPunch ? null : nightCore(corePeriods({ segs: emp.segments, plan: emp.plan, reqs, brk: env.brkOf(emp) }), { emp, segs: emp.segments, reqs, date, brk: env.brkOf(emp) });      // holPunch（國定假日出勤）：照按鈕的打卡時段檢查
     if (offDayNoProofOf(emp, date, reqs, core)) return;
     const it = precheckItem(p, emp, core); if (!it) return;      // 前端先擋（Q2 noCheck）、或沒有東西可送：不送檢查，照原本分類
     out.push({ p, emp, it, core });
@@ -931,7 +949,7 @@ function withinCore(own, core) {
     .map(([a, b]) => ({ start: txt(a), end: txt(b) }));
 }
 /**
- * 核定卡片（手動修改）的時段預填＝系統建議（approve.js __propose）。平常就是 corePeriods，一字不差。
+ * 核定卡片（手動修改）的時段預填＝系統建議（approve.js __propose）。平常就是 corePeriods，一字不差；只有本店上班卡 23:46–23:59 的跨午夜晚班改從 23:59 起（2026-12-29，midnight.js）。
  * 半天出差、別店也有打卡：出差時數由出差單帶進假別列，上班時段只放這家自己實際打卡的（ownPunchPeriods），不拿班表補其餘時段、不算遲到。
  * 超過班表／滿 8 小時的部分照主線同一套規則：over、overMin 直接用 corePeriods 同一組輸入的結果（「要補加班單」紅框照出），
  * 時段也只留主線會算進核定的（沒有加班單的超額不預填；已核准加班單蓋到的照算）。假單沒填時段的提醒（leaveOver）扣掉沒預填的那些時數。
@@ -940,10 +958,10 @@ function withinCore(own, core) {
 export function proposeOf(o) {
   const { emp, segs, reqs, brk, date } = o;
   const core = corePeriods({ segs, plan: emp.plan, reqs: reqs || [], brk, date });
-  if (!C.halfTripElsewhere(emp, reqs)) return core;
+  if (!C.halfTripElsewhere(emp, reqs)) return nightCore(core, o);
   const own = ownPunchPeriods(emp, segs, reqs.filter(C.reqApproved), brk);
-  const periods = withinCore(own, core && coreMins(core.periods, own, segs, emp.plan)), hours = hoursOf(periods);
-  const leaveOver = core ? Math.max(0, Math.round((core.leaveOver || 0) - (core.hours - hours) * 60)) : 0;
+  const raw = withinCore(own, core && coreMins(core.periods, own, segs, emp.plan)), periods = midnightStart(raw, o), hours = hoursOf(periods);
+  const leaveOver = core ? Math.max(0, Math.round((core.leaveOver || 0) - (core.hours - hoursOf(raw)) * 60)) : 0;      // 用 23:59 改寫前的時數比：多的那 1 分鐘不是假單多出來的（2026-12-29）
   return { periods, hours, notes: [], late: 0, early: 0, over: core ? core.over : [], overMin: core ? core.overMin : 0, leaveOver, halfTrip: true };
 }
 

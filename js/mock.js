@@ -1310,6 +1310,15 @@ function dutyDo(d, action, b) {
       }
       if (cards.length) return Object.assign(fail('need_diff_reason', '核定和打卡差超過 30 分鐘：' + cards.map(c => (c.side === 'in' ? '上班卡 ' : '下班卡 ') + c.card + '（核定 ' + c.core + '，差 ' + c.min + ' 分）').join('、') + '，每張卡要選原因才能送出。'), { cards }, tripCut ? { trip_cover: 1 } : {});
     }
+    // 跨午夜晚班（2026-12-29）：打卡端用時鐘時間判——時段互相重疊、時段對不到打卡、整段打卡沒核定到，三種都不收（字句照打卡端）。示範模式預設不擋；e2e 設 d.nightRule 才打開
+    if (d.nightRule && periods.length) {
+      const mn = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3)), sp = (x, y) => [mn(x), mn(y) <= mn(x) ? mn(y) + 1440 : mn(y)], hit = (p, q) => Math.min(p[1], q[1]) > Math.max(p[0], q[0]);
+      const ps = periods.map(p => sp(p.start, p.end)), cs = ((fakeOf(emp.emp_id) || {}).segs || []).filter(x => x.in && x.out).map(x => sp(x.in, x.out));
+      if (ps.some((p, i) => ps.some((q, j) => j < i && hit(p, q)))) return fail('bad_periods', '上班時段格式不對，或時段互相重疊。');
+      const none = ps.filter(p => !cs.some(c => hit(p, c))).length;
+      if (none) return Object.assign(fail('need_request', '這天還不能核定：少了 ' + none * 2 + ' 張打卡，要有忘打卡單（已核准 0 張）。'), { probs: [{ rule: 'miss', text: '少了 ' + none * 2 + ' 張打卡，要有忘打卡單（已核准 0 張）' }], need_doc: true });
+      if (cs.some(c => !ps.some(p => hit(p, c))) && !String(b.diff_reason ?? '').trim()) return fail('need_diff_reason', '核定和打卡差超過 30 分鐘，要寫原因才能送出。');
+    }
     const dupIgn = Array.isArray(b.dup_ignore) ? b.dup_ignore.slice() : ((d.approved[date + emp.emp_id] || {}).dup_ignore || []);
     if (periods.length && dupIgn.length) status = (status === '正常' ? '' : status + '、') + '主管認定重複打卡（' + dupIgn.map(t => String(t).slice(11, 16)).sort().join('／') + '）';
     if (b.dry_run === true) return ok({ dry_run: true, date, emp_id: emp.emp_id, name: emp.name, periods, approved_hours: hours, ...leaveOut(leaves), status_text: status });      // 只檢查（打卡端 mgr_approve_check）：檢查都過了就停，不寫
