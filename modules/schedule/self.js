@@ -13,11 +13,11 @@ import { startTiming } from './timing.js';
 import { saveBlockOn } from './rules.js';
 
 const DIR_NOTE = '總監的班表由系統從管理系統的總監名單自動帶入：週六休息日、週日例假、國定假日、其他平日出差（只顯示，不算工時）。';
-export const H = { key: null, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '' };
+export const H = { key: null, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, shErr: '', msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '' };
 const HC = createPeriodCache();      // 期別快取（pcache.js，S14）：切回去、背景預讀好的那一期不用再讀
 const NOTICE = saveNotice();      // 存檔失敗提示（連點時不被下一格的「已存」蓋掉，autosave.js）
 const enqueue = serial();      // 存檔排隊（S12/S13）：選了就存之後連續點格子，一筆一筆依序送、每筆用上一筆回來的新版本
-export function resetSelf(key) { cacheClear(HC); Object.assign(H, { key, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '', nav: null }); }
+export function resetSelf(key) { cacheClear(HC); Object.assign(H, { key, period: null, data: null, loading: null, who: null, emp: null, sel: null, shEdit: null, shErr: '', msg: '', err: '', list: null, listAt: 0, listLoading: null, stMsg: '', stErr: '', nav: null }); }
 
 async function load() {
   if (!H.period) H.period = defaultSelfPeriod();
@@ -48,7 +48,7 @@ async function takeLoad(r, period, g) {
   if (D && D.period === period && H.period === period) { H.data = D; cachePut(HC, period, D, g); prefetchSelf(D, 1500); }
   else if (H.period === period) await reload();
 }
-const say = (m, isErr) => { H.msg = isErr ? '' : m; H.err = isErr ? m : ''; };
+const say = (m, isErr) => { H.msg = isErr ? '' : m; H.err = isErr ? m : ''; H.shErr = ''; };
 const reload = async () => { H.data = null; await load(); };
 
 /** 期別切換（兩個分頁共用；2026-11-03 起四週一期）：最早起用那期、最晚下一期 */
@@ -103,9 +103,10 @@ function shiftCardHtml(D) {
   const v = g ? Object.assign({}, ed, { start: g.start, end: g.end, break_min: 0 }) : ed || { name: '', start: '09:00', end: '18:00', break_min: 60 };
   const segLock = ed && ed.segs && !g ? ' disabled' : '';
   return `<div class="card" id="hqShifts"><h2>總部班別</h2>${list}
-      ${ed ? `<p class="hint mt" id="hqShEditing">修改「${esc(ed.name)}」${segLock ? '（分段班：這裡只能改名稱）' : ''}；已經用在已鎖定班表的班別不能改時間，請新增一個班別。</p>` : '<p class="hint mt">總部班別是大家共用的一份清單，新增、修改、刪除都會留紀錄。還沒排進班表的班別可以刪除；用過的不能刪，不用的請按「修改」取消「使用中」：停用後選單不會再出現，舊班表照樣顯示。</p>'}
+      ${ed ? `<p class="hint mt" id="hqShEditing">修改「${esc(ed.name)}」${segLock ? '（分段班：這裡只能改名稱）' : ''}；已經用在今天以前班表的班別不能改時間，請新增一個班別。</p>` : '<p class="hint mt">總部班別是大家共用的一份清單，新增、修改、刪除都會留紀錄。還沒排進班表的班別可以刪除；用過的不能刪，不用的請按「修改」取消「使用中」：停用後選單不會再出現，舊班表照樣顯示。</p>'}
       <div class="row"><input id="hqShName" placeholder="班別名稱" maxlength="12" aria-label="班別名稱" style="width:110px" value="${esc(v.name)}"><input id="hqShStart" type="time" value="${esc(v.start)}" aria-label="上班時間"${segLock}><input id="hqShEnd" type="time" value="${esc(v.end)}" aria-label="下班時間"${segLock}>
       <input id="hqShBrk" type="number" min="0" max="600" value="${Number(v.break_min) || 0}" aria-label="休息分鐘" style="width:70px"${segLock || (g ? ' disabled' : '')}><input id="hqShColor" type="color" value="${esc(/^#[0-9A-Fa-f]{6}$/.test(v.color || '') ? v.color : '#FFF4CC')}" aria-label="班別顏色（班表上的底色）" title="班別顏色">${ed ? `<label class="sc-chk"><input type="checkbox" id="hqShActive"${stoppedOf(ed) ? '' : ' checked'}> 使用中</label>` : ''}${ed ? '<button type="button" class="btn sm" id="hqShSave">儲存修改</button><button type="button" class="btn sm ghost" id="hqShCancel">取消</button>' : '<button type="button" class="btn sm" id="hqShAdd">新增班別</button>'}</div>
+      ${H.shErr ? `<p class="err" id="hqShErr" role="status">${esc(H.shErr)}</p>` : ''}
       ${segLock ? '' : `<div class="row mt"><span>中間休息不打卡（選填）</span><input id="hqShGapS" type="time" value="${esc(g ? g.gs : '')}" aria-label="中間休息開始"><span>到</span><input id="hqShGapE" type="time" value="${esc(g ? g.ge : '')}" aria-label="中間休息結束"></div>
       <p class="hint">填了＝存成兩段（例：09:00–14:00＋15:00–18:00），核定頁預填兩段、中間不算工時，休息分鐘不用填。</p>`}</div>`;
 }
@@ -113,6 +114,7 @@ function bindShiftCard(ctx, el, D) {
   const q = (s) => el.querySelector(s);
   if (!q('#hqShifts')) return;
   const done = async (okMsg) => { H.shEdit = null; try { await reload(); say(okMsg); } catch (e) { say(e.message, true); } ctx.rerender(); };
+  const fail = (m) => { say(m, true); H.shErr = m; ctx.rerender(); };      // 班別卡在頁面下方，#hqMsg 在最上面：卡片裡也顯示一次（下一次 say() 清掉）
   const form = () => {
     const f = { name: q('#hqShName').value.trim(), start: q('#hqShStart').value, end: q('#hqShEnd').value, break_min: Number(q('#hqShBrk').value) || 0, color: q('#hqShColor').value };      // 顏色：2026-11-03 起班表依班別上色
     const gs = q('#hqShGapS') ? q('#hqShGapS').value : '', ge = q('#hqShGapE') ? q('#hqShGapE').value : '';
@@ -129,14 +131,14 @@ function bindShiftCard(ctx, el, D) {
     if (!cur) return ctx.rerender();
     try {
       const r = await call('shiftUses', { id: cur.id });
-      if (r.uses && r.uses.length) { say(`不能刪除：這個班別已經用在 ${r.uses.join('；')}。不用的話請按「修改」取消「使用中」再儲存，舊班表照樣顯示。`, true); return ctx.rerender(); }
+      if (r.uses && r.uses.length) return fail(`不能刪除：這個班別已經用在 ${r.uses.join('；')}。不用的話請按「修改」取消「使用中」再儲存，舊班表照樣顯示。`);
       if (!(await confirmBox(`刪除班別「${cur.name}」（${timeText(cur)}）？\n這個班別還沒排進任何班表，刪除後會從清單消失、不能復原；之後要用請重新新增。`, '刪除'))) return;
       await call('deleteShift', { id: cur.id }); await done(`已刪除班別「${cur.name}」`);
-    } catch (e) { say(e.message, true); ctx.rerender(); }
+    } catch (e) { fail(e.message); }
   }); });
   if (q('#hqShCancel')) q('#hqShCancel').onclick = () => { H.shEdit = null; say(''); ctx.rerender(); };
   if (q('#hqShAdd')) q('#hqShAdd').onclick = () => busy(q('#hqShAdd'), async () => {
-    try { await call('saveShift', { shift: form() }); await done('已新增班別'); } catch (e) { say(e.message, true); ctx.rerender(); }
+    try { await call('saveShift', { shift: form() }); await done('已新增班別'); } catch (e) { fail(e.message); }
   });
   if (q('#hqShSave')) q('#hqShSave').onclick = () => busy(q('#hqShSave'), async () => {
     const cur = allShiftsOf(D).find((s) => s.id === H.shEdit);
@@ -146,7 +148,7 @@ function bindShiftCard(ctx, el, D) {
       const f = form();
       const shift = Object.assign({ id: cur.id, color: cur.color || '', sort: cur.sort || 0, active: q('#hqShActive').checked }, q('#hqShStart').disabled ? { name: f.name, start: cur.start, end: cur.end, break_min: cur.break_min, segs: cur.segs, color: f.color } : f);
       await call('saveShift', { shift }); await done(`已修改班別「${f.name}」`);
-    } catch (e) { say(e.message, true); ctx.rerender(); }
+    } catch (e) { fail(e.message); }
   });
 }
 
