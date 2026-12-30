@@ -289,6 +289,8 @@ body.embed[data-fz="2"] .du-prow input[type=time],body.embed[data-fz="3"] .du-pr
 .du-triphint{margin-top:8px;font-size:calc(12.5px * var(--fz));background:#fff8ec;border-left:4px solid var(--gold);padding:8px 10px;border-radius:0 7px 7px 0}
 .du-actions{display:flex;gap:10px;margin-top:14px}
 .du-actions .btn{flex:1;min-height:44px}
+.du-proxyany{min-height:44px;margin-top:14px}
+.du-body:has(> .du-verdict:not([hidden]) .du-preproxy) > .du-proxyany{display:none}
 .du-result{margin-top:10px;padding:9px 12px;border-radius:8px;font-size:calc(13.5px * var(--fz));overflow-wrap:anywhere}
 .du-result.ok{background:#e6f3ea;color:var(--ok)}
 .du-result.bad{background:#fdf0ee;color:var(--bad)}

@@ -4,6 +4,7 @@ import { confirmBox } from '../../js/ui.js';
 import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺服器開關開著才會附 emp.kz；資料上沒有曠職時下面幾處都不做事
 import { S, cancelSyncWaits, dutyManager, call, UNSURE_MSG, callAll, readPend, pendTake, pendDrop, brk, brkOf, h, failBar, failedStores, loadLeave, staleLeave, leaveFor, rowKey, canWriteRow, canVoidRow, supportTag, rememberOne, snapLabel, tipText, checkOnce, reqShown, refreshReqBadge, reqCanDecide } from './state.js';
 import { voidReq, VOID_PLACEHOLDER, VOID_NEED_REASON, VOID_DAY_WARN } from './void-req.js';      // 作廢已核准的申請：申請單總表共用（2026-12-07）
+import { getSession } from '../../js/auth.js';
 import { dirProxyHere } from './state.js';      // 總監代開不受 4 天限制（2026-12-01，另起一行：上面那行別的分支也常改）
 import { isSyncCancelled } from './sync-wait.js';      // 資料更新中被取消（換頁、換日期）：不顯示結果（2026-11-21）
 import { buildReqItem } from './request.js';
@@ -1202,6 +1203,7 @@ function buildCard(emp, date, bopt) {
   };
   const setCheckInner = res => {
     card.__check = res && typeof res === 'object' && typeof res.ok === 'boolean' && res.error !== 'unknown_action' ? res : null;
+    if (anyBtn) anyBtn.hidden = !!(card.__check && card.__check.error === 'pay_locked');      // 薪資鎖月：固定的代開鈕收掉
     ft8Ck = card.__pending ? card.__check : null; ft8Draw(C.sumPeriods(readRows()).total);      // 「正職上班日」那一行跟著這次的結果換（2026-11-25）
     preBox.hidden = true; preBox.className = 'du-pre'; preBox.textContent = '';
     submit.classList.remove('du-submit-warn'); submit.disabled = false; setWhy(''); ncLabel = '';
@@ -1368,6 +1370,7 @@ function buildCard(emp, date, bopt) {
     }
     card.dispatchEvent(new CustomEvent('emp-checked', { bubbles: true }));
   };
+  let anyBtn = null;      // 固定的「幫同仁開單」（下面 proxyForm 之後才建）
   let recentEl = null;      // 剛有異動的提示（伺服器標了才建；開關關著永遠不建）
   const recentMark = res => { if (isRecent(res)) { if (!recentEl) { recentEl = h('div', 'du-recent', RECENT_TEXT, { role: 'note' }); preBox.after(recentEl); } recentEl.hidden = false; } else if (recentEl) recentEl.hidden = true; };
   card.__setCheck = res => { setCheckInner(res); syncLabel(); recentMark(res); };      // single：結果畫完再把送出鈕文字照目前時數、狀態校正一次（完整頁 syncLabel 是空的）
@@ -1489,6 +1492,14 @@ function buildCard(emp, date, bopt) {
     sync();
     result.after(proxyBox);
   };
+  // 隨時可代開（2026-12-30）：不必等核定被擋，已核定的日子也有。誰能開、能開哪幾天照現有規則（代開要個人帳號）；
+  //   卡片上已經有「要補齊」旁那顆（帶被擋原因）時，這顆由 app.css 藏起來，不出現兩顆
+  // shortcut: 已核定日拿不到鎖月狀態，按鈕仍顯示、送出時由伺服器擋；要升級時讓個人登入的回應帶鎖月狀態
+  if (!apOnly && !readOnly && proxyAllowedOf(emp) && (proxyOpen(date) || (dirMe && date <= C.taipeiToday())) && getSession()?.person && !(emp.redo && emp.redo.locked)) {
+    anyBtn = h('button', 'btn sm ghost du-proxyany', '幫同仁開單', { type: 'button' });
+    anyBtn.onclick = () => proxyForm(date, false, '');
+    result.before(anyBtn);
+  }
 
   // 打卡端擋下時給主管下一步：差 30 分鐘以上打開原因欄；「這天還不能核定」且可代開（沒綁 LINE 或超過 4 天）打開代開表單。前景失敗、背景被退回共用（2026-11-14）
   // 回 true＝已打開可以直接處理的欄位（不用重新載入）
