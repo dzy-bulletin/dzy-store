@@ -5,6 +5,7 @@ import { esc, busy } from '../../js/ui.js';
 import { S, call, msgOf, shortOf, blankForm, blankItem, saveForm, getName, setName, refreshMem, todayISO } from './state.js';
 import { subtotal, planTotal, money } from './calc.js';
 import { openDoc } from './list.js';
+import { sortUnits } from '../../js/unit-order.js';
 
 function formState() { if (!S.form) S.form = blankForm(); return S.form; }
 
@@ -22,7 +23,7 @@ export async function renderForm(ctx) {
     if (!el.isConnected) return;
   }
   const F = formState();
-  const others = S.nodes.filter(n => !S.me || n.name !== S.me.name);
+  const others = sortUnits(S.nodes.filter(n => !S.me || n.name !== S.me.name), (n) => n.name);
   if (!F.to || !others.some(n => n.name === F.to)) F.to = '';
   const optHtml = ['<option value="">請選調入方</option>'].concat(others.map(n => `<option value="${esc(n.name)}"${n.name === F.to ? ' selected' : ''}>${esc(n.short)}</option>`)).join('');
   const editing = !!F.editNo;

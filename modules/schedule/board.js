@@ -2,6 +2,7 @@
 import { esc, busy, confirmBox } from '../../js/ui.js';
 import { timeText, segsOf, shiftMinutes, shiftCode, cellShift, cellShiftIds, isExtId, localCell, isEarlyShift as isEarly, isLateShift as isLate, daySide, needBySide } from './hours.js';
 import { api } from '../../js/api.js';
+import { sortUnits } from '../../js/unit-order.js';
 import { S, canEdit, loadAnnual, load, mutate, saveCellOpt, savesPending, writesIdle, movePeriod, WD, md, hm, DAY_LABEL, LEAVE_LABEL, call } from './state.js';
 import { weekday, periodEnd, todayTaipei, addDays } from './period.js';
 import { termAt, ptHolMove, LEAVES, NOTE_COLORS, noRHFor, pastBlankHint } from './rules.js';
@@ -63,7 +64,7 @@ export function renderBoard(ctx) {
   const shifts = Object.fromEntries(D.shifts.map((s) => [s.id, s]));
   const activeShifts = D.shifts.filter((s) => s.active);
   // 門市互相支援排班（2026-11-09）：allSh＝本店班別＋這家店的人支援別家門市的班（算個人工時、顯示格子）；shifts 只有本店的班（算當天人數、早晚、全店工時時，支援別店的班不算）
-  const extStores = D.extStores || [], extStat = D.extStations || {};
+  const extStores = sortUnits(D.extStores, (x) => x.code), extStat = D.extStations || {};
   const allSh = Object.assign({}, shifts, Object.fromEntries((D.extShifts || []).map((s) => [s.id, s])));
   const extStationsOf = (sid) => Object.values(extStat[sid.slice(0, sid.indexOf('.'))] || {});
   // 總部支援（2026-11-07）：總部同仁排到這家店的班，另列一區、唯讀、算進人數；門市名冊裡對到的支援帳號（ext）不列在一般同仁
@@ -204,7 +205,7 @@ export function renderBoard(ctx) {
   // 嵌入管理系統（?only=schedule）：頁頂原本的「姓名・門市　換店」併進來，同 12/15 考勤管理（modules/duty/dq-head.js）：多家店＝門市選單、只有一家＝店名；shell 那一行只留給讀屏（schedule.css body.sc-merged）
   const storeList = (() => { const l = ((ses && ses.stores) || []).filter((x) => x.schedule !== false); return ses && l.length && !l.some((x) => x.code === ses.code) ? [{ code: ses.code, name: ses.name }].concat(l) : l; })();
   const storeEl = !(EMBED && ONLY === 'schedule' && ses && ses.person) ? ''
-    : storeList.length > 1 ? `<select id="scStoreSel" class="sc-storesel" aria-label="門市">${storeList.map((x) => `<option value="${esc(x.code)}"${x.code === ses.code ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`
+    : storeList.length > 1 ? `<select id="scStoreSel" class="sc-storesel" aria-label="門市">${sortUnits(storeList, (x) => x.code).map((x) => `<option value="${esc(x.code)}"${x.code === ses.code ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`
     : `<span class="sc-store1" id="scStoreName">${esc((ses && ses.name) || '')}</span>`;
   const pubTxt = !pub ? '' : pub.kind === 'unpublish' && pub.status === 'sent' ? 'LINE 已撤下' : (PUB_TEXT[pub.status] || '');
   const stateTag = `<span class="tag sc-stag ${locked ? 'on' : ''}${pub && pub.status === 'failed' ? ' bad' : ''}" id="scLockTag" title="${esc((pub && pub.last_error) || '')}"><span id="scLockTxt">${locked ? '已鎖定' : '排班中'}</span>${pubTxt ? `<span id="scPubTag" class="sc-pub">${pubTxt}</span>` : ''}</span>`;
@@ -405,6 +406,8 @@ export function renderBoard(ctx) {
         : activeShifts.map((s) => `<option value="S:${esc(s.id)}">${esc(shiftCode(s.name))} ${esc(timeText(s))}</option>`).join('') + xW + otOpts + xH
         + (keepRH('R') ? '<option value="R">例假（一週一天，不能排班）</option>' : '') + (keepRH('H') ? '<option value="H">休息日（可以加班）</option>' : '') + LEAVES.map(([k, l]) => `<option value="L:${k}">${l}</option>`).join('')
         + (guoOk ? '<option value="L:國">國定假日假</option>' : '') + '<option value="CLEAR">清空</option>';
+      const hx = cur.endsWith(':H');      // 休息日出勤的格子：選單只有休息日出勤的班
+      const firstExt = !(cur && opts.includes(`value="${cur}"`)) && !(hx ? otOpts : activeShifts.length) && (D.extStores || []).flatMap(xList)[0];      // 本店沒有可選的班時，空格、選項裡已沒有的值，預設照原本是伺服器給的第一個支援班（選項排序後不跟著換）
       // 第二班（2026-11-07 Eason：同一天可再選一個既有班別；只能手動加，自動排班不會排）：第一格選了班別才能選
       const firstIsShift = cur.startsWith('S:');
       const x2 = extStores.map((x) => `<optgroup label="支援 ${esc(x.name)}">${xList(x).map((s) => `<option value="${esc(s.id)}"${s.id === c.shift2_id ? ' selected' : ''}>${esc(x.name)} ${esc(shiftCode(extLocalName(s)))} ${esc(timeText(s))}</option>`).join('')}</optgroup>`).join('');
@@ -413,7 +416,7 @@ export function renderBoard(ctx) {
       const hasX = extStores.length > 0 || isExtId(c.shift_id) || isExtId(c.shift2_id);
       const guoHere = !!(D.meta.ptGuo && ((D.ptGuoDays || {})[S.sel.emp] || []).includes(S.sel.date));      // 這格是計時國定日（開關開的門市才有 ptGuoDays）
       editor = `<div class="card sc-editor" id="scEditor">${head2}
-      <div class="row mt"><select id="scCellSel" aria-label="這一格要排什麼">${opts.replace(`value="${cur}"`, `value="${cur}" selected`)}</select>${hasX ? '<select id="scXSt" aria-label="支援門市的工作站" hidden></select>' : ''}${two}${hasX ? '<select id="scXSt2" aria-label="第二班支援門市的工作站" hidden></select>' : ''}
+      <div class="row mt"><select id="scCellSel" aria-label="這一格要排什麼">${opts.replace(`value="${firstExt ? 'S:' + esc(firstExt.id) + (hx ? ':H' : '') : cur}"`, '$& selected')}</select>${hasX ? '<select id="scXSt" aria-label="支援門市的工作站" hidden></select>' : ''}${two}${hasX ? '<select id="scXSt2" aria-label="第二班支援門市的工作站" hidden></select>' : ''}
       <button type="button" class="btn" id="scCellOk">套用</button><button type="button" class="btn ghost" id="scCellX">取消</button></div>${stRow}
       ${guoHere ? `<p class="hint mt" id="scGuoHint">${GUO_HINT}</p>` : ''}
       ${iss.length ? `<ul class="sc-list">${iss.map((r) => `<li class="lv-${toneOf(r)}">${esc(r.msg)}</li>`).join('')}</ul>` : ''}</div>`;

@@ -20,6 +20,7 @@ import { MODULES, ADMIN_TABS } from './registry.js';
 import { esc, busy, setMsg, applyUi } from './ui.js';
 import { applyTheme } from './theme.js';
 import { opTopHtml, bindOpTop } from './optop.js';
+import { sortUnits } from './unit-order.js';
 import { homeModel, homeHtml, todayLabel, todayHtml, chipsHtml, lowList, visibleCards } from './home-view.js';
 
 const app = document.getElementById('app');
@@ -613,7 +614,7 @@ function viewEmbedWait() {
 function viewSelect() {
   const main = frame(null, `<div class="page"><div class="lcard"><h1>選擇要進入的門市</h1><p class="muted">你的帳號可以進入下面這些門市，請選一家。</p>
     <div id="selErr" class="err" role="alert"></div>
-    ${PENDING.stores.map(x => `<button class="lbtn plain" type="button" data-store="${esc(x.code)}">${esc(x.name)}</button>`).join('')}
+    ${sortUnits(PENDING.stores, (x) => x.code).map(x => `<button class="lbtn plain" type="button" data-store="${esc(x.code)}">${esc(x.name)}</button>`).join('')}
     <div class="login-links"><button type="button" id="selCancel" class="linkbtn">取消</button></div></div></div>`);
   main.querySelectorAll('[data-store]').forEach(b => {
     b.onclick = () => busy(b, async () => {
@@ -636,7 +637,7 @@ function viewSwitch(s) {
   const list = onlyStores(s.stores);
   const main = frame(s, `${bannerHtml()}<div class="card"><h2>換店</h2><p class="hint">選一家要進入的門市；功能與權限會依你在那家店的設定重新計算。</p>
     <div id="swErr" class="err" role="alert"></div>
-    <div class="sw-list">${list.map(x => `<button class="btn ghost sw-btn" type="button" data-store="${esc(x.code)}"${x.code === s.code ? ' disabled' : ''}>${esc(x.name)}${x.code === s.code ? '（目前）' : ''}</button>`).join('')}</div></div>`, '', { cur: '', title: '換店' });
+    <div class="sw-list">${sortUnits(list, (x) => x.code).map(x => `<button class="btn ghost sw-btn" type="button" data-store="${esc(x.code)}"${x.code === s.code ? ' disabled' : ''}>${esc(x.name)}${x.code === s.code ? '（目前）' : ''}</button>`).join('')}</div></div>`, '', { cur: '', title: '換店' });
   main.querySelectorAll('[data-store]').forEach(b => {
     b.onclick = () => busy(b, async () => {
       try {

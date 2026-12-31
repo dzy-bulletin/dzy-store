@@ -4,6 +4,7 @@
 import { S, call, setStore, h, failBar, multiStores, rememberOne, pickedStore, tipText, reqTodo } from './state.js';
 import { ssoSwitch, setSession, toSession } from '../../js/auth.js';
 import { api } from '../../js/api.js';
+import { sortUnits } from '../../js/unit-order.js';
 import { EMBED } from '../../js/config.js';
 import { canSwitchStore, dutyStores } from './dq-head.js';
 
@@ -86,7 +87,7 @@ export function storeBar(ctx) {
   bar.append(h('label', 'dq-sr', '正在看的門市', { for: 'duStoreSel' }));
   const sel = h('select', null, null, { id: 'duStoreSel', 'aria-label': '門市' });
   sel.append(h('option', null, S.stores ? '請選門市…' : '讀取中…', { value: '' }));
-  for (const st of S.stores || []) {
+  for (const st of sortUnits(S.stores, (x) => x.code)) {
     const o = h('option', null, st.name + '（' + st.code + '）', { value: st.code });
     if (st.code === S.asStore) o.selected = true;
     sel.append(o);
@@ -124,7 +125,7 @@ export function personStoreBar(ctx) {
   const sel = h('select', null, null, { id: 'duStoreSel', 'aria-label': '門市' });
   sel.append(h('option', null, '全部門市（' + list.length + ' 家）', { value: 'ALL' }));
   const opts = list.some(x => x.code === s.code) ? list : [{ code: s.code, name: s.name }, ...list];
-  for (const st of opts) sel.append(h('option', null, st.name, { value: st.code }));
+  for (const st of sortUnits(opts, (x) => x.code)) sel.append(h('option', null, st.name, { value: st.code }));
   sel.value = S.all ? 'ALL' : s.code;
   // 換到別家店：換新登入、記住選擇，就地重畫（不重新載入：嵌在管理系統時重新載入會帶回預設的店）
   const switchTo = async (code) => {

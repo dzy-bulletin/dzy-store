@@ -3,6 +3,7 @@
 // 走跟核定工時同一個動作 mgr_req_void（void-req.js 兩頁共用；誰能作廢、鎖月、上一層主管的規則都在伺服器，這裡只決定要不要畫鈕、把後端訊息原文顯示出來）。
 // 資料：mgr_req_month {ym}（全部門市走 callAll）；換月份才重讀，其他篩選只在前端。對帳與合計的規則在 summary-calc.js（純函式）。
 import { S, call, callAll, h, tipText } from './state.js';
+import { sortUnits } from '../../js/unit-order.js';
 import { voidReq, canVoidReqRow, VOID_PLACEHOLDER, VOID_NEED_REASON, VOID_DAY_WARN, VOID_DAY_MAYBE, VOID_UPPER_BTN, VOID_UPPER_TIP } from './void-req.js';      // 作廢已核准的單（核定工時同一套，2026-12-07）
 import { xLine, MONTH_TAIL } from './mirror-line.js';      // 資料更新於（整月申請從副本給時，2026-11-20）
 import { taipeiToday, tsLabel, shortDate } from './calc.js';
@@ -187,7 +188,7 @@ function drawBar(bar, out) {
   const fs = h('div', 'fld sm-f sm-f-wide'); fs.append(h('label', null, '門市'));
   if (S.all) {
     const box = h('div', 'sm-checks');
-    for (const x of st.storeList || []) {
+    for (const x of sortUnits(st.storeList, (x) => x.code)) {
       const lab = h('label', 'sm-chk'), c = h('input', 'sm-store', null, { type: 'checkbox', 'data-k': x.code });
       c.checked = !st.f.stores || st.f.stores.indexOf(x.code) >= 0;
       c.onchange = () => { const on = [...box.querySelectorAll('.sm-store')].filter(i => i.checked).map(i => i.dataset.k); st.f.stores = on.length === (st.storeList || []).length ? null : on; drawOut(out); };

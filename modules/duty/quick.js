@@ -25,6 +25,7 @@ import * as KT from './kuangzhi-text.js';      // 曠職（2026-11-26）：伺�
 import { roText } from './ro-text.js';      // 按不到「重新核定」的人看到的指示句（2026-12-28）
 import { reasonDefault, relaxNote, fillReasonDefault } from './ux4.js';      // 考勤第 4 批（2026-12-02）：A03 原因預設、A01 先放行的那句
 import { confirmBox } from '../../js/ui.js';      // 審單出勤試算（2026-11-25，伺服器開關開著才有 ot_check）
+import { sortUnits } from '../../js/unit-order.js';
 
 // 總開關：改成 false、重新發布網站，手機也回到舊畫面（不必動別的）
 export const QUICK_ON = true;
@@ -1430,7 +1431,7 @@ export function renderQuick(ctx) {
         const hr = h('input', 'dq-ph', null, { type: 'number', step: '0.25', min: '0.25', max: '24', placeholder: '出差時數', 'aria-label': '出差時數' });
         hr.value = u.ph || ''; hr.oninput = () => { u.ph = hr.value; };
         const pl = h('select', 'dq-ppl', null, { 'aria-label': '出差地點' });
-        [['', '出差地點'], ...TRIP_PLACES.map((v) => [v, v]), [TRIP_OTHER, '其他（自己填）']].forEach(([v, t]) => pl.append(h('option', null, t, { value: v })));
+        [['', '出差地點'], ...sortUnits(TRIP_PLACES).map((v) => [v, v]), [TRIP_OTHER, '其他（自己填）']].forEach(([v, t]) => pl.append(h('option', null, t, { value: v })));
         pl.value = u.ppl || ''; pl.onchange = () => { u.ppl = pl.value; render(); };
         box.append(hr, pl);
         if (u.ppl === TRIP_OTHER) { const po = h('input', 'dq-ppo', null, { type: 'text', maxlength: '40', placeholder: '其他地點（例如：廠商）', 'aria-label': '其他出差地點' }); po.value = u.ppo || ''; po.oninput = () => { u.ppo = po.value; }; box.append(po); }

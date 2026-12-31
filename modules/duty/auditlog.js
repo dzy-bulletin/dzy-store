@@ -1,6 +1,7 @@
 // 核定紀錄（2026-11-04）：誰在什麼時候核了什麼——工時核定（含重核）、申請的送出／核准／退回／取消／作廢、裝置核准／拒絕。
 // 資料：mgr_req_month 的 log 欄位（和申請單彙整同一支，伺服器已依人過濾）；換月份才重讀，其他篩選只在前端。只讀。
 import { S, call, callAll, h, tipText } from './state.js';
+import { sortUnits } from '../../js/unit-order.js';
 import { taipeiToday, tsLabel, shortDate } from './calc.js';
 import { defaultYm, ymAdd, ymLabel, xlsSafe } from './summary-calc.js';
 import { css, loadXlsx } from './summary.js';
@@ -76,7 +77,7 @@ function drawBar(bar, out) {
   if (S.all) {
     const fs = h('div', 'fld sm-f sm-f-wide'); fs.append(h('label', null, '門市'));
     const box = h('div', 'sm-checks');
-    for (const x of st.storeList || []) {
+    for (const x of sortUnits(st.storeList, (x) => x.code)) {
       const lab = h('label', 'sm-chk'), c = h('input', 'sm-store', null, { type: 'checkbox', 'data-k': x.code });
       c.checked = !st.f.stores || st.f.stores.indexOf(x.code) >= 0;
       c.onchange = () => { const on = [...box.querySelectorAll('.sm-store')].filter(i => i.checked).map(i => i.dataset.k); st.f.stores = on.length === (st.storeList || []).length ? null : on; drawOut(out); };

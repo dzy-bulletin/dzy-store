@@ -3,6 +3,7 @@
 import { esc } from '../../js/ui.js';
 import { timeText, shiftCode } from './hours.js';
 import { api } from '../../js/api.js';
+import { sortUnits } from '../../js/unit-order.js';
 import { addDays, weekday, todayTaipei, periodNo, periodStart, label, diffDays } from './period.js';
 import { LEAVES, ptHolMove } from './rules.js';
 import { noteAction } from './pcache.js';
@@ -67,7 +68,7 @@ export function secondHtml(shifts, cur, firstVal, id, stores) {
 export const HQ_LEAVES = ['特', '事', '補'];
 /** 格子可選的內容（班別、休息日、休息日加班（班別，2026-11-03 Eason：總部、央廚都照門市正職）、例假、HQ_LEAVES 假別、國定假日假） */
 // 門市班（總部出差＋門市班，2026-11-07）：每家門市一組 optgroup，值「S:門市代號.班別」；ot＝休息日加班那一組（值「O:門市代號.班別」，2026-11-20）
-export const storeGroups = (stores, prefix, ot) => (stores || []).map((x) => `<optgroup label="${esc(x.name)}（門市${ot ? '・休息日加班' : ''}）">${x.shifts.map((s) => `<option value="${prefix}${esc(s.id)}">${esc(x.name)} ${esc(shiftCode(s.name))} ${esc(timeText(s))}${ot ? '（休息日加班）' : ''}</option>`).join('')}</optgroup>`).join('');
+export const storeGroups = (stores, prefix, ot) => sortUnits(stores, (x) => x.code).map((x) => `<optgroup label="${esc(x.name)}（門市${ot ? '・休息日加班' : ''}）">${x.shifts.map((s) => `<option value="${prefix}${esc(s.id)}">${esc(x.name)} ${esc(shiftCode(s.name))} ${esc(timeText(s))}${ot ? '（休息日加班）' : ''}</option>`).join('')}</optgroup>`).join('');
 export const isExt = (id) => typeof id === 'string' && id.indexOf('.') > 0;
 // noRH＝這天是平日國定假日／補假日、而且伺服器開關開著（selfLoad／fixedLoad 回 holNoRH）：不列例假、休息日、休息日加班（伺服器存檔照樣擋；
 //   原本就排成這幾種的格子照列原值，畫面才看得到。Eason 2026-11-23）
@@ -80,7 +81,9 @@ export function cellOptions(shifts, cur, withClear, stores, noRH) {
     + (!noRH || /^O:.+\./.test(cur || '') ? storeGroups(stores, 'O:', true) : '')      // 總部同仁休息日去門市支援加班（2026-11-20 Eason）：存 {t:'H', s:'門市代號.班別'}，格子顯示門市班名＋橘色「休加」
     + (keep('R') ? '<option value="R">例假</option>' : '') + LEAVES.filter(([k]) => HQ_LEAVES.includes(k)).map(([k, l]) => `<option value="L:${k}">${l}</option>`).join('') + '<option value="L:國">國定假日假</option>'      // 假別順序同門市（rules.js LEAVES）；目前只開特休、事假、補休（2026-12-01 Eason「先給我事假就好」），之後要加就在 HQ_LEAVES 補代號
     + (withClear ? '<option value="CLEAR">清空</option>' : '');
-  return cur ? o.replace(`value="${esc(cur)}"`, `value="${esc(cur)}" selected`) : o;
+  const first = !(cur && o.includes(`value="${esc(cur)}"`)) && !shifts.length && (stores || []).flatMap((x) => x.shifts)[0];      // 沒有自己的班別時，空格、選項裡已沒有的值，預設照原本是伺服器給的第一個門市班（選項排序後不跟著換）
+  const sel = first ? 'S:' + first.id : cur;
+  return sel ? o.replace(`value="${esc(sel)}"`, `value="${esc(sel)}" selected`) : o;
 }
 
 /** 平日（週一到週五）的國定假日或補假日，而且伺服器開關開著：D＝selfLoad／fixedLoad 的回應（holidays 是「日期→名稱」，已含補假）。

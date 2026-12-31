@@ -32,6 +32,7 @@ import { isRecent, RECENT_TEXT } from './check-nowait.js';
 import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：別家這天的單、要重核；伺服器沒附就一個字都不多      // 核定前檢查不等副本（2026-12-04）：剛有異動的人卡片多一行提示
 import * as RT from './reopen-text.js';      // 補單核准後打回待核定（2026-11-26，另起一行）
 import { roText, panelSub, panelHead } from './ro-text.js';      // 按不到「重新核定」的人看到的指示句（2026-12-28）
+import { sortUnits } from '../../js/unit-order.js';
 
 // 2026-11-15 考勤核定合成一頁時間軸（docs/duty-timeline/）：所有人都用新頁（quick.js）；舊的完整頁只留系統管理員從新頁最下面切回，
 // 到 FULL_UNTIL 為止當緊急備用（Eason 定 14 天），之後連程式一起刪。卡片的編輯（buildCard）搬進新頁的「細調」，所以這支檔留著。
@@ -1421,7 +1422,7 @@ function buildCard(emp, date, bopt) {
     const hr = h('input', 'du-proxy-h', null, { type: 'number', step: '0.25', min: '0.25', max: '24', placeholder: '時數', 'aria-label': '時數' });
     // 出差地點（2026-11-17）：跟 LINE 申請頁同一份下拉，地點只記在出差單上；2026-11 薪資起出差不另發餐費（不分地點）
     const plPick = h('select', 'du-proxy-plpick', null, { 'aria-label': '出差地點' });
-    [['', '出差地點'], ...TRIP_PLACES.map(v => [v, v]), [TRIP_OTHER, '其他（自己填）']].forEach(([v, t]) => plPick.append(h('option', null, t, { value: v })));
+    [['', '出差地點'], ...sortUnits(TRIP_PLACES).map(v => [v, v]), [TRIP_OTHER, '其他（自己填）']].forEach(([v, t]) => plPick.append(h('option', null, t, { value: v })));
     const pl = h('input', 'du-proxy-pl', null, { type: 'text', maxlength: '40', placeholder: '其他地點（例如：廠商）', 'aria-label': '其他出差地點' });
     const la = h('span', 'du-proxy-la'), lb = h('span', 'du-proxy-lb');
     // 加班第二～第四段（2026-11-18 一次填兩段；2026-11-21 加班最多四段）：只有加班單有；多段送出後打卡端拆成好幾張、標同一次送出。請假、出差本來只填時數，不分段（Eason N3）
