@@ -54,7 +54,7 @@ function pendingClose() {
   const t = taipeiDay(), y = +t.slice(0, 4), m = +t.slice(5, 7);
   if (+t.slice(8, 10) <= 5) return '';
   const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
-  return S.lockedMonths.indexOf(prev) >= 0 ? '' : String(+prev.slice(5, 7));
+  return S.lockedMonths.indexOf(prev) >= 0 ? '' : prev;
 }
 function recentHtml() {
   const rows = S.rows.filter(r => r.status !== '作廢')
@@ -67,7 +67,7 @@ function recentHtml() {
 }
 function todoHtml() {
   const m = pendingClose();
-  return m ? `<span class="cbx-st">待辦</span><span class="cbx-tt">${m} 月還沒月結</span><a class="cbx-link" id="cbCloseLink" href="#/cashbook/close">去月結 ›</a>` : '';
+  return m ? `<span class="cbx-st">待辦</span><span class="cbx-tt">${+m.slice(5, 7)} 月還沒月結</span><a class="cbx-link" id="cbCloseLink" href="#/cashbook/close/${m}">去月結 ›</a>` : '';
 }
 
 export function renderEntry(ctx) {

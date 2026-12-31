@@ -404,8 +404,11 @@ const payFailedOf = o => (o && Array.isArray(o.pay_failed) ? o.pay_failed.filter
 const withHome = (roster, o) => {
   const hp = (o && Array.isArray(o.home_people) ? o.home_people : []).filter(p => p && typeof p.emp_id === 'string' && p.emp_id);
   if (!hp.length) return roster;
-  const ids = new Set(hp.map(p => p.emp_id));
-  return roster.filter(r => !ids.has(String(r.emp_id))).concat(hp.map(p => ({ emp_id: p.emp_id, name: p.name || p.emp_id, active: p.active !== false })));
+  // self＝登入者本人那筆（只補姓名）：名冊已有本人就不加；帶著 self 讓 compBankRows 不把它算成「有名冊」
+  const have = new Set(roster.map(r => String(r.emp_id)));
+  const add = hp.filter(p => !(p.self === true && have.has(p.emp_id)));
+  const ids = new Set(add.map(p => p.emp_id));
+  return roster.filter(r => !ids.has(String(r.emp_id))).concat(add.map(p => Object.assign({ emp_id: p.emp_id, name: p.name || p.emp_id, active: p.active !== false }, p.self === true ? { self: true } : {})));
 };
 
 function totCards(t) {

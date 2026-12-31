@@ -585,7 +585,12 @@ function classifyRaw(inp) {
     if (r.kind === 'leave' || r.kind === 'trip') {
       // 班表休假日＋沒打卡＋一張整天假單（有時數）：照假單核定，可一鍵（2026-11-14 Eason：呂小明排休那天請喪假 8 小時；班表沒有喪假可排，只能排休）
       const offLeave = pv.mode === 'off' && !emp.plan.away && r.kind === 'leave' && !r.start && Number(r.hours) > 0;
-      if (pv.mode !== 'plan' && !offLeave) return full('排休或沒班表又有' + (r.kind === 'trip' ? '出差單' : '假單'), '這天不是上班日，要自己核對');
+      if (pv.mode !== 'plan' && !offLeave) {
+        // 標籤照實際情況分開寫（2026-12-30，原本一律「排休或沒班表」）。只改字：分類、按鈕不變
+        const dt = emp.plan && emp.plan.day_type, noPlan = pv.mode !== 'off';
+        const why = pv.mode === 'default' ? '只有預設班表' : noPlan ? '沒班表' : emp.plan.away ? '排在門市上班' : dt === 'R' ? '例假' : dt === 'L' ? '班表請假' : '排休';
+        return full(why + '又有' + (r.kind === 'trip' ? '出差單' : '假單'), noPlan ? '這天沒有排班表，要自己核對' : '這天不是上班日，要自己核對');
+      }
       if (r.kind === 'trip' && !(Number(r.hours) > 0)) return full('出差單沒有時數', '整天出差要填時數，請按「手動修改」處理');
       if (r.kind === 'leave' && !r.start && !(Number(r.hours) > 0)) return full('假單沒有時數', '假單時數空白或 0，請按「手動修改」核對');      // 比照出差（2026-11-17）：原本時數空白或 0 也能一鍵「核定通過」0 小時
       if (r.start) return timed(full('部分時段' + (r.kind === 'trip' ? '出差' : '請假'), '有填時段，要自己核對時數'), true);

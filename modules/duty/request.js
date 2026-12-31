@@ -3,7 +3,7 @@
 // 照 ~/mala-clock-in manager.html（feature/requests-qr）的 loadPendingRequests／buildReqItem 搬，文案不改；外觀換成營運系統風格。
 // 核准申請「不會」直接寫入核定：只是讓那天的核定頁先幫主管填好，主管核定那天時確認送出才算數（見 approve.js 的 __applyReq）。
 import * as UX from './ux-b1.js';      // 考勤第 1 批（2026-12-02）：批次核准摘要列
-import { S, call, callAll, h, failBar, failedStores, setReqBadge, loadLeave, leaveFor, supportTag, reqShown, reqCanDecide } from './state.js';
+import { S, call, callAll, h, failBar, failedStores, setReqBadge, loadLeave, leaveFor, supportTag, reqShown, reqCanDecide, reqRejectOnly, reqViewOnlyN } from './state.js';
 import { watchJob } from './bg.js';
 import * as XT from './xdoc-text.js';      // 跨店出差重疊補強（2026-12-10）：伺服器附 xover 才有；沒有就一個字都不多
 import { tsLabel, shortDate, punchEvidence, compBalanceNote, reqQuotaBlock, reqWarnLines, REQ_KIND_LABEL, REQ_BATCH_MAX } from './calc.js';
@@ -22,7 +22,7 @@ export function renderRequest(ctx) {
     const listP = (S.all ? callAll('mgr_req_pending') : call('mgr_req_pending')).then((r) => {
       if (!el.isConnected) return;
       box.innerHTML = '';
-      const items = reqShown(r.items), todoN = items.filter(reqCanDecide).length, roN = items.length - todoN;      // 數字只算按得下去的；只能看的照列（2026-11-10）
+      const items = reqShown(r.items), todoN = items.filter(reqCanDecide).length, roN = reqViewOnlyN(items);      // 數字只算按得下去的；只能看的照列（2026-11-10）
       const mine = (Array.isArray(r.items) ? r.items : []).filter(it => it && it.self === true);      // 店長本人自己送的：送上層審核中，放最下面、不算數字（2026-10-29 Eason 4A）
       setReqBadge(todoN);
       failedStores(box, r.failed, load);           // 全部門市，或總部那組併進來的別家：讀不到的店標出來，其他照常審           // 全部門市：讀不到的店標出來，其他店照常審
@@ -294,6 +294,7 @@ function buildItem(it, card, title, onDone, onBusy) {
   const l1 = h('div', 'du-rq-l1'), who = h('span', 'du-rq-who');
   const isProxy = it.upper_kind === 'director' || !!it.proxy_by;      // 主管代開（2026-11-06）：只有總監層級能核，伺服器給 can_decide
   const canDecide = reqCanDecide(it);      // 不在名單（只看）：沒有勾選、核准、退回、看附件，改顯示「唯讀」；忘刷單看工時名單（2026-11-04）、代開看伺服器的 can_decide；跟分頁數字同一個判斷
+  const rejectOnly = reqRejectOnly(it);      // 人資考勤代理看主管代開的單（2026-12-30）：伺服器只准退回、作廢；沒有核准鈕、不能勾批次、不算待辦
   const upOn = it.upper === true && (it.kind !== 'miss' || isProxy);      // 忘刷單歸打卡店店長（2026-11-04），打卡端的「部門同仁／值班主管本人」標記不套用
   const pick = h('input', 'du-rq-pick', null, { type: 'checkbox', 'aria-label': '勾選 ' + it.name + ' ' + it.summary });
   pick.onchange = () => syncBatch(card);
@@ -346,8 +347,8 @@ function buildItem(it, card, title, onDone, onBusy) {
   const qBlock = canDecide && quotaTrusted(it.store) ? reqQuotaBlock(leaveFor(it.store), it) : '';      // 生理假／家庭照顧假額度用完不能核准（2026-11-10 Eason）；事假不擋。額度還沒到／標過期／太舊＝這裡先不停用，按核准時才即時重讀判斷（2026-12-10）
   el.__quotaBlock = qBlock;
   if (qBlock) { ok.disabled = true; ok.title = qBlock; acts.append(h('span', 'du-rq-upper du-rq-quota', qBlock)); }
-  if (canDecide) acts.append(ok, no); else acts.append(h('span', 'du-ro', upOn ? (isProxy ? '等總監審核' : upperIsDept(it) ? '原單位主管審核中' + (it.support_from ? '（' + it.support_from + '）' : '') : '等上一層主管審核') : '唯讀'));
-  if (it.attach_id && canDecide) {
+  if (canDecide) acts.append(ok, no); else if (rejectOnly) acts.append(h('span', 'du-rq-upper', '由總監層級核准，你可以退回'), no); else acts.append(h('span', 'du-ro', upOn ? (isProxy ? '等總監審核' : upperIsDept(it) ? '原單位主管審核中' + (it.support_from ? '（' + it.support_from + '）' : '') : '等上一層主管審核') : '唯讀'));
+  if (it.attach_id && (canDecide || rejectOnly)) {
     const at = h('button', 'du-rq-att btn ghost', '看附件', { type: 'button' });
     at.onclick = async () => {
       at.disabled = true; at.textContent = '載入中…';

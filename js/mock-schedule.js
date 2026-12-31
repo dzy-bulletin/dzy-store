@@ -542,7 +542,7 @@ async function scheduleRun(action, me, b, db, s, hooks) {
       st.staff.push({ emp_id: e, name, hire_date: h.hire_date, leave_date: null, birthday: h.birthday || null, phone: h.phone || null, sort: st.staff.length });
       st.terms[e] = [{ from_date: '2026-10-04', kind: h.kind, target_min: h.target_min == null && h.kind === 'ft' ? 9600 : h.target_min, week_min: h.week_min == null ? null : h.week_min, same_days: h.same_days ? 1 : 0, allowed_shifts: (h.allowed_shifts || []).filter((x) => st.shifts[x]),
         allowed_shifts_hol: (h.allowed_shifts_hol || []).filter((x) => st.shifts[x]), backup: h.backup ? 1 : 0 }];
-      return ok({ emp_id: e, name, clock: clockAlias !== null, clockStore: clockAlias, key });
+      return ok(Object.assign({ emp_id: e, name, clock: clockAlias !== null, clockStore: clockAlias, key }, clockAlias !== null && st.staffLink ? { staff_link: st.staffLink } : {}));   // staffLink：測試用，模擬管理系統對照結果（正式由 server addHire 回）
     }
     case 'saveTerm': {
       const t = b.term || {};

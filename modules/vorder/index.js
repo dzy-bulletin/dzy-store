@@ -392,10 +392,12 @@ function bind() {
   };
   list.oninput = e => {
     const el = e.target, k = el.closest('.vo-it').dataset.k;
+    const note = C.qtyNotice(el.value);
     let s = C.cleanQtyInput(el.value);
     if (Number(s) > C.QTY_MAX) s = String(C.QTY_MAX);      // 超過上限直接改成 999
     if (s !== el.value) el.value = s;
     setQty(k, s);
+    if (note) toast(note);      // 被改掉（負號、超過上限…）要講
   };
   list.onchange = e => { const row = e.target.closest('.vo-it'); if (row) e.target.value = M.draft.q[row.dataset.k] || ''; };      // 離開輸入框只整理數字，不重畫清單
   on('vo-find', 'oninput', e => { M.find = e.target.value; paintList(); });

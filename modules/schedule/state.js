@@ -17,7 +17,7 @@ const PEND = pendingCells();         // 樂觀更新還沒回來的格子（auto
 function setData(D) { S.raw = D || null; S.data = PEND.apply(D || null); }
 export function reset(key) {
   cacheClear(PC); PEND.clear(); S.raw = null;
-  S.key = key; S.nav = null; S.period = null; S.data = null; S.loading = null; S.sel = null; S.view = null; S.day = null; S.msg = ''; S.err = ''; S.goTab = null;
+  S.key = key; S.nav = null; S.period = null; S.data = null; S.loading = null; S.sel = null; S.view = null; S.day = null; S.msg = ''; S.err = ''; S.msgNotes = null; S.goTab = null;
   S.annual = undefined; S.annualP = null; S.ckOpen = false; S.noteSel = null;      // 排班前檢查清單的展開狀態、打開中的備註框都不跨店
 }
 /** 剩餘特休（薪資系統，{emp_id: 天}）：班表畫好後另外抓、抓到再重畫；整個登入期間抓一次，抓不到就不顯示（2026-10-12 Eason） */

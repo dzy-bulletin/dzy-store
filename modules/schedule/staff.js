@@ -138,9 +138,18 @@ export function renderStaff(ctx) {
       </div></div>`;
 
   const staffMsg = S.staffMsg; S.staffMsg = '';
+  // 新增後有沒有對上管理系統的同仁名單（伺服器回 staff_link）：沒對上的人主管在考勤核定看不到，要講清楚下一步
+  const hireLinkNote = (x) => {
+    const go = `<a href="${DZY_ORIGIN}/#/staff" target="_blank" rel="noopener">管理系統「同仁名單」</a>`;
+    if (x.staffLink === 'linked') return '<br><span id="hiLinkNote" data-link="linked">也對上管理系統的同仁名單了，主管可以在考勤核定看到他。</span>';
+    if (x.staffLink === 'not_found') return `<div class="note warn mt" id="hiLinkNote" data-link="not_found"><b>還差一步：同仁名單沒有「${esc(x.name)}」。</b>請到${go}新增他（姓名打一樣、單位選這家店），系統會自動接上剛建好的打卡帳號。沒做之前，主管在考勤核定看不到他、不能核定時數。</div>`;
+    if (x.staffLink === 'review') return `<div class="note warn mt" id="hiLinkNote" data-link="review"><b>還差一步：請通知總部確認打卡對照。</b>同仁名單有同名的「${esc(x.name)}」，但系統不能確定是同一個人（例如單位不同、同名兩位以上、或他是主管職）。總部在管理系統「打卡對照」確認之前，主管在考勤核定看不到他、不能核定時數。</div>`;
+    if (x.staffLink === 'unknown') return `<div class="note warn mt" id="hiLinkNote" data-link="unknown"><b>還差一步：管理系統沒有回應，還不知道有沒有對上同仁名單。</b>請晚點到${go}看有沒有「${esc(x.name)}」：沒有就新增他；已經有的話請通知總部確認打卡對照。沒對上之前，主管在考勤核定看不到他、不能核定時數。</div>`;
+    return '<br>這是備案新增：請通知總部到管理系統把他建檔，他才能認領管理系統帳號。';
+  };
   const hired = S.hireResult; S.hireResult = null;
   const hiredHtml = !hired ? '' : `<div class="card sc-hidone"><div class="okmsg" id="hiDone" role="status">✓ 已新增 <b>${esc(hired.name)}</b>（編號 ${esc(hired.emp_id)}）${hired.clock ? '，打卡帳號也建好了。請他打開 LINE「鼎兆元打卡」，第一次打卡時<b>人在店裡</b>、輸入全名綁定。' : '。'}
-      <br>這是備案新增：請通知總部到管理系統把他建檔，他才能認領管理系統帳號。
+      ${hireLinkNote(hired)}
       <br>接著：這一期還沒鎖定就到「班表」按自動排班；已經鎖定要先解除鎖定（LINE 上那一期會暫時撤下）→ 自動排班 → 沒有紅字再鎖定。${hired.link ? '<br>舊版專屬打卡連結（沒用 LINE 打卡的人才需要）在右上角「更多 ⋯」裡。' : ''}</div></div>`;
   const linkItem = hired && hired.link ? `<details class="sc-mi-d" id="hiLinkBox"><summary>舊版專屬打卡連結（沒用 LINE 打卡的人才需要）</summary><p class="hint">用 Safari 開 → 加入主畫面，以後都從主畫面進。</p><span class="du-link" id="hiLink">${esc(hired.link)}</span> <button type="button" class="btn sm ghost" id="hiCopy">複製連結</button></details>` : '';
   const hintTxt = noClock ? '這家店沒有打卡系統，同仁只存在排班裡。' : noDuty ? '這家店還沒開通「出勤核定」，同仁名單不會跟打卡系統同步，也不能新增同仁；需要的話請管理者開通。' : '姓名與在職跟打卡系統的名冊同步（以打卡的員工編號對人）。';
@@ -298,7 +307,7 @@ export function renderStaff(ctx) {
         const r = await call('addHire', { hire: { name, hire_date: g('#hiHire').value, kind: g('#hiKind').value, target_min: hrs(g('#hiTarget').value), week_min: hrs(g('#hiWeek').value),
           same_days: g('#hiSame').checked, birthday: g('#hiBday').value || null, phone: g('#hiPhone').value || null, allowed_shifts: [...p.querySelectorAll('.hi-al:checked')].map((x) => x.value),
           allowed_shifts_hol: [...p.querySelectorAll('.hi-alh:checked')].map((x) => x.value), backup: g('#hiKind').value === 'pt' && g('#hiBk').checked } });
-        S.hireResult = { name: r.name, emp_id: r.emp_id, clock: r.clock, link: r.clock && r.key ? clockLink(r.clockStore, r.key) : '' };
+        S.hireResult = { name: r.name, emp_id: r.emp_id, clock: r.clock, staffLink: r.staff_link || '', link: r.clock && r.key ? clockLink(r.clockStore, r.key) : '' };
         S.stAdd = false; S.hiOpen = false;
         await load(); ctx.rerender();
       } catch (e) { say(box, e.code === 'NOT_FOUND' ? '伺服器還沒更新到這個功能，請先到「出勤核定 › 員工名冊」建打卡帳號，再回來補報到日與身分。' : e.message, true); }

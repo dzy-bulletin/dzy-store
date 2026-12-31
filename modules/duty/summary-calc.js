@@ -204,6 +204,7 @@ export function compBankRows(stores) {
   return (stores || []).map(st => {
     const q = (st.opts && st.opts.quotas) || {};
     const ros = new Map((Array.isArray(st.roster) ? st.roster : []).map(r => [String(r.emp_id), r]));
+    const listed = [...ros.values()].some(r => !r.self);      // 有沒有名冊（只補進來的本人不算，免得名冊空的時候同店其他人被當成離職）
     let any = false;
     const rows = [];
     for (const [emp, byCode] of Object.entries(q)) {
@@ -211,7 +212,7 @@ export function compBankRows(stores) {
       if (!c) continue;
       any = true;
       if (!c.allowed) continue;                                        // 計時同仁沒有補休
-      const r = ros.get(String(emp)), active = r ? String(r.active).toLowerCase() !== 'false' && r.active !== false : !ros.size;      // 名冊讀不到：分不出在不在職，一律當在職
+      const r = ros.get(String(emp)), active = r ? String(r.active).toLowerCase() !== 'false' && r.active !== false : !listed;      // 名冊讀不到：分不出在不在職，一律當在職
       const ot = r2(Number(c.ot_h) || 0), used = r2(Number(c.used_h) || 0), bal = r2(c.balance_h != null ? Number(c.balance_h) || 0 : ot - used);
       if (!active && !ot && !used) continue;
       const nm = r && r.name ? String(r.name) : (st.names && st.names.get(String(emp))) || String(emp);

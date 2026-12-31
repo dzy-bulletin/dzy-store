@@ -252,6 +252,13 @@ export function analyzePeriods(periods) {
   return { segs, totalH, warnings };
 }
 
+/** 手動修改時段重疊時要寫給主管看的話（哪兩段、怎麼改）；沒重疊回 ''（2026-12-30）。
+ *  判斷就是上面 analyzePeriods 那一套（它的警告原文不變），這裡只把它挑出來換成「改好才能送出」的說法：打卡系統本來就不收重疊的時段 */
+export function overlapReason(periods) {
+  const pairs = analyzePeriods(periods).warnings.filter(w => w.indexOf('時段重疊') >= 0).map(w => w.replace(/^・/, '').replace(/ 時段重疊.*$/, ''));
+  return pairs.length ? '時段重疊：' + pairs.join('；') + '。請改掉其中一段的上班或下班時間（或按「－」移除那一段），改好才能送出核定' : '';
+}
+
 // manager.html:1244–1250：帶出主管填過的遲到分鐘（系統自動判的不填）。「主管認定不計遲到」＝0
 export function lateFromStatus(statusText) {
   const st = String(statusText || '');

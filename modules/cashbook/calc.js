@@ -25,3 +25,14 @@ export function summarize(rows) {
 }
 
 export function money(n) { return (n < 0 ? '-' : '') + '$' + Math.abs(Math.round(n)).toLocaleString('en-US'); }
+
+/* 月結月份（只給畫面用）：網址第三段的月份（#/cashbook/close/2026-11），首頁與記帳頁的「還沒月結」待辦帶著它進月結分頁。格式不對回空字串。 */
+export function monthFromHash(hash) {
+  var m = /^#\/cashbook\/close\/(\d{4}-(0[1-9]|1[0-2]))$/.exec(String(hash || ''));
+  return m ? m[1] : '';
+}
+/* '2026-11' → '2026 年 11 月' */
+export function monthLabel(ym) {
+  var p = String(ym || '').split('-');
+  return Number(p[0]) + ' 年 ' + Number(p[1]) + ' 月';
+}

@@ -460,6 +460,7 @@ const TIMEOUT_HINT = '檢查逾時（打卡系統回得比較慢）。可以直�
 const HALF_TRIP_HINT = '別店也有打卡，沒有照班表補其他時段；這裡另外有上班，請自己加一段';      // 2026-12-28 半天出差
 const HALF_TRIP_OWN = '別店也有打卡，上班時段只照這裡的打卡，沒有照班表補其他時段';
 const STALE_TITLE = '時段剛改過，檢查完才能送出';
+const OVERLAP_TITLE = '時段重疊：改好時段才能送出核定';      // 2026-12-30：填出重疊時段不給送（原本只紅字提醒，按鈕寫「仍要核定」、旁邊還可能亮綠燈）
 const CHECK_DEBOUNCE_MS = 350;      // 改了時段後停手多久才問打卡系統（2026-11-20 由 1000 縮短；畫面上的「檢查中…」是當下就標）
 function runChecks(box, date, current) {
   const cards = [].filter.call(box.querySelectorAll('.du-card'), c => c.__checkItem);
@@ -961,6 +962,8 @@ function buildCard(emp, date, bopt) {
   if (whyEl) whyEl.hidden = true;
   const setWhy = t => { if (!whyEl) return; whyEl.textContent = t || ''; whyEl.hidden = !t; };      // 不能送出時畫在送出鈕下面的一句話（原本只是按鈕的 title 提示）
   const curHours = () => { const { total, filled } = C.sumPeriods(readRows()), th = tripH(); return filled || th ? C.round2(total + th) : null; };
+  // 時段重疊（2026-12-30）：回「哪兩段、怎麼改」那句；沒重疊、只能看的卡回 ''
+  const overlapNow = () => (readOnly ? '' : C.overlapReason(readRows().filter(r => r.start && r.end)));
   // 考勤第 1 批 A16、A17、A18（2026-12-02）：原本送出時才跳的確認框改成送出鈕上方的頁內提示（隨時段、假別即時更新）；有 ⚠ 時送出鈕寫「仍要核定 N 小時」
   const noteEl = h('div', 'du-prenote', null, { role: 'status' }); noteEl.hidden = true;
   let warnOn = false;
@@ -974,6 +977,7 @@ function buildCard(emp, date, bopt) {
       if (C.personalOver(d0, q0)) leaveNotes.push(C.personalOverText(emp.name, q0));
     }
     const t2 = tripH(), tot = periods.length ? C.analyzePeriods(periods) : null, cw = periods.length ? C.contBreakWarn(periods) : null;
+    if (tot) tot.warnings = tot.warnings.filter(w => !w.includes('時段重疊'));      // 重疊不給送出，只留 paintNote 那一句（哪兩段、怎麼改），不再並排「會重複計算」（2026-12-30）
     const pn = UX.preNotes({ name: emp.name, periods, leaves: lv, lvText: C.leavesText(lv), tripH: t2, totals: tot, halfTrip: t2 > 0 && t2 < C.FT8_H && (card.__dayReqs || []).some(r => C.reqApproved(r) && r.kind === 'trip' && r.start && r.end),
       dayOver: tot ? C.dayLoadOver(emp, tot.totalH + t2, lv) : false, dayOverText: C.dayOverText(emp), contText: cw ? C.contBreakText(cw) : '',
       dupLine: C.dupConfirmLine(dupGroups, dupPicks), openSeg: hasOpenSeg, leaveNotes });
@@ -989,7 +993,9 @@ function buildCard(emp, date, bopt) {
     n.info.forEach(t => noteEl.append(h('div', 'du-prenote-info', t)));
     n.red.forEach(t => noteEl.append(h('div', 'du-prenote-red', t)));
     n.plain.forEach(t => noteEl.append(h('div', 'du-xdoc du-night-note', t)));
-    noteEl.hidden = !(n.info.length || n.red.length || n.plain.length);
+    const over = overlapNow();
+    if (over) noteEl.append(h('div', 'du-prenote-red du-overlap', over));
+    noteEl.hidden = !(n.info.length || n.red.length || n.plain.length || over);
     warnOn = n.red.length > 0;
   };
   const subLabel = () => {
@@ -1079,6 +1085,7 @@ function buildCard(emp, date, bopt) {
     readRows().forEach(r => { if (r.start && r.end) periods.push({ start: r.start, end: r.end }); else if (r.start || r.end) half = true; });
     const lv = leaveList();
     if (half || (!periods.length && !lv.length)) return null;      // 還沒填完：不算
+    if (overlapNow()) return null;      // 時段重疊：不送檢查（打卡系統會拒收），畫面由 paintOverlap 說明
     const it = { emp_id: emp.emp_id, periods, leaves: lv, late_min: lateIn.value };
     if (diffIn.value.trim()) it.diff_reason = diffIn.value.trim();
     if (dupGroups.length) it.dup_ignore = C.dupIgnoreFrom(dupGroups, dupPicks);
@@ -1096,6 +1103,7 @@ function buildCard(emp, date, bopt) {
   // 改了時段等，檢查結果還沒回來：舊結果標成過期（淡色、核定鈕與送出鈕停用、右上角「檢查中…」）。結果回來由 __setCheck 整張重畫（它會把送出鈕、提示全部重設）
   card.__markStale = () => {
     if (readOnly || !card.__pending || absent || emp.approved || pendBlocked()) return;      // 這幾種本來就不檢查，或畫面已經在說「待審單」
+    if (overlapNow()) { preBox.hidden = true; preBox.className = 'du-pre'; preBox.textContent = ''; paintOverlap(); return; }
     const it = card.__checkItem();      // null＝時段還沒填完（只填一邊、整張清空）：不會問打卡系統，送出鈕照舊可按（按了會說明哪裡沒填完），只把舊結果標成過期
     mini.className = 'du-mini pending'; mini.textContent = it ? '檢查中…' : '時段填完才檢查';
     preBox.hidden = true; preBox.className = 'du-pre'; preBox.textContent = '';      // 上一次的逾時提示
@@ -1126,6 +1134,23 @@ function buildCard(emp, date, bopt) {
   const pendBlocked = () => !readOnly && (!!card.__pendErr || card.__pendMine.length > 0 || card.__pendUpper.length > 0 || card.__recalc > 0);
   const pendWhy = () => (card.__pendMine.length || card.__pendUpper.length || !card.__pendErr ? '這天還有待審的申請，審完才能核定' : card.__pendErr);
   card.__pendBlocked = pendBlocked;
+  // 時段重疊（2026-12-30）：送出鈕停用、寫回沒帶時數的原字、收掉檢查結果（不亮綠燈）。沒重疊時什麼都不動；
+  //   改好只放開「自己停用的那一次」（title 認得出來），其他擋下的原因照舊由各自的流程管。還有待審單時畫面講的是待審單，不插手
+  let miniWas = null;
+  const paintOverlap = () => {
+    if (card.__subBusy) return;
+    if (overlapNow()) {
+      if (pendBlocked()) return;
+      if (submit.title !== OVERLAP_TITLE) miniWas = [mini.className, mini.textContent];
+      submit.disabled = true; submit.title = OVERLAP_TITLE; submit.textContent = card.__pending ? '送出核定' : '重新送出核定'; setWhy('');
+      verdict.hidden = true; verdict.textContent = ''; verdict.className = 'du-verdict';
+      if (card.__pending && !emp.approved) { mini.className = 'du-mini bad'; mini.textContent = '時段重疊'; }
+    } else if (submit.title === OVERLAP_TITLE) {
+      submit.disabled = false; submit.title = '';
+      if (miniWas) { mini.className = miniWas[0]; mini.textContent = miniWas[1]; miniWas = null; }
+    }
+  };
+  { const syncBase = syncLabel; syncLabel = () => { syncBase(); paintOverlap(); }; }
   const pendWord = it => (C.REQ_KIND_LABEL[it.kind] || '') + '單' + (it.start && it.end ? ' ' + it.start + '–' + it.end : '');
   const pendVerdict = () => {
     const mine = card.__pendMine, up = card.__pendUpper;
@@ -1549,6 +1574,7 @@ function buildCard(emp, date, bopt) {
 
   submit.onclick = async () => {
     if (pendBlocked()) { pendVerdict(); return say('bad', '✕ ' + pendWhy()); }      // 所有送出的路（送出鈕、綠燈「核定 N 小時」、手動改時段後的送出、重新核定）都從這裡過
+    { const over = overlapNow(); if (over) return say('bad', '✕ ' + over); }      // 時段重疊（2026-12-30）：任何一條送出的路都不送
     if (OM.isNotCountLabel(submit.textContent) && !card.__notCount) return say('bad', '✕ 請先選不算工時的原因（會留在核定紀錄）');
     // 硬擋（Eason 2026-08-22「硬擋，不給送出」，manager.html:1296–1320）：額度用完、期限過了的假別不給送出。
     // 下拉的 disabled 只擋滑鼠，程式指定仍設得進去，所以送出前用同一份資料再判一次；原本就選著這個假別的既有紀錄放行，否則已超額的人連重送核定都做不了
@@ -1760,7 +1786,7 @@ function buildCard(emp, date, bopt) {
       if (canVoid) {
         const vb = h('button', 'btn sm ghost du-reqvoid', '作廢', { type: 'button', title: '作廢＝這張單不算' });
         // 伺服器有給 void_ok（個人登入）就照它；沒有（門市登入、舊伺服器）就保守：值班主管本人與自己的單停用（2026-10-29 Fable 審查第 1 條）
-        if (r.void_ok === false && readOnly && !canWriteRow('req', emp.emp_id, emp.store)) { vb.disabled = true; vb.textContent = '不能作廢'; vb.title = '自己的單、主管幫同仁開的單不能作廢'; }      // 考勤作廢的唯讀者（2026-11-13 審查 7）
+        if (r.void_ok === false && readOnly && !canWriteRow('req', emp.emp_id, emp.store)) { vb.disabled = true; vb.textContent = '不能作廢'; vb.title = '自己的單、自己幫同仁開的單不能作廢'; }      // 考勤作廢的唯讀者（2026-11-13 審查 7）
         else if (r.void_ok === false || (r.void_ok === undefined && (r.upper === true || r.self === true))) { vb.disabled = true; vb.textContent = '交給上一層主管處理'; vb.title = '值班主管本人的申請，由上層主管在申請審核處理'; }
         else vb.onclick = () => askVoid(r, vb, row);
         acts.append(vb);

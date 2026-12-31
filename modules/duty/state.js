@@ -209,6 +209,10 @@ export function setReqBadge(n) {
 export const reqShown = items => (Array.isArray(items) ? items : []).filter(it => !(it && (it.self === true || it.hours_only === true)));
 // 這張單這個人現在按不按得下去（＝那一列有沒有核准鈕；規則同手機一頁核定 quick-calc.js reqDecidable）
 export const reqCanDecide = it => reqDecidable(it, canWriteRow);
+// 人資考勤代理看主管代開的單（2026-12-30）：不能核准、可以退回（伺服器標 reject_only）。不算待審數字，也不算「只能看」
+export const reqRejectOnly = it => !reqCanDecide(it) && !!it && it.reject_only === true && it.self !== true;
+// 申請審核清單上「只能看」的筆數
+export const reqViewOnlyN = items => reqShown(items).filter(it => !reqCanDecide(it) && !reqRejectOnly(it)).length;
 // 要我處理的待審申請（分頁數字、標題；首頁 server/att-alerts.js 同一個算法）：只算按得下去的（2026-11-10）。
 // 只看名單的人的單、支援同仁的忘刷單、主管代開送總監層級審核中的單照樣列在清單（唯讀），但不算數字
 export const reqTodo = items => reqShown(items).filter(reqCanDecide);

@@ -44,6 +44,12 @@ export const ptOneRest = (periodStart) => !!periodStart && periodStart >= PT_ONE
 export const SAVE_BLOCK_FROM = '2026-12-27';
 export const saveBlockOn = (periodStart) => !!periodStart && periodStart >= SAVE_BLOCK_FROM;
 export const SAVE_BLOCK_EXEMPT = ['V1', 'C5', 'C6', 'S1', 'S2'];
+// 只給畫面用（2026-12-30）：「還沒排」的紅字，日子在自動排班排不到的範圍（editFrom 之前＝今天和之前）時多講一句要手動補。
+// 回傳新陣列、只改那幾條的 msg；不改檢查結果的代號、級別、日期，也不放進 checkPeriod（規則本身不看今天幾號）
+export const PAST_BLANK_HINT = '今天以前的格子要手動點格子補';
+export function pastBlankHint(results, editFrom) {
+  return (results || []).map((r) => (r.code === 'V1' && r.date && r.date < editFrom ? Object.assign({}, r, { msg: r.msg + '；' + PAST_BLANK_HINT }) : r));
+}
 /** 擋存檔的紅字：results 裡 level＝block、不在 EXEMPT、而且是 empIds（這次有改到的同仁）的那幾條 */
 export const saveBlocks = (results, empIds) => (results || []).filter((r) => r.level === 'block' && !SAVE_BLOCK_EXEMPT.includes(r.code) && r.emp_id && empIds.includes(r.emp_id));
 /** 央廚畫面（期別第 1 天 ≥ SAVE_BLOCK_FROM、不用 soft 檢查）：不擋存檔的代碼維持黃字，其餘 block 保留紅字。原地修改並回傳 results */

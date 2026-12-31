@@ -1,10 +1,10 @@
 // 自動排班「班表」分頁：整期格子（桌機）／單日清單（手機）、營業額與工時比、每班人數、檢查結果、自動排班、鎖定與發布。
 import { esc, busy, confirmBox } from '../../js/ui.js';
-import { timeText, segsOf, shiftMinutes, shiftCode, cellShift, cellShiftIds, isExtId, localCell } from './hours.js';
+import { timeText, segsOf, shiftMinutes, shiftCode, cellShift, cellShiftIds, isExtId, localCell, isEarlyShift as isEarly, isLateShift as isLate, daySide, needBySide } from './hours.js';
 import { api } from '../../js/api.js';
 import { S, canEdit, loadAnnual, load, mutate, saveCellOpt, savesPending, writesIdle, movePeriod, WD, md, hm, DAY_LABEL, LEAVE_LABEL, call } from './state.js';
 import { weekday, periodEnd, todayTaipei, addDays } from './period.js';
-import { termAt, ptHolMove, LEAVES, NOTE_COLORS, noRHFor } from './rules.js';
+import { termAt, ptHolMove, LEAVES, NOTE_COLORS, noRHFor, pastBlankHint } from './rules.js';
 import { stHidden, setStHidden, stToggleHtml } from './stview.js';
 import { setupChecklist, inputGoTabs, GO_LABEL } from './checklist.js';
 import { getSession, ssoSwitch, setSession, toSession } from '../../js/auth.js';
@@ -14,6 +14,7 @@ import { importButtons, bindImport } from './importui.js';
 import { onPick, saveNotice, markFails } from './autosave.js';
 import { clearedText, restoredText, unlockNameSkippedText, rosterNotesHtml } from './cleared.js';
 import { startTiming } from './timing.js';
+import { gapNote } from './calc.js';
 
 const PEND_TITLE = '存檔中，提醒清單稍後更新';      // 樂觀更新：格子先畫好、還沒存回來（排班批次 2・B1）
 const NOTICE = saveNotice();      // 存檔失敗提示（連點時不被下一格的「已存」蓋掉，autosave.js）
@@ -78,13 +79,16 @@ export function renderBoard(ctx) {
   const ses = ctx.session || getSession();
   const canLock = canEdit(ses);       // 個人登入：排班、鎖定、解鎖、重送都只有店長同等職、人資主管、管理員（伺服器另外擋，這裡只是不顯示）
   const byCell = {}, byDay = {};
-  for (const r of D.results) {
+  // 能排班的人才看得到「要手動補」那句；自動排班從哪天起排（伺服器給的 editFrom，舊伺服器沒給就自己算明天）
+  const results = canLock ? pastBlankHint(D.results, D.editFrom || addDays(todayTaipei(), 1)) : D.results;
+  for (const r of results) {
     if (r.emp_id && r.date) (byCell[r.emp_id + '|' + r.date] = byCell[r.emp_id + '|' + r.date] || []).push(r);
     else if (r.date && !r.emp_id) (byDay[r.date] = byDay[r.date] || []).push(r);
   }
   const counts = { block: 0, warn: 0, info: 0 };
   D.results.forEach((r) => { counts[r.level]++; });
   const target = D.cfg && D.cfg.ratio_target;
+  const msgNotes = S.msgNotes && S.msgNotes.head === (S.err || S.msg) ? S.msgNotes.list : null;
   // 工作站別（station-spec §7）：店裡沒有任何站別就完全不畫站別相關的東西（現有畫面零變化）。stMap 含停用的站（舊格子照樣顯示）。
   const stList = D.stations || [], stMap = Object.fromEntries(stList.map((x) => [x.id, x]));
   const stActive = stList.filter((x) => x.active);
@@ -156,8 +160,6 @@ export function renderBoard(ctx) {
   const stCntShow = stShow.filter((x) => D.dates.some((d) => stNeed(d, x.id) > 0));
   const dayNeed = (d) => Object.values(D.demand[d] || {}).reduce((a, x) => a + (x.min || 0), 0);
   // 當天人數只顯示早／晚（2026-10-31 Eason）：照上班時間分、不看班名——早＝15:00 以前開始，晚＝18:00 以後才結束（含跨夜）；二段班、整天班兩邊都算
-  const isEarly = (s) => segsOf(s)[0].start < '15:00';
-  const isLate = (s) => { const g = segsOf(s), last = g[g.length - 1]; return last.end > '18:00' || last.end <= g[0].start; };
   const dayEL = (d) => { let e = 0, l = 0; for (const c of cellsOn(d)) { const s = cellShift(shifts, c); if (!s) continue; if (isEarly(s)) e++; if (isLate(s)) l++; } return { e, l }; };
   // 每天的午餐／晚餐備註（全店共用，Eason 2026-10-26）：放在日期下方、同仁上方；鎖定後也能改，存了自動重送 LINE
   const NOTE_KINDS = [['lunch', '午餐備註'], ['dinner', '晚餐備註']];
@@ -174,10 +176,10 @@ export function renderBoard(ctx) {
       ? `<input type="number" inputmode="numeric" min="0" id="scRev-${m.ym}" class="sc-mrev" data-ym="${m.ym}" value="${m.revenue == null ? '' : m.revenue}" aria-label="${ml} 月預估營業額（元）">`
       : `<button type="button" class="sc-rv${m.revenue == null ? ' none' : ''}" data-ym="${m.ym}" aria-label="${ml} 月預估營業額：${m.revenue == null ? '未填' : fmtN(m.revenue) + ' 元'}${canLock ? '，點一下修改' : ''}"${canLock ? ' title="點一下修改"' : ''}>${m.revenue == null ? '未填' : fmtN(m.revenue)}</button>`;
     return `<div class="sc-sc sc-month"><span class="sc-sl">${ml} 月預估營業額</span><div class="sc-sv">${val}<span class="sc-sr">每工時 <b class="${ratioCls(m.ratio)}">${m.ratio == null ? '—' : fmtN(m.ratio)}</b> 元</span></div>
-      <span class="sc-sm">整月排班 ${hm(m.minutes)} 小時${target ? `・目標 ${fmtN(target)} 元` : ''}</span></div>`;
+      <span class="sc-sm">整月排班 ${hm(m.minutes)} 小時${target ? `・目標 ${fmtN(target)} 元` : ''}</span>${gapNote(m) ? `<span class="sc-gap">${gapNote(m)}</span>` : ''}</div>`;
   }).join('');
   // 匯出 PDF 時印在標題下方（2026-11-01 Eason：畫面上的營業額區塊列印時藏起來，數字改印在這一行；整月工時是日曆月，不是這一期）
-  const printRev = (D.months || []).length ? `<div class="sc-printrev">${D.months.map((m) => `<span>${+m.ym.slice(5)} 月預估營業額 ${m.revenue == null ? '未填' : m.revenue.toLocaleString() + ' 元'}｜每工時營業額 ${m.ratio == null ? '—' : m.ratio.toLocaleString() + ' 元'}｜整月排班 ${hm(m.minutes)} 小時${target ? `｜目標 ${target.toLocaleString()} 元` : ''}</span>`).join('')}</div>` : '';
+  const printRev = (D.months || []).length ? `<div class="sc-printrev">${D.months.map((m) => `<span>${+m.ym.slice(5)} 月預估營業額 ${m.revenue == null ? '未填' : m.revenue.toLocaleString() + ' 元'}｜每工時營業額 ${m.ratio == null ? '—' : m.ratio.toLocaleString() + ' 元'}｜整月排班 ${hm(m.minutes)} 小時${target ? `｜目標 ${target.toLocaleString()} 元` : ''}${gapNote(m) ? `｜${gapNote(m)}` : ''}</span>`).join('')}</div>` : '';
 
   // 排班前檢查清單（Eason 2026-10-27）：只給能排班的人、未鎖定的期；班別、同仁身分沒設好擋自動排班；全部設好收成一行
   const ck = setupChecklist(D);
@@ -234,7 +236,7 @@ export function renderBoard(ctx) {
     ${awayNote}
     ${D.meta.needs_recheck ? '<div class="note warn mt" role="alert">這一期已鎖定，但之後的變動（上一期改班、同仁到職或離職日、別家門市排了同一個人）讓它出現不合規定的地方，請看提醒清單的紅字。請解除鎖定、修正後再鎖定。</div>' : ''}
     ${rosterNotesHtml(D.rosterNotes, esc)}
-    <div id="scMsg" class="${S.err ? 'err' : 'okmsg'}" role="status">${esc(S.err || S.msg || '')}${S.err && (S.goTabs || []).length ? goLinks(S.goTabs) : ''}</div>
+    <div id="scMsg" class="${S.err ? 'err' : msgNotes ? 'note sc-msgwarn' : 'okmsg'}" role="status">${esc(S.err || S.msg || '')}${msgNotes ? msgNotes.map((n) => `<div>${esc(n)}</div>`).join('') : ''}${S.err && (S.goTabs || []).length ? goLinks(S.goTabs) : ''}</div>
   </div>`;
 
   // ---- 摘要列：一張白卡。兩個月預估營業額＋每工時營業額、這期排班總時數；右邊提醒件數標籤＋「看清單 ›」（展開原本的提醒清單）----
@@ -245,7 +247,7 @@ export function renderBoard(ctx) {
   const oneN = counts.block ? `${counts.block} 個要修正` : counts.warn ? `${counts.warn} 個警告` : counts.info ? `${counts.info} 個提醒` : D.results.length ? '沒有違反規定' : '';
   const sumOne = `<button type="button" class="sc-sumone" id="scSumOne" aria-expanded="${!!S.sumCard}" aria-controls="scSumm"><span class="so-t">${m0 ? `${+m0.ym.slice(5)} 月預估營業額 ${m0.revenue == null ? '未填' : fmtN(m0.revenue)}` : '預估營業額與提醒'}</span>${oneN ? `<span class="so-n${counts.block ? ' block' : counts.warn ? ' warn' : ''}">${oneN}</span>` : ''}<i class="so-c" aria-hidden="true">›</i></button>`;
   const sum = `<div class="sc-summ${S.sumCard ? '' : ' sc-collapsed'}" id="scSumm">${sumOne}${monthsHtml}<div class="sc-sc sc-tot"><span class="sc-sl">這期排班總時數</span><div class="sc-sv"><b id="scTotalHrs">${hrTxt(totalMin)}</b><span class="sc-sr">小時</span></div></div>${chips ? `<div class="sc-sw">${chips}</div>` : ''}</div>`
-    + (D.results.length ? `<div class="card sc-sum" id="scSumList"${S.sumOpen ? '' : ' hidden'}><ul class="sc-list">${D.results.slice().sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level]).slice(0, 80).map((r) => `<li class="lv-${toneOf(r)}">${esc(r.msg)}</li>`).join('')}${D.results.length > 80 ? `<li class="lv-info" id="scSumMore">另有 ${D.results.length - 80} 筆未列</li>` : ''}</ul></div>` : '');
+    + (D.results.length ? `<div class="card sc-sum" id="scSumList"${S.sumOpen ? '' : ' hidden'}><ul class="sc-list">${results.slice().sort((a, b) => LV_RANK[a.level] - LV_RANK[b.level]).slice(0, 80).map((r) => `<li class="lv-${toneOf(r)}">${esc(r.msg)}</li>`).join('')}${D.results.length > 80 ? `<li class="lv-info" id="scSumMore">另有 ${D.results.length - 80} 筆未列</li>` : ''}</ul></div>` : '');
 
   // 日期欄標題：只寫日、月初寫 12/1；下方星期（國定假日寫「國定」、行政院補假寫「補假」，滑過看名稱）
   const dayLab = (d) => (+d.slice(8, 10) === 1 ? md(d) : String(+d.slice(8, 10)));
@@ -305,14 +307,12 @@ export function renderBoard(ctx) {
   } else {
     const d = S.day, hol = D.holidays.days[d];
     const chipsHtml = D.dates.map((x) => `<button type="button" class="sc-daychip${x === d ? ' on' : ''}${isWe(x) ? ' we' : ''}${(byDay[x] || []).length ? ' warn' : ''}" data-day="${x}" aria-label="${md(x)}（${WD[weekday(x)]}）">${dayLab(x)}<small>${WD[weekday(x)]}</small></button>`).join('');
-    // 單日：分組白卡「早班 N 人／需要 N 人」「晚班 N 人／需要 N 人」＋「沒排班 N 人」＋「當天」。早晚判斷沿用 isEarly／isLate（二段班兩邊都算，跟人數同一套）；
+    // 單日：分組白卡「早班 N 人／需要 N 人」「晚班 N 人／需要 N 人」＋「沒排班 N 人」＋「當天」。名單與需要人數用同一個分邊判斷（hours.js daySide）；
     //  每人只列一次：只符合 isEarly 列早班、只符合 isLate 列晚班、兩個都符合（14:00–23:00、二段班）取整班中點 15:00 前後分早晚；都不是（例：只上 15:00–18:00、或整班都排在別家門市）列「其他班別」，不漏人。
     //  ⚠ 這裡的「早班 N 人」是這張卡片列出來的人數；班表底部「早班人數／晚班人數」與「當天」卡的「早 N 人｜晚 N 人」照舊算法（二段班、整天班兩邊都算），兩邊可能差幾個人
     const GRP = { e: [], l: [], o: [] }, OFF = [];
     const timesOf = (s) => (s ? segsOf(s).map((g) => `<span>${esc(g.start)}–${esc(g.end)}</span>`).join('') : '');
-    const hm = (t) => { const [h, m] = String(t).split(':'); return (+h || 0) * 60 + (+m || 0); };
-    //  早也晚（例：14:00–23:00 一段班、或二段班）：取整班的中點，15:00 以後＝晚班、以前＝早班
-    const grpOf = (c) => { const sl = cellShift(shifts, localCell(c)); if (!sl) return ['o']; const e = isEarly(sl), l = isLate(sl); if (e && l) { const g = segsOf(sl), a = hm(g[0].start); let b = hm(g[g.length - 1].end); if (b <= a) b += 1440; return [(a + b) / 2 >= 900 ? 'l' : 'e']; } return e ? ['e'] : l ? ['l'] : ['o']; };
+    const grpOf = (c) => { const sl = cellShift(shifts, localCell(c)); return [sl ? daySide(sl) : 'o']; };
     for (const st of staff.filter((st) => (!st.hire_date || st.hire_date <= d) && (!st.leave_date || d <= st.leave_date))) {
       const c = cellsOf(st)[d], x = cellText(c, allSh), iss = byCell[st.emp_id + '|' + d] || [];
       const s = cellShift(allSh, c), pin = (D.pins[st.emp_id] || {})[d];
@@ -333,9 +333,9 @@ export function renderBoard(ctx) {
       const row = `<div class="sc-drow sup ${t.cls}" data-sup="${esc(x.key)}" title="${esc(supTitle(x))}"><span class="sc-dn">${esc(x.name)} ${supTag(x, 'i')}</span><span class="sc-dv">${timesOf(sh)}</span><span class="sc-dsub">${esc(banTxt(t.t))}${stTag(c)}</span></div>`;
       if (c && c.shift_id) for (const g of grpOf(c)) GRP[g].push(row); else OFF.push(row);
     }
-    const needOf = (pred) => Object.entries(D.demand[d] || {}).reduce((a, [sid, r]) => { const sh = shifts[sid]; return a + (sh && pred(sh) ? (r.min || 0) : 0); }, 0);
-    const card = (key, title, pred) => {
-      const list = GRP[key], need = pred ? needOf(pred) : 0;
+    const needs = needBySide(D.demand[d], shifts);
+    const card = (key, title) => {
+      const list = GRP[key], need = needs[key];
       return list.length || need ? `<section class="sc-grp sc-grp-${key}" data-grp="${key}"><h3>${title} <b>${list.length}</b> 人${need ? `<span class="sc-need${list.length < need ? ' bad' : ''}">需要 ${need} 人</span>` : ''}</h3>${list.join('') || '<p class="sc-none">沒有人</p>'}</section>` : '';
     };
     const n = dayTotal(d), nd = dayNeed(d), el = dayEL(d);
@@ -344,7 +344,7 @@ export function renderBoard(ctx) {
     const warns = (byDay[d] || []).map((x) => `<div class="note warn">${esc(x.msg)}</div>`).join('');
     const rowIss = staff.some((st) => (byCell[st.emp_id + '|' + d] || []).length);
     body = `<div class="sc-dayview"><div class="sc-days">${chipsHtml}</div>
-      <div class="sc-dgrid">${card('e', '早班', isEarly)}${card('l', '晚班', isLate)}${card('o', '其他班別', null)}
+      <div class="sc-dgrid">${card('e', '早班')}${card('l', '晚班')}${card('o', '其他班別')}
       <section class="sc-grp sc-grp-off" data-grp="off"><h3>沒排班 <b>${OFF.length}</b> 人</h3>${OFF.join('') || '<p class="sc-none">沒有人</p>'}</section>
       <section class="sc-grp sc-grp-sum"><h3>當天 <small>${md(d)}（${WD[weekday(d)]}）</small>${hol ? `<span class="tag">${esc(hol)}</span>` : movedNote(D.holidays, d) ? `<span class="tag">${esc(movedNote(D.holidays, d))}</span>` : ''}${ptNote(D.holidays, D.holidaysPt, d) ? `<span class="tag">${esc(ptNote(D.holidays, D.holidaysPt, d))}</span>` : ''}<span class="sc-need" id="scDayHours">總工時 ${hrTxt(dayMin(d))} 小時</span></h3>
         <div class="sc-dtags">${dayTags}</div>
@@ -436,7 +436,8 @@ export function renderBoard(ctx) {
   const q = (s) => el.querySelector(s);
   const rerender = () => ctx.rerender();
   const openRev = (ym) => { S.revEdit = ym; S.revFocus = ym; S.sumCard = true; rerender(); };      // 營業額平常是數字，點了才變輸入框；重畫是非同步的：畫好之後由下面「S.revFocus」那行把游標放進去
-  const say = (m, isErr, goTabs) => { S.msg = isErr ? '' : m; S.err = isErr ? m : ''; S.goTabs = goTabs || null; };
+  // notes＝要注意的事（自動排班回的），一件一行接在訊息下面；沒出錯又有 notes＝黃色警示框，不用綠色成功字（2026-12-30）
+  const say = (m, isErr, goTabs, notes) => { S.msg = isErr ? '' : m; S.err = isErr ? m : ''; S.goTabs = goTabs || null; S.msgNotes = notes && notes.length ? { head: m, list: notes } : null; };
   // 鎖定、自動排班、清空這一期之前（第 1 輪補修，2026-12-03 大腦驗收擋項）：不變式「畫面上有格子還在存檔中、或最近的存檔失敗主管還沒看過時，不做；做的時候畫面＝伺服器」。
   //  1. 還有寫入在排隊／送出中 → 按鈕顯示「等存檔完成…」，等全部回來（期間重畫的按鈕也維持停用）；
   //  2. 這一輪有格子沒存成、主管還沒在這裡看過 → 不做，把「沒存成」的原因留在畫面（不被後面的訊息蓋掉），再按一次才做（那幾格已退回伺服器上的原值）；
@@ -602,12 +603,12 @@ export function renderBoard(ctx) {
     let ok = true;
     try {
       const r = await mutate('auto', { keepManual: !all });
-      const notes = r.problems && r.problems.length ? r.problems.join('；') : '';
+      const notes = r.problems && r.problems.length ? r.problems : null;
       // 排班批次 2・B11（2026-12-02）：排完還有「擋」也照存（草稿），紅字照列在提醒清單、鎖定時才擋；只有輸入問題（沒設身分、指定不合理）才排不出來，附「去設定」連結
       const fromTxt = r.ok && r.from ? `（只排 ${md(r.from)} 起，今天和之前的格子沒有動）` : '';      // 主管 12/03 定案丙
       const guoN = new Set(((S.data && S.data.results) || []).filter((x) => x.code === 'C10' && x.emp_id).map((x) => x.emp_id)).size;      // 存完重讀的檢查結果：有幾位計時那週還要再排休
-      if (r.ok && r.blocks) say(`排好了${fromTxt}，還有 ${r.blocks} 個地方不合規定（看提醒清單的紅字），修正後才能鎖定` + (guoN ? guoAutoTail(guoN) : '') + (notes ? '；另外要注意：' + notes : ''), true);
-      else if (r.ok) say((notes ? '排好了' + fromTxt + '，有幾個地方要注意：' + notes : '排好了' + fromTxt));
+      if (r.ok && r.blocks) say(`排好了${fromTxt}，還有 ${r.blocks} 個地方不合規定（看提醒清單的紅字），修正後才能鎖定` + (guoN ? guoAutoTail(guoN) : '') + (notes ? '；另外要注意：' : ''), true, null, notes);
+      else if (r.ok) say(notes ? '排好了' + fromTxt + '，有幾個地方要注意：' : '排好了' + fromTxt, false, null, notes);
       else if (r.past) say(r.problems[0], true);
       else say('排不出來：' + r.problems.slice(0, 5).join('；'), true, inputGoTabs(r.problems));
     } catch (e) { ok = false; say(e.message, true); }

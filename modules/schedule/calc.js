@@ -6,6 +6,11 @@ export function ratio(revenue, minutes) {
   if (revenue == null || revenue === '' || !(minutes > 0)) return null;
   return Math.round(Number(revenue) / (minutes / 60));
 }
+/** 月份摘要的「未排滿」提醒（2026-12-30）：整月營業額除以只排了一部分的工時，每工時會偏高。
+ *  只有每工時有數字、而且整月還有沒排的日子才回字；舊伺服器沒帶 blank_days＝空字串 */
+export function gapNote(m) {
+  return m && m.ratio != null && m.blank_days > 0 ? `未排滿：還有 ${m.blank_days} 天沒排班，每工時會偏高` : '';
+}
 /** 某天全店排班工時（分鐘）。一天兩班算兩班合計；支援別家門市的那一班不算本店（localCell，2026-11-13 挑錯低嚴重度：原本只算第一班） */
 export function dayMinutes(ctx, d) {
   let m = 0;

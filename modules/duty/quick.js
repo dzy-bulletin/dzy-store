@@ -2,6 +2,7 @@
 // 一頁完成：沒問題的人一鍵核定、有異常的人一人一張卡按一下完成、少打卡又沒單的人先擋住。舊畫面（approve.js）完整保留當退路。
 // 規則都在 quick-calc.js（純函式，有單元測試）；這裡只負責讀資料、畫畫面、依序呼叫既有的 mgr_approve／mgr_req_decide／mgr_req_proxy。
 import { S, cancelSyncWaits, call, callAll, writesSettled, carry, UNSURE_MSG, h, failBar, failedStores, supportTag, loadLeave, staleLeave, leaveFor, canWriteRow, brk, brkOf, dutyManager, dutyHours, viewNoHoursStore, snapLabel, checkOnce, reqShown, dropChecks, readPend, pendTake, pendDrop } from './state.js';
+import { refreshReqBadge } from './state.js';      // 審完單「申請審核」的紅色數字重抓（2026-12-30）
 import { dirProxyHere } from './state.js';      // 總監代開不受 4 天限制（2026-12-01，另起一行）
 import { isSyncCancelled } from './sync-wait.js';      // 資料更新中被取消（換頁、換日期）：不顯示結果（2026-11-21）
 import * as T from './timeline-calc.js';
@@ -980,6 +981,7 @@ export function renderQuick(ctx) {
     if (a.decide) {
       if (!shown()) throw goneErr();
       try { await call('mgr_req_decide', { id: a.decide.id, decision: 'approve', store: a.decide.store || undefined }); } catch (e) { e.stage = 'decide'; throw e; }      // 失敗（逾時、斷線、伺服器拒絕）就留在原卡顯示原因、原按鈕可重試；不判成「對不上」
+      badgeStale();
       delete S.dayCache[st.date];
       const it = st.pending.find((x) => String(x.id) === String(a.decide.id) && (x.store || '') === (a.decide.store || ''));
       st.pending = st.pending.filter((x) => x !== it);
@@ -1013,6 +1015,7 @@ export function renderQuick(ctx) {
       emp1.approved = { approved_hours: p.hours, status_text: '送出中', manager_name: '', periods: payload.periods, queued: res.job };
       watchJob(res.job, (it) => {
         if (st.date !== date || !emp1.approved || emp1.approved.queued !== res.job) return;
+        st.fineEls.delete(p.key);      // 送出中建的細調卡不沿用（成功或被退回都照最新狀態重建）
         if (it.state === 'done') { emp1.approved = it.result && it.result.approved_hours !== undefined ? it.result : Object.assign({}, emp1.approved, { status_text: '已送出', queued: null }); recompute(); render(); return; }
         emp1.approved = null; dropApproved(Q.keyOf(emp1));
         if (/薪資已鎖定/.test(it.msg || '')) { U(p.key).locked = it.msg; st.toast = ''; }      // 薪資鎖月：背景被退回也照前景，列在「現在不能核定」、不給「再核定一次」；「已核定 N 人」的提示收掉（整個月都送不進去）
@@ -1020,10 +1023,13 @@ export function renderQuick(ctx) {
         reconcile().catch(() => {}).then(() => { recompute(); render(); });      // 重讀這天：拿最新的資料（版本）才能重核
       });
     } else emp1.approved = res;
+    st.fineEls.delete(p.key);      // 核定前建好的細調卡上面還是「送出核定 N 小時」：丟掉，照已核定重建（2026-12-30）
     if (!(res && res.queued)) noteApproved(payload.date, emp1, emp1.approved, payload.base_ver || '');      // 背景送出（queued）的暫記不當成核定成功的內容保護：它由背景工作結果接手
     U(p.key).failed = ''; U(p.key).ask = null; U(p.key).msg = '';
     return res;
   }
+  // 審完單（核准、退回）後「申請審核」分頁的待審數字：60 秒快取歸零、重抓（完整卡 approve.js 同一做法）
+  const badgeStale = () => { S.reqAt = 0; refreshReqBadge(); };
   const mainAction = (p) => p.actions[0] && p.actions[0].id !== 'full' ? p.actions[0] : { id: 'plan', payload: p.payload };
   async function approveAll(store) {
     if (st.busy) return;
@@ -1064,7 +1070,7 @@ export function renderQuick(ctx) {
         let msg = (e && e.message) || '沒有成功';
         if (uncertain(e)) {                                   // 逾時：資料已重讀，後面的人先停下，不拿舊清單繼續送
           halted = true;
-          try { await reconcile(); const e2 = empOf(p.key); if (e2 && e2.approved) { okN++; break; } msg += '（已重讀確認：沒有寫入）'; } catch (e3) { msg += '（連線有問題，無法確認有沒有寫入）'; }
+          try { await reconcile(); const e2 = empOf(p.key); if (e2 && e2.approved) { st.fineEls.delete(p.key); okN++; break; } msg += '（已重讀確認：沒有寫入）'; } catch (e3) { msg += '（連線有問題，無法確認有沒有寫入）'; }
         }
         bad.push(p.name + '（' + msg + '）');
         if (UX.isLeaveRace(msg)) staleLeave();      // 同一人同一種假剛核定：額度副本清掉
@@ -1092,6 +1098,7 @@ export function renderQuick(ctx) {
       if (!reason) { u.msg = '請寫退回理由（會原文給同仁看）'; render(); return; }
       st.busy = true; u.msg = ''; render();
       const rejected = () => {
+        badgeStale();
         delete S.dayCache[st.date];
         st.handled.add(String(a.reqId) + '|' + (a.reqStore || ''));
         st.extra.push(p.name + ' 退回單');
@@ -1107,7 +1114,7 @@ export function renderQuick(ctx) {
           try {
             const fate = await reqFate(a.reqId, a.reqStore, st.date);
             if (fate === 'gone') { rejected(); u.msg = ''; }
-            else u.msg = fate === 'approved' ? '這張單已被核准，沒有退回，請重新載入頁面再看' : '回應逾時，已重新讀取：沒有退回，可以再按一次';
+            else { if (fate === 'approved') badgeStale(); u.msg = fate === 'approved' ? '這張單已被核准，沒有退回，請重新載入頁面再看' : '回應逾時，已重新讀取：沒有退回，可以再按一次'; }
           }
           catch (e2) { u.msg = '連線有問題，無法確認有沒有退回，請重新載入頁面再看'; }
         }
@@ -1158,11 +1165,12 @@ export function renderQuick(ctx) {
       st.busy = false;
       if (isSyncCancelled(e) || (e && e.gone)) return;      // 畫面已換：不套到新畫面
       const msg = (e && e.message) || '沒有成功，請再試一次';
+      if (e && e.stage === 'decide') badgeStale();      // 核准單逾時或被擋（可能已寫入、已被別人處理）：數字照實際重抓
       if (uncertain(e) && !/^核定和打卡差/.test(msg)) {
         try {
           await reconcile(); recompute();
           const e2 = empOf(p.key);
-          if (e2 && e2.approved) { st.toast = '已核定 ' + p.name + ' ' + C.round2(Number(e2.approved.approved_hours)) + ' 小時（回應逾時，重讀後確認已寫入）'; return afterChange(); }
+          if (e2 && e2.approved) { st.fineEls.delete(p.key); st.toast = '已核定 ' + p.name + ' ' + C.round2(Number(e2.approved.approved_hours)) + ' 小時（回應逾時，重讀後確認已寫入）'; return afterChange(); }
           const q = st.people.find((x) => x.key === p.key);
           u.msg = '回應逾時，已重新讀取：' + (q && q.actions.some((x) => x.id === 'req' && !x.decide) && e.stage === 'decide' ? '申請其實已核准，可以直接核定' : '沒有寫入，可以再按一次');
           if (e.stage !== 'decide') u.failed = msg;
@@ -1213,6 +1221,7 @@ export function renderQuick(ctx) {
       delete S.dayCache[date]; staleLeave();
       const h0 = res && res.kz && Number(res.kz.hours) > 0 ? Number(res.kz.hours) : qa.hours;
       emp1.approved = res && res.approved_hours !== undefined ? res : { approved_hours: 0, periods: [], status_text: '', manager_name: '' };
+      st.fineEls.delete(p.key);
       emp1.leaves = [{ type: KT.KZ_TYPE, hours: h0 }];
       emp1.kz = { m: 1, h: h0, at: C.taipeiToday(), by: String((ctx.session && ctx.session.person && ctx.session.person.name) || '') };
       st.toast = KT.okText(date, h0);
@@ -1260,6 +1269,7 @@ export function renderQuick(ctx) {
         } catch (e2) { st.reqMsg[k] = '連線有問題，無法確認有沒有寫入，請重新載入頁面再看'; }
       }
     }
+    if (st.handled.has(k)) badgeStale();
     st.busy = false; render();
   }
 

@@ -22,6 +22,23 @@ export function spanMinutes(s) {
 export function segsOf(s) {
   return Array.isArray(s.segs) && s.segs.length >= 2 ? s.segs : [{ start: s.start, end: s.end, break_min: s.break_min || 0 }];
 }
+// ---- 早晚分邊（只給畫面用：單日檢視的名單與「需要 N 人」、當天早晚人數；不進排班規則與工時）----
+/** 早：15:00 以前開始 */
+export const isEarlyShift = (s) => segsOf(s)[0].start < '15:00';
+/** 晚：18:00 以後才結束（含跨夜） */
+export function isLateShift(s) { const g = segsOf(s), last = g[g.length - 1]; return last.end > '18:00' || last.end <= g[0].start; }
+/** 單日檢視一個班只歸一邊：'e' 早班卡、'l' 晚班卡、'o' 其他班別。早也晚（14:00–23:00、二段班）取整班中點，15:00 起算晚班 */
+export function daySide(s) {
+  const e = isEarlyShift(s), l = isLateShift(s);
+  if (e && l) { const g = segsOf(s), a = toMin(g[0].start); let b = toMin(g[g.length - 1].end); if (b <= a) b += 1440; return (a + b) / 2 >= 900 ? 'l' : 'e'; }
+  return e ? 'e' : l ? 'l' : 'o';
+}
+/** 那一天各卡要幾人＝人力需求各班「最少人數」照同一個 daySide 分邊加總（名單與需要人數才對得起來） */
+export function needBySide(demand, shifts) {
+  const out = { e: 0, l: 0, o: 0 };
+  for (const [sid, r] of Object.entries(demand || {})) { const s = shifts[sid]; if (s) out[daySide(s)] += r.min || 0; }
+  return out;
+}
 /** 檢查分段並推算整班的 start／end／break_min。不合規則就丟錯（訊息給店長看） */
 export function normSegs(segs) {
   if (!Array.isArray(segs) || segs.length < 2) throw new Error('分段班至少要兩段');

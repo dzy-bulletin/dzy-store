@@ -338,7 +338,7 @@ function homeFor(me) {
       const prev = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
       if (!db.cb) db.cb = cbSeed();
       const locked = ((db.cb.locks && db.cb.locks[me.code]) || []).includes(prev);
-      if (+t.slice(8, 10) > 5 && !locked) add('cashbook', 'todo', `上個月（${prev}）還沒月結`, 1, '#/cashbook/close');
+      if (+t.slice(8, 10) > 5 && !locked) add('cashbook', 'todo', `上個月（${prev}）還沒月結`, 1, `#/cashbook/close/${prev}`);
     }
   }
   if (has('transfer')) items.push(...transferHome(db, me));
@@ -646,9 +646,13 @@ function whoOf(me, s, noView) {
     ...(Array.isArray(p.dirStores) && p.dirStores.includes(s.code) ? { dirHere: true, ...(Array.isArray(p.dirIds) ? { dirIds: p.dirIds } : {}) } : {}) };      // dirIds（e2e 設）：三份原始名單裡的員編，不在裡面的（只因作廢權限看得到）伺服器不放行、畫面不給入口      // dirStores（e2e 設）：這家店的總監代開不受 4 天限制（2026-12-01，同伺服器 duty.js dirProxy＋session.dutyDirector）
 }
 const hoursOnlyReq = (d, r) => r.kind !== 'miss' && Array.isArray(d.hoursOnlyEmps) && d.hoursOnlyEmps.includes(String(r.emp_id));
-// 這張待審單這個人核不核得了：回 null＝可以，否則回要擋的回應。門市帳號（沒有 who）照舊不擋
-function reqDeny(d, r, who) {
+// 人資考勤代理（dutyView.void，e2e 設）對主管代開的單（2026-12-30，對照 duty.js holderVoidOk／holderRejectOk）：只能作廢、退回；自己的（selfEmps）、自己代開的不行
+const holderProxyOk = (d, r, who) => !!who && !!r.upper_kind && !who.director && r.proxy_by !== who.by && !(Array.isArray(d.selfEmps) && d.selfEmps.includes(String(r.emp_id)))
+  && !!(who.view && Array.isArray(who.view.void) && who.view.void.includes(String(r.emp_id)));
+// 這張待審單這個人核不核得了：回 null＝可以，否則回要擋的回應。門市帳號（沒有 who）照舊不擋。decision＝'reject' 才套上面那條
+function reqDeny(d, r, who, decision) {
   if (!who) return null;
+  if (holderProxyOk(d, r, who)) return decision === 'reject' ? null : fail('FORBIDDEN', '主管代開的申請由總監層級核准；人資考勤代理只能退回或作廢，不能核准');
   if (r.upper_kind) return !who.director ? fail('FORBIDDEN', DIR_DENY_MSG) : r.proxy_by === who.by ? fail('FORBIDDEN', '這筆是你代開的，要由別的總監層級主管審核') : null;
   if (hoursOnlyReq(d, r) || !viewCanWrite(who.view, r.kind === 'miss' ? 'hours' : 'req', r.emp_id)) return fail('FORBIDDEN', DENY_EMP_MSG);
   return null;
@@ -1354,6 +1358,7 @@ function dutyDo(d, action, b) {
       const o = reqPublic(r); o.attach_id = r.attach_id || '';
       if (r.upper_kind) o.upper_kind = r.upper_kind; if (r.proxy_by) o.proxy_by = r.proxy_by;
       if (b.__who) o.can_decide = !reqDeny(d, r, b.__who);      // 個人登入才有（伺服器 duty.js can_decide）：代開的單這個示範主管核不了      // 主管代開的單（mgr_req_proxy）：標代開，只有總監層級核得了
+      if (holderProxyOk(d, r, b.__who)) o.reject_only = true;      // 人資考勤代理：只能退回（2026-12-30）
       if (r.date <= today) o.punches = clone(r.punches || []);   // 還沒到的日期沒有打卡可看
       if (r.xover) o.xover = clone(r.xover);      // 跨店出差重疊補強（2026-12-10）：伺服器 markXover 附的別家打卡／核定重疊（e2e 設在申請單上才有）
       if (r.ot_check) o.ot_check = clone(r.ot_check);      // 審單出勤試算（e2e 直接給伺服器 server/ot-check.js 會附的那一欄；真伺服器只在個人登入、DUTY_REQ_OT_CHECK=1 時附）
@@ -1370,7 +1375,7 @@ function dutyDo(d, action, b) {
     const r = d.reqs.find(x => String(x.id) === String(b.id || ''));
     if (!r) return fail('NOT_FOUND', '找不到這筆申請');
     if (r.status !== 'pending') return fail('BAD_INPUT', r.status === 'cancelled' ? '同仁已經取消這筆申請' : '這筆已經處理過了');
-    { const deny = reqDeny(d, r, b.__who); if (deny) return deny; }
+    { const deny = reqDeny(d, r, b.__who, decision); if (deny) return deny; }
     if (payLockMsg(d, r.date)) return fail('BAD_INPUT', payLockMsg(d, r.date));      // 薪資鎖月：看申請單的日期（權限先擋，同真伺服器）
     if (decision === 'approve' && d.decideFail && d.decideFail[String(r.id)]) return fail('BAD_INPUT', d.decideFail[String(r.id)]);      // e2e：伺服器拒絕核准（申請和打卡對不上）
     if (decision === 'approve' && d.reopenFail && d.reopenFail.includes(String(r.id)) && reopenJudge(d, r) === 'reopen') return fail('BAD_INPUT', '這天的核定沒有打回成功，這張還沒核准，請再按一次');      // e2e：打回失敗
@@ -1405,7 +1410,7 @@ function dutyDo(d, action, b) {
     const by_emp = {};
     d.reqs.filter(r => r.date === date && r.status === 'approved').forEach(r => { const o = reqPublic(r); o.attach_id = r.attach_id || '';
       if (b.__who) { const w = b.__who, mine = Array.isArray(d.selfEmps) && d.selfEmps.includes(String(r.emp_id));      // 個人登入：每張附 void_ok（對照 duty.js mgr_req_day）
-        o.void_ok = r.upper_kind ? w.director && r.proxy_by !== w.by : r.kind === 'miss' ? viewCanWrite(w.view, 'hours', r.emp_id) : !mine && !hoursOnlyReq(d, r) && viewCanWrite(w.view, 'req', r.emp_id); }
+        o.void_ok = r.upper_kind ? (w.director && r.proxy_by !== w.by) || holderProxyOk(d, r, w) : r.kind === 'miss' ? viewCanWrite(w.view, 'hours', r.emp_id) : !mine && !hoursOnlyReq(d, r) && viewCanWrite(w.view, 'req', r.emp_id); }
       (by_emp[r.emp_id] = by_emp[r.emp_id] || []).push(o); });   // attach_id：核定工時看證明（2026-10-30）
     return ok({ date, by_emp });
   }
@@ -1498,7 +1503,7 @@ function dutyDo(d, action, b) {
   if (action === 'duty_redo_list') return Array.isArray(d.redoList) ? ok({ items: clone(d.redoList) }) : fail('NOT_FOUND', '找不到這個功能');      // 要重核清單（2026-12-10）：e2e 設 d.redoList 才有；沒設＝伺服器開關關
   if (action === 'hr_return_list') return ok({ items: (d.returns || []).filter(x => x.status === 'open').map(x => ({ id: x.id, emp_id: x.emp_id, date: x.date, emp_name: x.emp_name, reason: x.reason, by_name: x.by_name, created_at: x.created_at, lock_unknown: false, can_cancel: !!d.returnOk })) });
   if (action === 'hr_return_create') {           // 營運系統 proxy/duty.js localAction（2026-11-13）
-    if (!d.returnOk) return fail('FORBIDDEN', '只有人資主管、管理員或有「考勤作廢」的人資同仁可以退回給店長重核');
+    if (!d.returnOk) return fail('FORBIDDEN', '只有人資主管、管理員或有「人資考勤代理」的人資同仁可以退回給店長重核');
     const reason = String(b.reason ?? '').trim();
     if (!reason) return fail('BAD_INPUT', '退回要寫理由（店長看得到）');
     if (!d.approved[String(b.date) + b.emp_id]) return fail('BAD_INPUT', '這天還沒核定，不用退回；請店長直接核定');
@@ -1512,7 +1517,7 @@ function dutyDo(d, action, b) {
   if (action === 'hr_return_cancel') {
     const x = (d.returns || []).find(y => y.id === Number(b.id) && y.status === 'open');
     if (!x) return fail('NOT_FOUND', '這筆退回已經處理過或找不到，請重新整理');
-    if (!d.returnOk) return fail('FORBIDDEN', '只有人資主管、管理員或有「考勤作廢」的人資同仁可以取消退回');
+    if (!d.returnOk) return fail('FORBIDDEN', '只有人資主管、管理員或有「人資考勤代理」的人資同仁可以取消退回');
     x.status = 'cancelled';
     return ok({ cancelled: true, id: x.id });
   }
@@ -1523,7 +1528,7 @@ function dutyDo(d, action, b) {
     if (!r) return fail('NOT_FOUND', '找不到這筆申請');
     if (r.status !== 'approved') return fail('BAD_INPUT', r.status === 'voided' ? '這筆已經作廢了' : r.status === 'pending' ? '這筆還在審核中，請用退回' : '只有已核准的申請可以作廢');
     if (r.upper) return fail('FORBIDDEN', '這是值班主管本人的申請，要由上層主管在申請審核處理');
-    if (b.__who && r.upper_kind && (!b.__who.director || r.proxy_by === b.__who.by)) return fail('FORBIDDEN', r.proxy_by === b.__who.by ? '這筆是你代開的，要由別的總監層級主管審核' : DIR_DENY_MSG);      // 主管代開的單：總監層級作廢，代開人不行
+    if (b.__who && r.upper_kind && !holderProxyOk(d, r, b.__who) && (!b.__who.director || r.proxy_by === b.__who.by)) return fail('FORBIDDEN', r.proxy_by === b.__who.by ? '這筆是你代開的，要由別的總監層級主管審核' : DIR_DENY_MSG);      // 主管代開的單：總監層級作廢，代開人不行
     // 那天的核定一起打回待核定（Requests.gs reqRevokeFinal_，2026-11-14）：工時核定與假別紀錄都拿掉
     const k = String(r.date) + r.emp_id, revoked = { approved: d.approved[k] ? 1 : 0, leave: leaveList(d.leave[k]).length };
     delete d.approved[k]; delete d.leave[k];

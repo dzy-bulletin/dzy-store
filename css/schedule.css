@@ -213,6 +213,7 @@ button.hq-day{cursor:pointer}
 .sc-sr{font-size:calc(13px * var(--fz));color:var(--sc-mut);font-weight:500}
 .sc-sr b{font-size:inherit}
 .sc-sm{font-size:calc(11.5px * var(--fz));color:var(--sc-mut)}
+.sc-gap{max-width:100%;font-size:calc(12px * var(--fz));font-weight:700;color:var(--warn,#8a5a00)}      /* 摘要卡是直向 flex：不可以寫 flex-basis／height 100%，會被撐成整欄高、換到第二欄跑出卡片（test/tools/sc-gap-layout.js 量得到） */
 .sc-rv{font:inherit;font-size:calc(20px * var(--fz));font-weight:700;font-variant-numeric:tabular-nums;color:var(--sc-ink);background:none;border:0;border-bottom:1px dashed #c4c4cb;border-radius:0;padding:0 2px;cursor:pointer}
 .sc-rv.none{color:var(--sc-mut);font-weight:500}
 .sc-rv:disabled{cursor:default;border-bottom-color:transparent}

@@ -1674,6 +1674,9 @@ body.embed-duty .topbar{padding-top:0;padding-bottom:0;min-height:0}
   .dq-bodywrap .sm-f select#smStatus{width:calc(150px * var(--fz))}      /* 下拉裡最長那句「全部（含待審、退回、取消、作廢）」點開才看得到全文；收著時只放得下「已核准（含已核定）」 */
   .dq-bodywrap .sm-f input[type=search],body.embed .dq-bodywrap .sm-filters .sm-f input[type=search]{min-width:0;width:calc(186px * var(--fz));padding-left:8px;padding-right:6px;font-size:calc(12.5px * var(--fz))}      /* body.embed 的 input 字級規則（embed-dzy.css）優先度較高，要一併寫 */
   .dq-bodywrap .sm-f .sm-checks{flex-wrap:nowrap;gap:4px 6px}
+  /* 勾選欄（門市、單別）放不下一整行時：欄位不超過卡片、勾選項換行（2026-12-30：全部門市 9 家，最後兩家被裁到卡片外）。放得下時跟以前一樣一排 */
+  .dq-bodywrap .sm-f.sm-f-wide{flex:0 1 auto;max-width:100%;min-width:0}
+  .dq-bodywrap .sm-f-wide .sm-checks{flex-wrap:wrap}
   .dq-bodywrap .sm-f .sm-store-one{white-space:nowrap;font-size:calc(13.5px * var(--fz))}
   .dq-bodywrap .sm-chk{white-space:nowrap;font-size:calc(13px * var(--fz));gap:4px}
   .dq-bodywrap .sm-bar{padding-left:16px;padding-right:16px}

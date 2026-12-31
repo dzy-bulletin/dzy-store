@@ -27,6 +27,14 @@ export function cleanQtyInput(s) {
   return i < 0 ? t : t.slice(0, i + 1) + t.slice(i + 1).replace(/\./g, '').slice(0, 2);
 }
 
+// 打的字被改掉時要講一聲（改法照舊是上面兩支與 QTY_MAX，這裡只回提示字；沒被改＝空字串）
+export function qtyNotice(raw) {
+  const typed = String(raw), s = cleanQtyInput(typed);
+  if (Number(s) > QTY_MAX) return `一次最多 ${QTY_MAX}，已改成 ${QTY_MAX}`;
+  if (s === typed) return '';
+  return s === '' ? '數量只能填 0 以上的數字' : `數量已改成 ${s}`;
+}
+
 // ---------- 金額 ----------
 // 單價可能是很長的小數（未稅換算來的）：顯示和計算都用同一個「四捨五入到 2 位」的數，店員用計算機才按得出來
 export const round2 = p => hundredths(p) / 100;
@@ -37,7 +45,7 @@ export function rowAmount(price, qty) {
 }
 export const money = n => '$' + Math.round(n).toLocaleString('en-US');
 export const priceText = p => '$' + round2(Number(p)).toLocaleString('en-US');
-export const missText = n => (n > 0 ? `另有 ${n} 項沒有單價` : '');
+export const missText = n => (n > 0 ? `其中 ${n} 項沒有單價` : '');
 const usablePrice = p => (typeof p === 'number' && Number.isFinite(p) && p >= 0 ? round2(p) : null);
 
 // 自己加的品項：key＝<廠商key>~<品名>（沒有單價）

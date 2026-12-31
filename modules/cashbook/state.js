@@ -6,6 +6,7 @@ export const S = {
   month: '', settings: { store: '', expenseSubjects: [], incomeSubjects: [] },
   frequent: [], lockedMonths: [], rows: [],
   kind: '支出', draft: null, openId: null, editingId: null,
+  want: '', fromLink: false,      // 待辦帶進來的月份（index.js）
 };
 
 export const todayISO = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
@@ -15,7 +16,7 @@ export const blankDraft = () => ({ date: todayISO(), name: '', subject: '', amou
 export function resetState(key) {
   Object.assign(S, { key, loaded: false, loading: null, retrying: false, month: monthOf(todayISO()),
     settings: { store: '', expenseSubjects: [], incomeSubjects: [] }, frequent: [], lockedMonths: [], rows: [],
-    kind: '支出', draft: blankDraft(), openId: null, editingId: null });
+    kind: '支出', draft: blankDraft(), openId: null, editingId: null, want: '', fromLink: false });
 }
 
 // 錯誤碼 → 給店長看的話。後端有給白話訊息的（BAD_INPUT／LOCKED／NOT_FOUND／READONLY…）直接用後端的，這裡只補前端才知道的情況。

@@ -1,7 +1,7 @@
 // 月結分頁：看這個月的合計、鎖定／解除鎖定。鎖定後這個月（這家店）不能再新增、修改或作廢，別家店不受影響。
 // 匯出 Excel 是會計的事，在原系統的會計端（管理通行碼），不在門市這邊。
 import { esc } from '../../js/ui.js';
-import { summarize, money } from './calc.js';
+import { summarize, money, monthLabel } from './calc.js';
 import { S, call, isLocked, loadMonth } from './state.js';
 import { runBusy } from './busy.js';
 import { confirmBox } from '../../js/ui.js';
@@ -23,7 +23,7 @@ export function renderClose(ctx) {
     const s = summarize(S.rows), locked = isLocked(S.month);
     $('cbCloseInfo').innerHTML = `${esc(S.month)}　共 ${s.count} 筆（作廢的不計）<br>支出 ${money(s.expense)}　收入 ${money(s.income)}　淨額 ${money(s.net)}`;
     $('cbLockState').innerHTML = locked ? `<span class="tag bad" id="cbLockTag">${esc(S.month)} 已鎖定</span>` : `<span class="hint" id="cbLockTag">${esc(S.month)} ${ctx.readonly ? '還沒有鎖定' : '目前可以編輯'}</span>`;
-    if (!ctx.readonly) $('cbLockBtn').textContent = locked ? '解除鎖定' : '鎖定這個月';
+    if (!ctx.readonly) $('cbLockBtn').textContent = locked ? '解除鎖定' : '鎖定 ' + monthLabel(S.month);
   }
   draw();
 
