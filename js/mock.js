@@ -639,11 +639,12 @@ function markSupport(per, code, action, data) {
 //   by＝代開人／核定人字樣「姓名（編號）」；director＝總監層級（示範：品牌總監 odir、總部總監 dir、廚藝總監 rdd、人資主管、管理員）；view＝這家店的只看資訊
 const DENY_EMP_MSG = '你沒有核定這位同仁的權限；如果這位同仁是你要核的人，可能是他在管理系統還沒對上打卡帳號，請洽人資';
 const DIR_DENY_MSG = '主管代開的申請要由總監層級（品牌總監／廚藝總監；總部是人資主管）審核';
-function whoOf(me, s, noView) {
+const dirWho = (ids) => (ids === null ? {} : Object.assign({ dirHere: true }, ids ? { dirIds: ids } : {}));      // ids＝mock-person.js dirIdsOf
+function whoOf(me, s, noView, store) {      // store＝這次寫入的目標店（跨店寫入；沒有＝登入店），總監層級看那一家（同伺服器 rowGates）
   if (!me || !me.person || !PM) return null;
   const p = PM.personaOf(db, s.sub) || {};
   return { by: (p.name || '') + '（' + s.sub + '）', director: !!(p.admin || p.hr_head || ['odir', 'dir', 'rdd'].includes(p.title)), view: noView ? null : (p.dutyView || null),
-    ...(Array.isArray(p.dirStores) && p.dirStores.includes(s.code) ? { dirHere: true, ...(Array.isArray(p.dirIds) ? { dirIds: p.dirIds } : {}) } : {}) };      // dirIds（e2e 設）：三份原始名單裡的員編，不在裡面的（只因作廢權限看得到）伺服器不放行、畫面不給入口      // dirStores（e2e 設）：這家店的總監代開不受 4 天限制（2026-12-01，同伺服器 duty.js dirProxy＋session.dutyDirector）
+    ...dirWho(PM.dirIdsOf(p, store || s.code)) };      // 三份原始名單裡的員編（按店），不在裡面的（只因作廢權限看得到）伺服器不放行、畫面不給入口（總監代開不受 4 天限制，2026-12-01）
 }
 const hoursOnlyReq = (d, r) => r.kind !== 'miss' && Array.isArray(d.hoursOnlyEmps) && d.hoursOnlyEmps.includes(String(r.emp_id));
 // 人資考勤代理（dutyView.void，e2e 設）對主管代開的單（2026-12-30，對照 duty.js holderVoidOk／holderRejectOk）：只能作廢、退回；自己的（selfEmps）、自己代開的不行
@@ -877,6 +878,7 @@ function duty(action, me, s, b) {
   const d = tgt ? dutyStore(tgt) : dutyDb();
   d.calls[action] = (d.calls[action] || 0) + 1;
   if (action === 'mgr_req_decide' || action === 'mgr_req_decide_batch') (d.reqlog = d.reqlog || []).push({ action, body: Object.fromEntries(Object.entries(b || {}).filter(([k]) => !/^__/.test(k))) });      // e2e 比對送出內容（2026-11-25 審單出勤試算：開關開關都不能變）
+  if (action === 'mgr_req_proxy') (d.proxylog = d.proxylog || []).push({ store: b.store || '', emp_id: b.emp_id, date: b.date, kind: b.kind });      // e2e 比對代開送到哪一家
   const fi = d.faults.findIndex(f => f.action === action);
   const fault = fi >= 0 ? d.faults[fi] : null;
   if (fault && fault.once) d.faults.splice(fi, 1);
@@ -886,7 +888,7 @@ function duty(action, me, s, b) {
   if (fault && fault.mode === 'down') return fail('UPSTREAM', '打卡系統暫時沒有回應，請稍後再試');
   if (fault && fault.mode === 'unknown') return fail('NOT_FOUND', '找不到這個功能');     // 舊營運系統（還沒更新到這個動作）
   if (fault && fault.mode === 'clock_old') return fail('UPSTREAM', '這家店的打卡系統還沒更新到這個功能，請聯絡管理者。');
-  { const who = whoOf(me, s, !!tgt); if (who) b = Object.assign({}, b, { __who: who }); }      // 個人登入：帶把關資訊給 dutyDo（全部門市的寫入不套本店的只看資訊）
+  { const who = whoOf(me, s, !!tgt, tgt); if (who) b = Object.assign({}, b, { __who: who }); }      // 個人登入：帶把關資訊給 dutyDo（全部門市的寫入不套本店的只看資訊）
   const ms = markSelf(d, action, b);
   if (ms && ms.deny) return ms.deny;
   // 考勤副本（2026-11-14，server/duty-mirror.js）：e2e 設 d.mirror＝true 才開（個人登入）。讀取帶 mirror_at、mgr_day 每人帶 ver；
@@ -985,7 +987,7 @@ function duty(action, me, s, b) {
     const els = !tgt && Object.prototype.hasOwnProperty.call(ALL_OPS, action) && per && per.elsewhere && per.elsewhere[s.code];
     if (Array.isArray(els) && els.length) mockMergeHome(per, action, b, r.data, els);
   }
-  if (r.ok) r.data.meta = { clockStore: tgt, label: tgt ? (db.accounts[tgt] || {}).name : '麻的小辛辣 新竹光復店', breakStart: d.brk[0], breakEnd: d.brk[1] };
+  if (r.ok) r.data.meta = { clockStore: tgt, label: tgt ? (db.accounts[tgt] || {}).name : (db.accounts[s.code] || {}).mode === 'self' ? db.accounts[s.code].name : '麻的小辛辣 新竹光復店', breakStart: d.brk[0], breakEnd: d.brk[1] };
   return r;
 }
 function mockMergeHome(per, action, b, data, els) {

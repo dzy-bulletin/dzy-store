@@ -341,11 +341,17 @@ export function viewOf(s, store) {
   return s.dutyView || null;
 }
 // 這家店的總監層級（2026-12-01 總監代開不受 4 天限制）：伺服器只對總監層級回 session.dutyDirector=true（person.js publicAccess，單一門市）。
-//   只決定畫面要不要讓總監開單；真正的放行在伺服器（proxy/duty.js dirProxy）。「全部門市」第一版不給；別家店的列（emp.store 不是目前這家）也不給
+//   只決定畫面要不要讓總監開單；真正的放行在伺服器（proxy/duty.js dirProxy）。「全部門市」第一版不給。
+//   別家店的列（emp.store 不是目前這家＝在別家打卡、班表在這一組自填的人）：看打卡那家在 attStores 的 dirIds（伺服器只在他是那家總監層級時給）；沒有這欄（不是、舊伺服器）＝不給
 //   empId：只對總監三份原始名單裡的人給入口（伺服器 dutyView.dir；只因作廢權限才看得到的人不給）。沒帶 dir（舊伺服器、或沒有只看／作廢名單的人）＝名單裡看得到的都是三份名單的人
 export function dirProxyHere(store, empId) {
   const s = getSession();
-  if (!(s && s.person && s.dutyDirector === true && !S.all && (!store || store === s.code))) return false;
+  if (!(s && s.person) || S.all) return false;
+  if (store && store !== s.code) {
+    const e = Array.isArray(s.attStores) ? s.attStores.find(x => x.code === store) : null;
+    return !!(empId && e && Array.isArray(e.dirIds) && e.dirIds.indexOf(String(empId)) >= 0);
+  }
+  if (s.dutyDirector !== true) return false;
   const v = viewOf(s, store || s.code);      // 兩家以上打卡店時各店的只看資訊在 attStores 裡（viewOf 已處理）
   return !(empId && v && Array.isArray(v.dir) && v.dir.indexOf(String(empId)) < 0);
 }

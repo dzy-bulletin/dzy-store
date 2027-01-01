@@ -102,17 +102,25 @@ export function storesOf(db, p, eff) {
   return [...cand].filter(c => db.accounts[c] && access(db, p, c, eff).features.length)
     .sort((a, b) => (order[db.accounts[a].brand] || 5) - (order[db.accounts[b].brand] || 5) || (a < b ? -1 : 1)).map(c => { const f = access(db, p, c, eff).features; return { code: c, name: db.accounts[c].name, duty: f.includes('duty'), schedule: f.includes('schedule') }; });
 }
+// 示範人物在某家店可代開的員編（同伺服器：各店照自己的名單）。null＝不是那家的總監（dirStores 沒列）；undefined＝e2e 沒給 dirIds（送出把關不限人）。
+//   dirIds＝{ 門市代號: [員編] }；舊寫法陣列＝每家同一份。登入回應與 mock.js whoOf 都用這支
+export function dirIdsOf(p, code) {
+  if (!p || !Array.isArray(p.dirStores) || !p.dirStores.includes(code)) return null;
+  const d = p.dirIds;
+  if (Array.isArray(d) || d === undefined) return d;
+  return d[code] || [];
+}
 // 「全部門市」考勤：這個人可核的人分布在兩家以上打卡店（示範人物的 attStores）；少於兩家回空陣列（同 server/person.js attStoresFor）
 export function attStoresOf(db, p) {
   const l = (p && p.attStores || []).filter(c => db.accounts[c] && db.accounts[c].active && db.accounts[c].role === 'store' && (db.accounts[c].features || []).includes('duty'));
   const order = { mala: 1, mzt: 2, yiwu: 3, cf: 4 };
   l.sort((a, b) => (order[db.accounts[a].brand] || 5) - (order[db.accounts[b].brand] || 5) || (a < b ? -1 : 1));
-  return l.length >= 2 ? l.map(c => ({ code: c, name: db.accounts[c].name, ...(p.attViews && p.attViews[c] ? { view: p.attViews[c] } : {}) })) : [];      // attViews（e2e 設，2026-12-01）：全部門市模式下某家店只看（同伺服器 attStores[].view）；沒設＝跟以前一樣
+  return l.length >= 2 ? l.map(c => ({ code: c, name: db.accounts[c].name, ...(p.attViews && p.attViews[c] ? { view: p.attViews[c] } : {}), ...(dirIdsOf(p, c) === null ? {} : { dirIds: dirIdsOf(p, c) || [] }) })) : [];      // attViews（e2e 設，2026-12-01）：全部門市模式下某家店只看（同伺服器 attStores[].view）；沒設＝跟以前一樣
 }
 export function sessionBody(db, p, code, eff, token) {
   const a = db.accounts[code], x = access(db, p, code, eff);
   return Object.assign(token ? { token: token.token, expiresAt: token.expiresAt } : {}, { code, name: a.name, role: 'store', brand: a.brand, mustChangePassword: false, features: x.features,
-    person: { sub: p.sub, name: p.name }, canVoid: x.canVoid, isManager: x.isManager, scheduleAdmin: x.scheduleAdmin, dutyUnlocked: x.features.includes('duty'), dutyManager: x.dutyManager, dutyHours: !p.reqOnly, ...(p.dutyView ? { dutyView: Array.isArray(p.dirIds) && Array.isArray(p.dirStores) && p.dirStores.includes(code) ? { ...p.dutyView, dir: p.dirIds } : p.dutyView } : {}), ...(Array.isArray(p.dirStores) && p.dirStores.includes(code) ? { dutyDirector: true } : {}), ...(db.duty && db.duty.ux4 && typeof db.duty.ux4 === 'object' ? { dutyUx4: db.duty.ux4 } : {}), stores: storesOf(db, p, eff), attStores: attStoresOf(db, p),
+    person: { sub: p.sub, name: p.name }, canVoid: x.canVoid, isManager: x.isManager, scheduleAdmin: x.scheduleAdmin, dutyUnlocked: x.features.includes('duty'), dutyManager: x.dutyManager, dutyHours: !p.reqOnly, ...(p.dutyView ? { dutyView: Array.isArray(dirIdsOf(p, code)) ? { ...p.dutyView, dir: dirIdsOf(p, code) } : p.dutyView } : {}), ...(Array.isArray(p.dirStores) && p.dirStores.includes(code) ? { dutyDirector: true } : {}), ...(db.duty && db.duty.ux4 && typeof db.duty.ux4 === 'object' ? { dutyUx4: db.duty.ux4 } : {}), stores: storesOf(db, p, eff), attStores: attStoresOf(db, p),
     ...(x.schedMode !== 'store' ? { schedMode: x.schedMode, ...(x.schedMode === 'self' ? { schedSelfOn: x.selfIds.length > 0, schedApproveOn: x.approveAll || x.approveIds.length > 0, ...(x.shiftAdmin ? { shiftAdmin: true } : {}) } : {}) } : {}),
     ...(() => { const l = schedStoresOf(db, p, eff); return l.length ? { schedStores: l } : {}; })() });
 }

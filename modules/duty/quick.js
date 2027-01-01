@@ -182,6 +182,8 @@ export function renderQuick(ctx) {
       reqs: reqsFor(emp, date, approved), skipped: !!skipGet()[skipKey(date, key)], mismatch: u.mismatch || '', person: !!(ctx.session && ctx.session.person), director: dirProxyHere(emp.store, emp.emp_id) });
     // 薪資鎖月（2026-11-15 鎖月後不可再動）：這個月薪資鎖了就列在「現在不能核定」、不給核定鈕，寫清楚要先到薪資頁解鎖（重新載入這天會再問一次）
     if (u.locked && (p.status === 'ok' || p.status === 'abnormal')) return Object.assign(p, { status: 'blocked', tag: '薪資已鎖定', note: u.locked, actions: [] });
+    // 本來就「現在不能核定」的卡（沒打卡、疑似曠職…）鎖月了：代開鈕也要收掉（上面那行只管原本能核的）
+    if ((u.locked || (emp.redo && emp.redo.locked)) && p.actions.some((a) => a.id === 'proxy')) Object.assign(p, { actions: p.actions.filter((a) => a.id !== 'proxy') }, u.locked ? { tag: '薪資已鎖定', note: u.locked } : {});
     if (p.status === 'ok' && u.failed) {                      // 一鍵核定沒成功的人、送出前檢查說會被擋的人（u.pre）：回到異常區
       const main = Object.assign({}, p.actions[0] || { id: 'plan', hours: p.hours, payload: p.payload });
       main.primary = true; main.askReason = !!u.failedDiff;
@@ -455,7 +457,7 @@ export function renderQuick(ctx) {
     st.freshBusy = false;
     if (!ok) { st.freshErr = true; render(); return; }
     const at = Date.now();
-    st.freshAt = at; st.freshDone = true; st.mirrorFeed = false; st.mirrorStale = false; st.reqStale = false; st.loadedAt = at; st.fineEls = new Map(); recompute(); startCheck(tok); render();
+    st.freshAt = at; st.freshDone = true; st.mirrorFeed = false; st.mirrorStale = false; st.reqStale = false; st.loadedAt = at; st.fineEls = new Map(); dropLocks(); recompute(); startCheck(tok); render();
     setTimeout(() => { if (tok !== st.tok || !live() || st.freshAt !== at) return; st.mirrorAt = at; st.freshAt = 0; if (!busyHere()) render(); }, 3000);
   }
   function revalidateSoon(tok, n) {
@@ -496,7 +498,7 @@ export function renderQuick(ctx) {
     const changed = JSON.stringify(emps) !== JSON.stringify(st.emps) || JSON.stringify(pending) !== JSON.stringify(st.pending) || JSON.stringify(appr) !== JSON.stringify(st.appr);
     const stillStale = !!(d.mirror_stale || rq.mirror_stale || r.mirror_stale || S.leaveMirrorStale);
     const roNow = mirrorFlags(d, rq, r);
-    const apply = () => { st.emps = emps; st.pending = pending; st.appr = appr; st.mirrorAt = d.mirror_at || 0; st.mirrorStale = stillStale; setRo(roNow); st.fineEls = new Map(); st.newerData = null; recompute(); startCheck(tok); };
+    const apply = () => { st.emps = emps; st.pending = pending; st.appr = appr; st.mirrorAt = d.mirror_at || 0; st.mirrorStale = stillStale; setRo(roNow); st.fineEls = new Map(); st.newerData = null; dropLocks(); recompute(); startCheck(tok); };
     if ((changed || wantLeave) && busyHere()) { st.newerData = apply; showNewer(); }      // 主管正在操作：不重畫（輸入、對話框、捲動都不動），只插一行「有更新的資料［更新］」
     else if (changed || wantLeave) apply();
     else { st.mirrorAt = d.mirror_at || st.mirrorAt; const fd = st.mirrorFeed; setRo(roNow); if (st.mirrorStale !== stillStale || fd !== st.mirrorFeed) { st.mirrorStale = stillStale; if (!busyHere()) render(); } }      // 操作中只改狀態、不重畫
@@ -892,10 +894,15 @@ export function renderQuick(ctx) {
       const date = st.date;
       const pendAll = st.pending.filter((it) => it.date === date && Q.keyOf(it) === p.key && !st.handled.has(hid(it)));      // 連審不了的（本人的、要上層審的）也帶進去：細調卡擋核定要看全部待審單（2026-11-19）
       const pend = reqShown(pendAll);
-      const card = c = fineCard(emp, date, { reqs: st.appr[p.key] || [], pending: pend, pendingAll: pendAll, current: () => live() && st.date === date, defer: true, beforeSubmit: () => freshEmp(p.key, emp), onSubmit: (on) => (on ? holdOn(card) : (holdOff(card), true)) });
+      const tok = st.tok;
+      // 鎖月只有一份 U(key).locked：一頁核定各處直接寫它，手動卡片透過這兩支讀寫（換日期、重新載入後的舊卡片寫不進來）
+      const payLock = { get: () => (tok === st.tok && st.date === date ? U(p.key).locked || '' : ''), set: (msg) => setPayLock(p.key, msg, date, tok),
+        current: (c) => st.fineEls.get(p.key) === c && !(empOf(p.key) || {}).approved };      // 檢查結果只收現用那張卡、而且人還沒核定（同 checkOk：送出後才核定的，結果不套）
+      const card = c = fineCard(emp, date, { payLock, reqs: st.appr[p.key] || [], pending: pend, pendingAll: pendAll, current: () => live() && st.date === date, defer: true, beforeSubmit: () => freshEmp(p.key, emp), onSubmit: (on) => (on ? holdOn(card) : (holdOff(card), true)) });
       c.__dqKey = p.key; c.__dqDate = date; c.__dqPfx = pfx();      // 放開時記失敗與結果不確定用（noteBad）
       st.fineEls.set(p.key, c); st.fineNew.push(c);
     }
+    if (c.__paySync) c.__paySync();      // 快取的卡片放回畫面：照目前的鎖月狀態收（或還原）代開鈕與表單
     const w = h('div', 'dq-fine'); w.append(c);
     return w;
   }
@@ -916,9 +923,17 @@ export function renderQuick(ctx) {
     if (fc && fc.__sysEl) c.append(fc.__sysEl);
     if (u.proxied) c.append(h('div', 'dq-info', '已幫同仁開單：' + u.proxied + '。等總監在「申請審核」核准後，再回來核定。'));
     if (u.msg) c.append(h('div', 'dq-msg bad', u.msg, { role: 'alert' }));
+    if (u.locked && !f.textContent.includes('薪資已鎖定')) c.append(h('div', 'dq-msg bad', u.locked, { role: 'alert' }));      // 一頁核定先知道鎖月：卡片自己還沒寫原因
     c.append(f);
     return c;
   }
+  // 手動卡片得知鎖月／解鎖：寫回同一份，等卡片這次畫完再重畫一頁核定
+  function setPayLock(key, msg, date, tok) {
+    if (tok !== st.tok || st.date !== date || (U(key).locked || '') === msg) return;
+    U(key).locked = msg;
+    queueMicrotask(() => { if (tok === st.tok && live()) { recompute(); render(); } });
+  }
+  const dropLocks = () => Object.values(st.ui).forEach((u) => { delete u.locked; });      // 重讀這天：鎖月照最新的回應重新認（解鎖了就恢復）
   // 「取消手動修改，回到系統建議」（approve.js 已經把輸入還原）：收起手動區
   function closeFine(key) {
     if (!fineShown(key)) return;
@@ -1196,6 +1211,7 @@ export function renderQuick(ctx) {
     try { const res = await call('mgr_req_proxy', body); u.proxied = res.summary || '已幫同仁開單'; u.proxyOpen = false; u.msg = ''; }
     catch (e) {
       if (uncertain(e)) { u.proxyMaybe = true; u.proxyOpen = false; u.msg = '回應逾時，這張單可能已送出。請先到「申請審核」確認，不要重複開單'; }      // 代開人看不到送總監的單，無法重讀確認：收掉按鈕避免重複開單
+      else if (/薪資已鎖定/.test((e && e.message) || '')) { u.locked = e.message; u.proxyOpen = false; u.msg = ''; recompute(); }      // 薪資鎖月：收掉表單與代開鈕，卡片寫鎖月原因
       else u.msg = '開單失敗：' + ((e && e.message) || '請再試一次');
     }
     st.busy = false; return render();
@@ -1414,7 +1430,7 @@ export function renderQuick(ctx) {
       inp.value = u.reason || ''; inp.oninput = () => { u.reason = inp.value; };
       L.append(inp);
     }
-    if (u.proxyOpen && Q.proxyAllowed(empOf(p.key))) {      // 離職隔天起的列不畫代開表單（B4，2026-12-17）
+    if (u.proxyOpen && !u.locked && !empOf(p.key)?.redo?.locked && Q.proxyAllowed(empOf(p.key))) {      // 離職隔天起的列（B4，2026-12-17）、薪資鎖月（沒有送出鈕）都不畫代開表單
       const a = p.actions.find((x) => x.id === 'proxy');
       const box = h('div', 'dq-proxy');
       box.append(h('div', 'dq-ask', '主管幫同仁開單（超過 4 天或沒綁 LINE 時可用）。幫同仁開的單要由總監核准。'));
@@ -1992,7 +2008,8 @@ export function renderQuick(ctx) {
     (st.rereading || (st.rereading = new Set())).add(key);      // 這段時間若要重建這張細調卡（例如額度晚到），版本還是核定前的：先不建（fineEl）
     let rereadFail = false;
     // 等同仁補單清單（duty_wait_list）不在放開前等（獨立審查第 5 條：它卡住會讓整頁一直處理中）：讀到再重畫
-    const reread = mini ? Promise.resolve() : reconcile(true, tk).then(() => { loadWaits().then(() => { if (live() && root.isConnected && tk === st.tok && !st.busy) { recompute(); render(); } }); }).catch(() => { rereadFail = true; });      // 讀不到（逾時、連不上、沒有名單）：照樣放開，上方寫出來
+    // 送出途中換了門市（這一頁已經被換掉）：不重讀。讀回來的沒有地方可放，而且這時用的是切換後那一家的身分；新頁面自己讀（2027-01-01）
+    const reread = mini || !shown() ? Promise.resolve() : reconcile(true, tk).then(() => { loadWaits().then(() => { if (live() && root.isConnected && tk === st.tok && !st.busy) { recompute(); render(); } }); }).catch(() => { rereadFail = true; });      // 讀不到（逾時、連不上、沒有名單）：照樣放開，上方寫出來
     Promise.all([reread, new Promise((r) => setTimeout(r, mini ? 0 : 1200))]).then(() => {
       st.rereading.delete(key);
       const here = live() && root.isConnected && tk === st.tok;

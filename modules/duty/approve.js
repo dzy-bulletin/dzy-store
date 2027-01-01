@@ -472,9 +472,10 @@ function runChecks(box, date, current) {
     for (let i = 0; i < pairs.length; i += CHECK_MAX) {
       const part = pairs.slice(i, i + CHECK_MAX);
       part.forEach(([c]) => c.__checking(true));
+      const asked = part.map(([c]) => c.__lockStamp());
       checkOnce(date, st, part.map(x => x[1])).then(results => {
         if (current && !current()) return;
-        part.forEach(([c, it]) => { c.__checkOn = true; c.__setCheck(results ? results.find(r => r.emp_id === String(it.emp_id)) || null : null); });
+        part.forEach(([c, it], j) => { c.__checkOn = true; c.__setCheck(results ? results.find(r => r.emp_id === String(it.emp_id)) || null : null, asked[j]); });
       });
     }
   });
@@ -598,7 +599,7 @@ export async function leaveFreshOk(emp, date, leaves, prevLeaves, out) {      //
   return r2.why || true;
 }
 export function fineCard(emp, date, o) {
-  const card = buildCard(emp, date, { single: true });      // 手動修改只留一條路（2026-11-24 方案一）：一頁核定裡的手動區用新呈現；完整頁（renderEmployees）照舊
+  const card = buildCard(emp, date, { single: true, payLock: o && o.payLock });      // 手動修改只留一條路（2026-11-24 方案一）：一頁核定裡的手動區用新呈現；完整頁（renderEmployees）照舊
   if (o && typeof o.beforeSubmit === 'function') card.__beforeSubmit = o.beforeSubmit;
   if (o && typeof o.current === 'function') card.__current = o.current;      // 送出前最後檢查：還是目前這天（第三輪審查）
   if (o && typeof o.onSubmit === 'function') card.__onSubmit = o.onSubmit;      // 一頁核定「一次只處理一筆」（2026-11-23 #382 第三輪）：按下送出到結束（含確認框、重讀、查額度、送出）前叫 onSubmit(true)、結束叫 onSubmit(false)；onSubmit(true) 回 false＝別的一筆還在處理中，這次不開始
@@ -623,6 +624,7 @@ function buildCard(emp, date, bopt) {
   const leftView = leftViewOf(emp);
   const apOnly = approveOnlyOf(emp);      // 離職同仁可核到完（2026-11-23）：只看名單的人也能核；不給幫同仁開單
   const readOnly = leftView || !(canWriteRow('hours', emp.emp_id, emp.store) || apOnly);      // 不在核定工時名單（只看）：不出現送出核定，欄位不可改
+  const lockedPay = !!(emp.redo && emp.redo.locked);      // 這個月薪資已鎖定（伺服器只在「要重核」的列附）：任何代開入口都不給
   const dirMe = dirProxyHere(emp.store, emp.emp_id);      // 這家店的總監層級（2026-12-01）：幫同仁開單不受 4 天限制（今天和以前的日子）；不是總監＝false，下面每一處都跟以前一樣
   // 手動修改只留一條路（2026-11-24 Eason 方案一，docs 見 PR）：只有一頁核定的手動區（fineCard）、而且有權限核定的卡才用。
   // single＝手動區一開就全部攤開、上方不再有「核定 N 小時」「收起」「手動改時段」，整張卡只有最下面一顆紅色「送出核定 N 小時」；其餘（完整頁、只看）逐字照舊
@@ -648,6 +650,7 @@ function buildCard(emp, date, bopt) {
       const it = card.__checkItem(); if (!it) { if (recalcDone()) card.__pendRelease(); return; }
       const seq = (card.__checkSeq = (card.__checkSeq || 0) + 1);
       card.__checking(true);
+      const asked = card.__lockStamp();
       let tm = null, timedOut = false;
       const chk = checkOnce(date, emp.store || '', [it]);
       const timeout = new Promise(res => { tm = setTimeout(() => res('timeout'), editCheckMs()); });
@@ -661,7 +664,7 @@ function buildCard(emp, date, bopt) {
           preBox.className = 'du-pre'; preBox.hidden = false; preBox.textContent = TIMEOUT_HINT;
           return;
         }
-        recalcDone(); card.__setCheck(mineOf(rs));
+        recalcDone(); card.__setCheck(mineOf(rs), asked);
       });
       // 逾時後才回來的結果（2026-11-20 做法 b）：只有「輸入沒再改過」（改時段／假別／遲到／原因都會讓 __checkSeq 前進；送出也會）、
       // 卡片還沒核定、這張卡此刻沒有送出流程在跑、而且結果是正常的檢查結果，才顯示並取代逾時提示；其餘（改過、已送出、失敗／讀不到）一律照舊，維持逾時提示
@@ -669,7 +672,7 @@ function buildCard(emp, date, bopt) {
         if (!timedOut || seq !== card.__checkSeq || !card.isConnected || card.__subBusy || !card.__pending || emp.approved) return;
         const mine = mineOf(rs);
         if (!mine || typeof mine.ok !== 'boolean' || mine.error === 'unknown_action') return;
-        card.__setCheck(mine);
+        card.__setCheck(mine, asked);
       });
     }, now ? 50 : CHECK_DEBOUNCE_MS);
   }
@@ -1229,7 +1232,7 @@ function buildCard(emp, date, bopt) {
   };
   const setCheckInner = res => {
     card.__check = res && typeof res === 'object' && typeof res.ok === 'boolean' && res.error !== 'unknown_action' ? res : null;
-    if (anyBtn) anyBtn.hidden = !!(card.__check && card.__check.error === 'pay_locked');      // 薪資鎖月：固定的代開鈕收掉
+    proxySync();
     ft8Ck = card.__pending ? card.__check : null; ft8Draw(C.sumPeriods(readRows()).total);      // 「正職上班日」那一行跟著這次的結果換（2026-11-25）
     preBox.hidden = true; preBox.className = 'du-pre'; preBox.textContent = '';
     submit.classList.remove('du-submit-warn'); submit.disabled = false; setWhy(''); ncLabel = '';
@@ -1256,7 +1259,7 @@ function buildCard(emp, date, bopt) {
     // 先選了不算工時的原因、再把時段改到蓋住超額：紅框消失時把紅框流程填的那句清掉（不然核定紀錄會留下跟事實相反的原因），重新檢查一次（2026-11-26 #412 驗收補修）
     if (OM.shouldClearNotCount(od, diffIn.value, card.__ncWrote)) { diffIn.value = ''; card.__notCount = ''; card.__ncWrote = ''; queueCheck(); }
     if (overBlock) {
-      const noLine = false, canProxy = !apOnly && proxyOpen(date);
+      const noLine = false, canProxy = !apOnly && !lockedNow() && proxyOpen(date);
       mini.className = 'du-mini bad'; mini.textContent = '還不能核定';
       verdict.className = 'du-verdict gray du-verdict-over';
       verdict.append(h('div', 'du-verdict-t', OM.overTitle(od.over, od.overMin)));
@@ -1365,7 +1368,7 @@ function buildCard(emp, date, bopt) {
       verdict.append(h('div', 'du-verdict-t', payLock ? '這個月薪資已鎖定，不能核定' : '還不能核定' + (ps ? '（照打卡＋單算：' + ps + '）' : '')));
       if (probs.length) {
         const docs = probs.filter(DOC_RULES), fixes = probs.filter(p => !DOC_RULES(p));
-        const noLine = /沒綁 LINE/.test(msg), canProxy = !apOnly && (noLine || proxyOpen(date) || dirMe);
+        const noLine = /沒綁 LINE/.test(msg), canProxy = !apOnly && (noLine || proxyOpen(date) || dirMe) && !lockedNow();
         if (docs.length) {
           verdict.append(h('div', 'du-needk', '要補齊：'));
           const ul = h('ul', 'du-needs');
@@ -1399,7 +1402,7 @@ function buildCard(emp, date, bopt) {
   let anyBtn = null;      // 固定的「幫同仁開單」（下面 proxyForm 之後才建）
   let recentEl = null;      // 剛有異動的提示（伺服器標了才建；開關關著永遠不建）
   const recentMark = res => { if (isRecent(res)) { if (!recentEl) { recentEl = h('div', 'du-recent', RECENT_TEXT, { role: 'note' }); preBox.after(recentEl); } recentEl.hidden = false; } else if (recentEl) recentEl.hidden = true; };
-  card.__setCheck = res => { setCheckInner(res); syncLabel(); recentMark(res); };      // single：結果畫完再把送出鈕文字照目前時數、狀態校正一次（完整頁 syncLabel 是空的）
+  card.__setCheck = (res, asked) => { noteLock(res, asked); setCheckInner(res); syncLabel(); recentMark(res); };      // single：結果畫完再把送出鈕文字照目前時數、狀態校正一次（完整頁 syncLabel 是空的）
   diffIn.addEventListener('input', () => queueCheck());
   card.addEventListener('emp-approved', () => { if (recentEl) recentEl.hidden = true; });      // 送出成功：剛有異動的提示收掉
   card.addEventListener('emp-approved', () => { preBox.hidden = true; submit.classList.remove('du-submit-warn'); verdict.hidden = true; setEdit(true); });
@@ -1409,10 +1412,31 @@ function buildCard(emp, date, bopt) {
   const proxyOpen = (dt) => !(C.taipeiToday() <= '2026-11-28' && dt >= '2026-11-01') && dt < C.addDaysStr(C.taipeiToday(), -PROXY_AFTER_DAYS);
   // 主管代開加班／忘打卡單（2026-11-06 核定綁定申請單）：核定被擋「缺單」、而且那天超過 4 天（同仁自己補不了）才出現；送總監層級審
   let proxyBox = null;
+  // 薪資鎖月，包含卡片畫好之後才得知的（送出前檢查回 pay_locked、送出或代開被擋、一頁核定先知道）：代開鈕收掉、已經打開的代開表單移除。
+  //   「得知鎖月」只記一份：一頁核定的手動卡片讀寫主頁那一份（bopt.payLock），完整頁沒有主頁就記在卡片上
+  const lockBox = (bopt && bopt.payLock) || ((v) => ({ get: () => v, set: (m) => { v = m; } }))('');
+  const lockedNow = () => lockedPay || !!lockBox.get();
+  const proxySync = () => {
+    const off = lockedNow();
+    if (anyBtn) anyBtn.hidden = off;
+    card.querySelectorAll('.du-preproxy, .du-dirproxy-open').forEach((x) => { x.hidden = off; });      // 「要補齊」旁那顆、唯讀卡的「總監幫同仁開單」
+    if (off && proxyBox) { proxyBox.remove(); proxyBox = null; }
+  };
+  card.__paySync = proxySync;      // 一頁核定每次把這張卡放回畫面時呼叫（quick.js fineEl）
+  // 打卡系統的檢查結果決定鎖或解鎖（送出檢查前記下 __lockStamp，回來時帶著；重畫、送出被擋合成的結果不帶）。
+  //   舊的結果不可以設定或清除後來確認的狀態：送出後又改過／送出核定了、鎖月狀態變了、卡片已經換掉或人已核定＝不寫
+  card.__lockStamp = () => ({ seq: card.__checkSeq || 0, lock: lockBox.get() });
+  function noteLock(res, asked) {
+    if (!asked || !res || typeof res.ok !== 'boolean' || res.error === 'unknown_action') return;
+    if (asked.seq !== (card.__checkSeq || 0) || asked.lock !== lockBox.get() || (lockBox.current && !lockBox.current(card))) return;
+    lockBox.set(res.error === 'pay_locked' ? String(res.message || '這個月薪資已鎖定，請先到薪資頁解鎖這個月') : '');
+  }
   const proxyForm = (d, noLine, why0) => {
     if (!proxyAllowedOf(emp)) return;      // 離職隔天起的列（只能看、可核到完）不開代開表單：每個呼叫點都經過這裡（B4，2026-12-17；伺服器也擋）
+    if (lockedNow()) return;      // 薪資鎖月：同樣在這裡統一擋
     if (proxyBox) proxyBox.remove();
     proxyBox = h('div', 'du-proxy');
+    const myBox = proxyBox;      // 送出途中可能被 proxySync 移除（proxyBox 變 null）：回來只收這一張
     const kind = h('select', 'du-proxy-kind'); [['ot', '加班單'], ['miss', '忘打卡單'], ['leave', '假單'], ['trip', '出差單']].forEach(([v, t]) => kind.append(h('option', null, t, { value: v })));
     const mt = h('select', 'du-proxy-mt'); [['out', '補下班卡'], ['in', '補上班卡'], ['both', '補上班＋下班'], ['break', '補中間休息（下班＋回來上班）']].forEach(([v, t]) => mt.append(h('option', null, t, { value: v })));
     const a = h('input', 'du-proxy-a', null, { type: 'time' }), b = h('input', 'du-proxy-b', null, { type: 'time' });
@@ -1505,8 +1529,11 @@ function buildCard(emp, date, bopt) {
         const res = await call('mgr_req_proxy', p);
         say('ok', '✓ 已幫同仁開單：' + ((twoSeg && res.summary) || segTxt || res.summary) + '。等總監在「申請審核」核准後，再回來送出核定。還缺別張單的話，再按一次「送出核定」就能繼續幫同仁開單。' + (k === 'leave' ? '需要附證明的假別，請同仁在 LINE「我的申請」補附。' : '')
           + (dirMe ? '你開的單要由另一位總監層級主管或系統管理員核准（你自己不能核准）。' + (emp.approved ? '這天已核定過：單子核准後要重新核定。' : '') : ''));
-        proxyBox.remove(); proxyBox = null;
-      } catch (e) { say('bad', '✕ 開單失敗：' + e.message); go.disabled = false; go.textContent = '送出（幫同仁開單，等總監審核）'; }
+        myBox.remove(); if (proxyBox === myBox) proxyBox = null;
+      } catch (e) {
+        say('bad', '✕ 開單失敗：' + e.message); go.disabled = false; go.textContent = '送出（幫同仁開單，等總監審核）';
+        if (/薪資已鎖定/.test(e.message)) failHelp(e.message, d);      // 代開被鎖月擋下：跟核定被擋一樣收掉表單
+      }
     });
     if (dirMe && readOnly) proxyBox.classList.add('du-dirproxy');      // 只看名單的總監：lockBody 不鎖這張表
     proxyBox.append(h('div', 'du-proxy-lead', dirMe && !noLine
@@ -1531,7 +1558,8 @@ function buildCard(emp, date, bopt) {
   // 回 true＝已打開可以直接處理的欄位（不用重新載入）
   function failHelp(msg, approveDate) {
     if (/薪資已鎖定/.test(msg)) {                        // 薪資鎖月（2026-11-15）：下一步是到薪資頁解鎖，重新載入這天沒有用，不給那顆鈕
-      if (card.__pending) card.__setCheck({ emp_id: String(emp.emp_id), ok: false, error: 'pay_locked', message: msg });      // 先檢查時還沒鎖、送出才被擋：卡片改成鎖月的灰框（核定鈕灰掉），不留綠色「核定 N 小時」
+      lockBox.set(msg); proxySync();
+      if (card.__pending && !readOnly) card.__setCheck({ emp_id: String(emp.emp_id), ok: false, error: 'pay_locked', message: msg });      // 先檢查時還沒鎖、送出才被擋：卡片改成鎖月的灰框（核定鈕灰掉），不留綠色「核定 N 小時」
       card.dispatchEvent(new CustomEvent('emp-pay-locked', { bubbles: true, detail: { emp_id: emp.emp_id, store: emp.store, date: approveDate, msg } }));      // 新頁（quick.js）：這個人改列「現在不能核定」
       return true;
     }
@@ -1920,7 +1948,7 @@ function buildCard(emp, date, bopt) {
     }
     lockBody();
     // 只看名單的總監層級（2026-12-01）：卡片唯讀、不做送出前檢查，另給一顆「總監幫同仁開單」（今天和以前的日子）；伺服器再驗名單與身分
-    if (dirMe && proxyAllowedOf(emp) && date <= C.taipeiToday()) {      // 離職隔天起只能看的列不給（B4，2026-12-17）
+    if (dirMe && !lockedPay && proxyAllowedOf(emp) && date <= C.taipeiToday()) {      // 離職隔天起只能看的列不給（B4，2026-12-17）
       const dirBtn = h('button', 'btn sm ghost du-dirproxy du-dirproxy-open', '總監幫同仁開單（不受 ' + PROXY_AFTER_DAYS + ' 天限制）', { type: 'button' });
       dirBtn.onclick = () => proxyForm(date, false, '');
       body.append(dirBtn);
